@@ -17,6 +17,7 @@ parts:
       - file: "docs/tutorials/06_jacobians.py"
       - file: "docs/tutorials/12_nonlinear_energy_functionals.py"
       - file: "docs/tutorials/11_lagrange_multipliers.py"
+      - file: "docs/tutorials/13_weighted_averages.py"
   - caption: "Demos"
     chapters:
       - file: "examples/heat_bdf2.py"
