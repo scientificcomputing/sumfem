@@ -6,7 +6,9 @@
   :class:`Weighted`: coordinate systems of domains, which weight their
   integrals, e.g. for axisymmetric or radially symmetric bodies.
 - :class:`Field`, :class:`Parameter`, :class:`KnownCoefficient`: the named
-  objects residuals and functionals are written with, with units.
+  objects residuals and functionals are written with, with units, and the
+  :class:`Indicator` of marked cells, from :meth:`Domain.indicator`, which
+  :meth:`Domain.piecewise` builds expressions with a value per region from.
 - :class:`Residual`: a reusable contribution to a residual, summed with
   ``+`` into a :class:`ResidualSum`.
 - :class:`Functional`: a reusable contribution to a scalar functional,
@@ -51,7 +53,13 @@ from .coupling import Sequential
 from .domains import Domain, Subdomain
 from .expressions import as_expr
 from .system import System, build_system
-from .terminals import Field, KnownCoefficient, Parameter, value_at_defaults
+from .terminals import (
+    Field,
+    Indicator,
+    KnownCoefficient,
+    Parameter,
+    value_at_defaults,
+)
 from .time import Clock, Dt
 from .transfer import Assignment, Interpolation, Transfer, Transferable
 from .ufl_forms import UFLResidual
@@ -99,6 +107,7 @@ __all__ = [
     "Domain",
     "Field",
     "KnownCoefficient",
+    "Indicator",
     "Residual",
     "Parameter",
     "PiGroup",

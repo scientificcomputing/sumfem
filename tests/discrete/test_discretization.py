@@ -11,6 +11,7 @@ import sympy.physics.units as syu
 import ufl
 
 from sumfem.discrete import DomainMaps, MeshData, counterpart, discretize
+from sumfem.models import Source
 from sumfem.post_processing import error, norm
 from sumfem.solvers import Solver
 from sumfem.symbolic import (
@@ -468,3 +469,85 @@ def test_discretizations_on_the_same_maps_share_submeshes(toy):
     assert first.function(s) is not second.function(s)
     assert first.function(s).function_space.mesh is maps.mesh(gamma)
     assert second.function(s).function_space.mesh is maps.mesh(gamma)
+
+
+RECTANGLE = (3.0, 2.0, 2.0)
+"""The length and the height of the rectangle of :func:`create_split_rectangle`,
+and where it is split, off its middle, so that the areas of the region, of
+the rest and of the whole, and the length of the interface, differ."""
+
+
+def create_split_rectangle() -> MeshData:
+    """Create a rectangle split into an electrode and a channel.
+
+    Returns:
+        The mesh, see ``RECTANGLE``, with the cell markers ``"Electrode"``
+        left of the split and ``"Channel"`` right of it.
+    """
+    length, height, split = RECTANGLE
+    mesh = dolfinx.mesh.create_rectangle(
+        MPI.COMM_WORLD, [[0.0, 0.0], [length, height]], [6, 4]
+    )
+    eps = 1e-10
+    return MeshData.from_locators(
+        mesh,
+        {
+            2: {
+                "Electrode": lambda x: x[0] <= split + eps,
+                "Channel": lambda x: x[0] >= split - eps,
+            }
+        },
+    )
+
+
+def test_an_indicator_is_one_on_its_cells():
+    """The area of the region, the area of the union of both markers, and,
+    with the ghosts on the other side of a process boundary, the length of
+    the interface."""
+    length, height, split = RECTANGLE
+    domain = Domain("rectangle", "triangle")
+    electrode = domain.indicator("Electrode")
+    both = domain.indicator("Electrode", "Channel")
+    u = Field("u", domain, ("DG", 0))
+    models = [Source("electrode", u, electrode), Source("both", u, both)]
+    disc = discretize(models, DomainMaps({domain: create_split_rectangle()}))
+    assert disc.assemble_scalar(electrode * domain.dx()) == pytest.approx(
+        split * height
+    )
+    assert disc.assemble_scalar(both * domain.dx()) == pytest.approx(length * height)
+    jump = electrode("+") - electrode("-")
+    assert disc.assemble_scalar(jump**2 * domain.dS()) == pytest.approx(height)
+    with pytest.raises(TypeError, match="cannot be set"):
+        disc.set({electrode: 2.0})
+
+
+def test_a_piecewise_expression_keeps_a_value_that_is_infinite_outside_its_region():
+    """A porosity of one in the channel makes ``1 / (1 - porosity)`` infinite
+    there: the sum written with the indicators multiplies it by zero, not a
+    number, and the piecewise expression does not take it."""
+    length, height, split = RECTANGLE
+    domain = Domain("rectangle", "triangle")
+    porosity = domain.piecewise({"Electrode": 0.5, "Channel": 1.0})
+    electrode, channel = domain.indicator("Electrode"), domain.indicator("Channel")
+    values = {
+        "piecewise": domain.piecewise(
+            {"Electrode": 1.0 / (1.0 - porosity), "Channel": 3.0}
+        ),
+        "sum": electrode / (1.0 - porosity) + channel * 3.0,
+    }
+    u = Field("u", domain, ("DG", 0))
+    models = [Source(f"source_{name}", u, v) for name, v in values.items()]
+    disc = discretize(models, DomainMaps({domain: create_split_rectangle()}))
+    totals = {name: disc.assemble_scalar(v * domain.dx()) for name, v in values.items()}
+    assert np.isnan(totals["sum"])
+    assert totals["piecewise"] == pytest.approx(
+        2.0 * split * height + 3.0 * (length - split) * height
+    )
+
+
+def test_an_indicator_needs_its_markers_on_the_mesh(square):
+    domain = Domain("square", "triangle")
+    u = Field("u", domain, ("DG", 0))
+    model = Source("source", u, domain.indicator("Electrode"))
+    with pytest.raises(KeyError, match="Electrode"):
+        discretize([model], DomainMaps({domain: square()}))

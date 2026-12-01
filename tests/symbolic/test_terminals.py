@@ -208,6 +208,37 @@ def test_known_coefficient(domain):
     assert h.element == as_element(("DG", 0), domain)
 
 
+def test_an_indicator_is_one_per_set_of_markers(domain):
+    indicator = domain.indicator("Left", "Right")
+    assert indicator is domain.indicator("Left", "Right")
+    assert indicator is not domain.indicator("Left")
+    assert indicator.markers == ("Left", "Right")
+    assert indicator.element == as_element(("DG", 0), domain)
+    assert extract_unique_domain(indicator) is domain
+    with pytest.raises(ComponentError, match="at least one cell marker"):
+        domain.indicator()
+
+
+def test_a_piecewise_expression_is_built_from_the_indicators(domain):
+    """Each region's value goes with its indicator, a tuple of markers is one
+    region, and the values stay symbolic."""
+    k = Parameter("k", domain)
+    u = Field("u", domain, ("DG", 1))
+    K = domain.piecewise({"Left": k, ("Top", "Bottom"): 1 + u**2})
+    left, rest = domain.indicator("Left"), domain.indicator("Top", "Bottom")
+    expected = ufl.conditional(
+        ufl.eq(left, 1.0), k, ufl.conditional(ufl.eq(rest, 1.0), 1 + u**2, ufl.zero())
+    )
+    assert K == expected
+
+
+def test_a_piecewise_expression_needs_regions_of_one_shape(domain):
+    with pytest.raises(ComponentError, match="at least one region"):
+        domain.piecewise({})
+    with pytest.raises(ComponentError, match="differ in shape"):
+        domain.piecewise({"Left": 1.0, "Right": [1.0, 2.0]})
+
+
 @pytest.mark.parametrize("name", ["", "a b"])
 def test_invalid_terminal_names(domain, name):
     with pytest.raises(ComponentError):
