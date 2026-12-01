@@ -70,18 +70,14 @@ jobs:
       image: ${{ matrix.image }}
       asset: ${{ matrix.asset }}
 
-  deploy:
+  assemble:
     needs: [plan, build]
     # Publish whatever built: other versions keep their archived build
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # To keep the builds in the docs-archive release
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      pages: read # For the base path of the site, from configure-pages
     env:
       GH_TOKEN: ${{ github.token }}
 
@@ -143,6 +139,20 @@ jobs:
         with:
           path: site
 
+  # A job of its own: in the job that uploads the page artifact, deploy-pages can list the run's
+  # artifacts before the new one shows up, and fail (actions/deploy-pages#451). Re-running this
+  # job alone then deploys the artifact that is already uploaded.
+  deploy:
+    needs: assemble
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

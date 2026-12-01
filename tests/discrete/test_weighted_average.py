@@ -2,10 +2,10 @@
 
 The method in plain UFL, ``tests/ufl_files/weighted_average.py``, with a
 diffusivity ``K`` that jumps between the left and the right half of the unit
-square. The plain DG0 diffusivity of the file is replaced by a known
-coefficient in DG0, set after discretization by interpolating the
-diffusivity of each half. Its interior facet terms take ``K("+")`` and
-``K("-")``, the values of the two cells of each facet.
+square. The plain DG0 diffusivity of the file is replaced by
+:meth:`~sumfem.symbolic.domains.Domain.piecewise` over the cell markers of
+the halves. Its interior facet terms take ``K("+")`` and ``K("-")``, the
+values of the two cells of each facet.
 
 The manufactured solution has a boundary layer at the outflow, scaled by
 ``K_L / K``: since ``cos(pi x)`` vanishes at ``x = 1/2``, both the solution
@@ -25,7 +25,7 @@ import ufl
 from sumfem.discrete import DomainMaps, MeshData, discretize
 from sumfem.post_processing import error
 from sumfem.solvers import Solver
-from sumfem.symbolic import Domain, KnownCoefficient, UFLResidual
+from sumfem.symbolic import Domain, UFLResidual
 
 UFL_FILE = pathlib.Path(__file__).parents[1] / "ufl_files" / "weighted_average.py"
 """The method in plain UFL, with discontinuous elements of degree one."""
@@ -68,7 +68,7 @@ def test_the_weighted_average_problem_converges_across_a_jump(contrast):
     sides."""
     plain = runpy.run_path(str(UFL_FILE))
     domain = Domain("square", "triangle")
-    kappa = KnownCoefficient("kappa", domain, ("DG", 0))
+    kappa = domain.piecewise({"LeftHalf": KAPPA_L, "RightHalf": KAPPA_L * contrast})
     x = ufl.SpatialCoordinate(domain)
     beta = ufl.as_vector((0.0, SPEED))
     exact = create_exact_solution(x, kappa)
@@ -93,17 +93,19 @@ def test_the_weighted_average_problem_converges_across_a_jump(contrast):
         terminals={plain[name]: value for name, value in values.items()},
     )
 
-    halves = ufl.conditional(ufl.lt(x[0], 0.5), KAPPA_L, KAPPA_L * contrast)
+    halves = {
+        "LeftHalf": lambda x: x[0] <= 0.5 + 1e-10,
+        "RightHalf": lambda x: x[0] >= 0.5 - 1e-10,
+    }
     errors = []
     # Even numbers of cells, so that the line between the halves lies on facets
     for n in (16, 32, 64):
         mesh = dolfinx.mesh.create_unit_square(
             MPI.COMM_WORLD, n, n, diagonal=dolfinx.mesh.DiagonalType.crossed
         )
-        disc = discretize([model], DomainMaps({domain: MeshData(mesh)}))
-        disc.set({kappa: halves})
+        marked = MeshData.from_locators(mesh, {2: halves})
+        disc = discretize([model], DomainMaps({domain: marked}))
         (solution,) = Solver(disc[model]).solve()
-        y = ufl.SpatialCoordinate(mesh)
-        errors.append(error(solution, create_exact_solution(y, disc[kappa])))
+        errors.append(error(solution, disc[exact]))
     rates = np.log2(np.array(errors[:-1]) / np.array(errors[1:]))
     assert rates.min() > 2 - 0.15

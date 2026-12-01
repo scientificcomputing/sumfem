@@ -25,6 +25,7 @@ import functools
 import numbers
 import typing
 import weakref
+from collections.abc import Mapping
 
 import basix.ufl
 import numpy as np
@@ -39,7 +40,7 @@ from ufl_units import QuantityMixin
 from ..error_handling import ComponentError, check_name, qualified_name
 from .domains import Domain, domain_of
 from .elements import ElementSpec, as_element
-from .expressions import evaluate_constant
+from .expressions import as_expr, evaluate_constant
 from .si import Unit, has_units, si_factor, to_si
 
 _PIOLA = (
@@ -55,6 +56,7 @@ __all__ = [
     "Field",
     "FieldRole",
     "FieldTerminal",
+    "Indicator",
     "KnownCoefficient",
     "Parameter",
     "TimeDerivative",
@@ -648,3 +650,89 @@ class KnownCoefficient(ufl.Coefficient, QuantityMixin):
     def doc(self) -> str:
         """Description of the data."""
         return self._doc
+
+
+class Indicator(KnownCoefficient):
+    r"""The indicator of marked cells: one on them and zero on the others.
+
+    For a region :math:`R` of cells,
+
+    .. math::
+       :label: indicator
+
+       \begin{aligned}
+         \chi_R(\mathbf{x}) &= \begin{cases}
+           1 & \text{if } \mathbf{x} \in R, \\
+           0 & \text{otherwise},
+         \end{cases}
+       \end{aligned}
+
+    in DG0, filled by the discretization from the cell markers of its mesh
+    and not settable. Create it with
+    :meth:`~sumfem.symbolic.domains.Domain.indicator`, and build an
+    expression with a value per region with
+    :meth:`~sumfem.symbolic.domains.Domain.piecewise`, which takes on each
+    side of an interior facet the value of that side's region.
+
+    Args:
+        domain: The domain of the markers.
+        markers: The cell markers, at least one.
+
+    Raises:
+        ComponentError: Without markers.
+    """
+
+    _markers: tuple[str, ...]
+    """The cell markers."""
+
+    def __init__(self, domain: Domain, markers: tuple[str, ...]):
+        if not markers:
+            raise ComponentError("An indicator needs at least one cell marker.")
+        super().__init__(
+            f"{domain.name}.indicator[{','.join(markers)}]",
+            domain,
+            ("DG", 0),
+            doc=f"One on the cells marked {', '.join(markers)}, zero elsewhere",
+        )
+        self._markers = tuple(markers)
+
+    @property
+    def markers(self) -> tuple[str, ...]:
+        """The cell markers."""
+        return self._markers
+
+
+def create_piecewise(
+    domain: Domain,
+    values: Mapping[str | tuple[str, ...], ufl.core.expr.Expr | npt.ArrayLike],
+) -> ufl.core.expr.Expr:
+    """Create one expression over the union of regions, each region's value on it.
+
+    See :meth:`~sumfem.symbolic.domains.Domain.piecewise`, which calls it.
+
+    Args:
+        domain: The domain of the regions.
+        values: The value of each region, by its key, a cell marker or a
+            tuple of cell markers.
+
+    Returns:
+        The expression.
+
+    Raises:
+        ComponentError: Without regions, or if the values differ in shape.
+    """
+    if not values:
+        raise ComponentError("A piecewise expression needs at least one region.")
+    regions = [
+        (domain.indicator(*((key,) if isinstance(key, str) else key)), as_expr(v))
+        for key, v in values.items()
+    ]
+    shapes = {value.ufl_shape for _, value in regions}
+    if len(shapes) > 1:
+        raise ComponentError(
+            f"The values of a piecewise expression differ in shape: {shapes}."
+        )
+    expression = ufl.zero(*shapes.pop())
+    for chi, value in reversed(regions):
+        expression = ufl.conditional(ufl.eq(chi, 1.0), value, expression)
+    return expression

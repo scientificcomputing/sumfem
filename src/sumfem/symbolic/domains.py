@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import functools
 import typing
+from collections.abc import Mapping
 
 import basix
 import dolfinx
 import dolfinx.mesh
+import numpy.typing as npt
 import ufl
 from basix.ufl import element
 from ufl.domain import extract_domains
@@ -13,6 +15,9 @@ from ufl.finiteelement import AbstractFiniteElement
 
 from ..error_handling import ComponentError, check_name, qualified_name
 from .coordinates import Cartesian, CoordinateSystem
+
+if typing.TYPE_CHECKING:
+    from .terminals import Indicator
 
 __all__ = [
     "MEASURE_ENTITY_TYPE",
@@ -139,6 +144,9 @@ class Domain(ufl.Mesh):
     _measures: dict[MeasureName, ufl.Measure]
     """Measure over the whole domain, per integral type, created on first use."""
 
+    _indicators: dict[tuple[str, ...], Indicator]
+    """Indicator of each set of cell markers, created on first use."""
+
     _one_sided: dict[str, tuple[Subdomain, str | None]]
     """Facet markers seen from one side: the subdomain of cells on that side,
     and its own facet marker, or ``None`` for its whole boundary."""
@@ -174,6 +182,7 @@ class Domain(ufl.Mesh):
         self._name = name
         self._markers = {dim: {} for dim in range(self.tdim + 1)}
         self._measures = {}
+        self._indicators = {}
         self._one_sided = {}
         self._interfaces = {}
         self._length_scale = float(length_scale)
@@ -336,6 +345,83 @@ class Domain(ufl.Mesh):
         # degree into the metadata
         subdomain_id = self.marker_ids(markers, entity_type) if markers else None
         return base(subdomain_id, metadata=metadata, degree=degree)
+
+    def indicator(self, *markers: str) -> Indicator:
+        """The indicator of the cells with any of some markers.
+
+        One on those cells and zero on the others, see
+        :class:`~sumfem.symbolic.terminals.Indicator`. Indicators are cached,
+        so the same markers, in the same order, give the same indicator, and
+        the discretization fills one function for them.
+
+        Args:
+            markers: Cell markers, at least one.
+
+        Returns:
+            The indicator.
+        """
+        from .terminals import Indicator
+
+        if markers not in self._indicators:
+            self._indicators[markers] = Indicator(self, markers)
+        return self._indicators[markers]
+
+    def piecewise(
+        self,
+        values: Mapping[str | tuple[str, ...], ufl.core.expr.Expr | npt.ArrayLike],
+    ) -> ufl.core.expr.Expr:
+        r"""One expression over the union of regions, each region's value on it.
+
+        For the regions :math:`D_i` and their values :math:`K_i`, the keys
+        and values of ``values``, built from the :meth:`indicator`
+        :math:`\chi_{D_i}` of each region:
+
+        .. math::
+           :label: domain-piecewise
+
+           \begin{aligned}
+             K(\mathbf{x}) &= \begin{cases}
+               K_i & \text{if } \mathbf{x} \in D_i, \\
+               0 & \text{if } \mathbf{x} \notin \textstyle\bigcup_i D_i,
+             \end{cases} \\
+             D_i \cap D_j &= \emptyset \text{ for } i \neq j.
+           \end{aligned}
+
+        Note:
+            A cell takes its region's value through nested conditionals on the
+            indicators, so a value that is infinite or not a number outside its
+            region is never used there, unlike in the sum
+            :math:`\sum_i \chi_{D_i} K_i`, which can be written with
+            :meth:`indicator`.
+
+        Example:
+            A diffusivity of the electrode and of the channels. On an
+            interior facet, ``K("+")`` and ``K("-")`` are its values in the
+            two cells that share the facet, in an order the mesh gives each
+            facet. A term that is unchanged when they swap, such as their
+            harmonic mean in an interior penalty, needs no orientation, and
+            takes the value of both regions on a facet between them::
+
+                channels = ("InletChannel", "OutletChannel")
+                K = domain.piecewise({"Electrode": K_E, channels: K_C})
+                mean = 2 * K("+") * K("-") / (K("+") + K("-"))
+                penalty = mean / h * ufl.jump(c) * ufl.jump(v) * domain.dS()
+
+        Args:
+            values: The value :math:`K_i` of each region :math:`D_i`. A key
+                is a cell marker, or a tuple of cell markers whose cells
+                together make the region. A value is an expression, e.g. a
+                parameter or an expression of a field, or a number.
+
+        Returns:
+            The expression.
+
+        Raises:
+            ComponentError: Without regions, or if the values differ in shape.
+        """
+        from .terminals import create_piecewise
+
+        return create_piecewise(self, values)
 
     # Shortcuts for measure() with the integral type bound. Each takes
     # (*markers, degree=None, metadata=None).

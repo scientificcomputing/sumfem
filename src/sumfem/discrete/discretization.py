@@ -44,6 +44,7 @@ from ..symbolic.terminals import (
     Field,
     FieldRole,
     FieldTerminal,
+    Indicator,
     KnownCoefficient,
     Parameter,
     TimeDerivative,
@@ -271,6 +272,8 @@ class Discretization:
                 f"{terminal.name!r} is a placeholder for a time derivative. "
                 "Replace it with a time-stepping scheme before discretizing."
             )
+        elif isinstance(terminal, Indicator):
+            function = self._create_indicator(terminal)
         elif isinstance(terminal, Parameter | KnownCoefficient):
             space = self._shared_space(
                 domain_of(terminal.ufl_function_space()), terminal.ufl_element()
@@ -286,6 +289,28 @@ class Discretization:
                 f"Cannot discretize {terminal!r}. Expected a {qualified_name(Field)}, "
                 f"{qualified_name(Parameter)} or {qualified_name(KnownCoefficient)}."
             )
+        return function
+
+    def _create_indicator(self, indicator: Indicator) -> dolfinx.fem.Function:
+        """Create the function of an indicator, one on its marked cells.
+
+        Args:
+            indicator: The indicator.
+
+        Returns:
+            The piecewise constant function, with its ghost values.
+
+        Raises:
+            KeyError: If the mesh of its domain lacks one of its markers.
+        """
+        domain = domain_of(indicator.ufl_function_space())
+        space = self._shared_space(domain, indicator.ufl_element())
+        function = dolfinx.fem.Function(space, name=indicator.name)
+        marked = self.maps.mesh_data(domain)
+        tdim = marked.mesh.topology.dim
+        cells = np.concatenate([marked.entities(tdim, m) for m in indicator.markers])
+        function.x.array[space.dofmap.list[cells, 0]] = 1.0
+        function.x.scatter_forward()
         return function
 
     def _by_name(
@@ -384,10 +409,16 @@ class Discretization:
         Raises:
             ValueError: If a sympy quantity has the wrong dimension, or an
                 expression the wrong shape.
-            TypeError: For an expression given to a parameter.
+            TypeError: For an expression given to a parameter, or any value
+                given to an :class:`~sumfem.symbolic.terminals.Indicator`.
         """
         for key, value in values.items():
             terminal = self.terminal(key)
+            if isinstance(terminal, Indicator):
+                raise TypeError(
+                    f"Indicator {terminal.name!r} follows from the markers of "
+                    "the mesh, and cannot be set."
+                )
             function = self.function(terminal)
             unit = _unit_of(terminal)
             if _is_symbolic(value):

@@ -43,6 +43,9 @@
 .. autoclass:: KnownCoefficient
    :members:
 
+.. autoclass:: Indicator
+   :members:
+
 .. autofunction:: as_expr
 
 .. autofunction:: value_at_defaults
