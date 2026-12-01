@@ -721,6 +721,7 @@ reference = reference_solution(
 # the same polynomial degree as the original finite-element
 # approximation:
 
+
 # +
 def line_error(
     eta: dolfinx.fem.Function,
