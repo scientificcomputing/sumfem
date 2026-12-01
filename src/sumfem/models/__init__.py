@@ -7,6 +7,13 @@
 - Boundaries: :class:`BoundaryFlux`, :class:`Outflow`, and constraints
   with Lagrange multipliers, :class:`BoundaryConstraint` and
   :class:`DirichletMultiplier`.
+- Facets of discontinuous fields: the weighted interior penalty of
+  diffusion, :class:`WeightedInteriorPenalty`, with :class:`NitscheDirichlet`
+  on the boundary; upwinding of advection in convective form,
+  :class:`InteriorUpwinding` with :class:`InflowBoundary`, or conservative
+  form, :class:`UpwindFlux`; and for piecewise constants,
+  :class:`TwoPointFlux` with :class:`NonOrthogonalCorrection` and the
+  gradient of :class:`LeastSquaresMisfit`.
 - Interfaces between subdomains: :class:`InterfaceLagrangeMultiplier`, a condition
   across an interface with a Lagrange multiplier for the flux, or penalized,
   by an exchange flux, :class:`InterfacePenalty`, or by an energy,
@@ -29,6 +36,16 @@ Models of electrochemistry are in :mod:`sumfem.electrochemistry`.
 from .advection import Advection, ConservativeAdvection, ConvectiveAdvection
 from .boundary import BoundaryConstraint, BoundaryFlux, DirichletMultiplier, Outflow
 from .charge import Conduction
+from .dg import (
+    InflowBoundary,
+    InteriorUpwinding,
+    LeastSquaresMisfit,
+    NitscheDirichlet,
+    NonOrthogonalCorrection,
+    TwoPointFlux,
+    UpwindFlux,
+    WeightedInteriorPenalty,
+)
 from .diffusion import Accumulation, Diffusion, Poisson, Source
 from .flow import (
     Brinkman,
@@ -83,6 +100,14 @@ __all__ = [
     "GradDiv",
     "DirichletMultiplier",
     "Outflow",
+    "InflowBoundary",
+    "InteriorUpwinding",
+    "LeastSquaresMisfit",
+    "NitscheDirichlet",
+    "NonOrthogonalCorrection",
+    "TwoPointFlux",
+    "UpwindFlux",
+    "WeightedInteriorPenalty",
     "Poisson",
     "Source",
     "apply_coefficient",

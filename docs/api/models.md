@@ -48,6 +48,34 @@
    :members:
 ```
 
+## Facets of discontinuous fields
+
+```{eval-rst}
+.. autoclass:: WeightedInteriorPenalty
+   :members:
+
+.. autoclass:: NitscheDirichlet
+   :members:
+
+.. autoclass:: InteriorUpwinding
+   :members:
+
+.. autoclass:: InflowBoundary
+   :members:
+
+.. autoclass:: UpwindFlux
+   :members:
+
+.. autoclass:: TwoPointFlux
+   :members:
+
+.. autoclass:: NonOrthogonalCorrection
+   :members:
+
+.. autoclass:: LeastSquaresMisfit
+   :members:
+```
+
 ## Interfaces
 
 ```{eval-rst}
