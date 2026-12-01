@@ -328,13 +328,21 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-two-point)
 #
-# {py:class}`TwoPointFlux <sumfem.models.TwoPointFlux>` holds them:
+# {py:class}`TwoPointFlux <sumfem.models.TwoPointFlux>` holds $a_I^0$ and
+# {py:class}`TwoPointDirichlet <sumfem.models.TwoPointDirichlet>` holds $a_B^0$:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: TwoPointFlux
 # :start-at: def __init__
 # :prepend: class TwoPointFlux(Residual):
+# ```
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: TwoPointDirichlet
+# :start-at: def __init__
+# :prepend: class TwoPointDirichlet(Residual):
 # ```
 
 # The two-point flux is consistent only where the segment between the
@@ -366,13 +374,22 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # The centroids are a known coefficient, the coordinates interpolated into
 # piecewise constants.
 # {py:class}`NonOrthogonalCorrection <sumfem.models.NonOrthogonalCorrection>`
-# holds the correction:
+# holds the correction on the interior facets, and
+# {py:class}`~sumfem.models.NonOrthogonalDirichletCorrection` on the
+# boundary:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: NonOrthogonalCorrection
 # :start-at: def __init__
 # :prepend: class NonOrthogonalCorrection(Residual):
+# ```
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: NonOrthogonalDirichletCorrection
+# :start-at: def __init__
+# :prepend: class NonOrthogonalDirichletCorrection(Residual):
 # ```
 
 # The gradient is a second unknown, fitted in each cell by least squares to
@@ -392,14 +409,23 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # unknown, as in {doc}`../getting_started/04_energy_functionals`. Its
 # variation in the gradient alone, with the unknown held, gives the equations
 # of the gradient, the normal equations of the fit.
-# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` is that
-# functional:
+# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` holds the
+# terms of the neighbouring cells, and
+# {py:class}`LeastSquaresDirichletMisfit <sumfem.models.LeastSquaresDirichletMisfit>`
+# those of the boundary value; their sum is that functional:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: LeastSquaresMisfit
 # :start-at: def __init__
 # :prepend: class LeastSquaresMisfit(Functional):
+# ```
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: LeastSquaresDirichletMisfit
+# :start-at: def __init__
+# :prepend: class LeastSquaresDirichletMisfit(Functional):
 # ```
 
 # ### The weighted-average method
@@ -456,16 +482,22 @@ def create_weighted_average_residual(
     model = (
         models.Reaction("reaction", {u: 1}, {}, forward_rate=mu)
         + models.Source("source", u, f)
-        + models.TwoPointFlux("two_point", u, kappa, g)
+        + models.TwoPointFlux("two_point", u, kappa)
+        + models.TwoPointDirichlet("two_point_boundary", u, kappa, g)
         + flow
     )
     if correct:
         shape = (u.domain.geometric_dimension,)
         G = symbolic.Field("G", u.domain, ("DG", 0, shape))
-        misfit = models.LeastSquaresMisfit("gradient", G, u, centroids, g)
+        misfit = models.LeastSquaresMisfit(
+            "gradient", G, u, centroids
+        ) + models.LeastSquaresDirichletMisfit("gradient_boundary", G, u, centroids, g)
         model = (
             model
             + models.NonOrthogonalCorrection("correction", u, G, kappa, centroids)
+            + models.NonOrthogonalDirichletCorrection(
+                "correction_boundary", u, G, kappa, centroids
+            )
             + misfit.to_residual([G])
         )
     return model

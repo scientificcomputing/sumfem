@@ -19,14 +19,19 @@ from sumfem.models import (
     ConservativeAdvection,
     ConvectiveAdvection,
     Diffusion,
+    DivergenceCorrection,
     InflowBoundary,
     InteriorUpwinding,
+    LeastSquaresDirichletMisfit,
     LeastSquaresMisfit,
+    LeastSquaresNeumannMisfit,
     NitscheDirichlet,
     NonOrthogonalCorrection,
+    NonOrthogonalDirichletCorrection,
     Outflow,
     Reaction,
     Source,
+    TwoPointDirichlet,
     TwoPointFlux,
     UpwindFlux,
     WeightedInteriorPenalty,
@@ -34,6 +39,8 @@ from sumfem.models import (
 from sumfem.post_processing import norm
 from sumfem.solvers import Solver
 from sumfem.symbolic import Domain, Field, KnownCoefficient, UFLResidual
+
+from ..conftest import SIDES
 
 CELLS = ["interval", "triangle", "tetrahedron"]
 """The cell types of the comparisons: simplices, where FFCx evaluates the cell
@@ -207,9 +214,10 @@ def test_upwind_flux(cell, box, compare):
 
 @pytest.mark.parametrize("cell", CELLS)
 def test_two_point_flux_with_its_correction(cell, box, compare):
-    """The two-point fluxes of piecewise constants, the non-orthogonal
-    correction and the least-squares gradient, a second unknown, with a
-    boundary value on marked facets.
+    """The two-point fluxes of piecewise constants and the non-orthogonal
+    correction, with the least-squares gradient, a second unknown: a boundary
+    value on the left side, and a zero normal derivative fitted on the other
+    marked sides.
     """
     gdim = ufl.Cell(cell).topological_dimension
     mesh, V = create_dg_space(cell, 0)
@@ -249,20 +257,30 @@ def test_two_point_flux_with_its_correction(cell, box, compare):
         / (2 * ufl.dot(to_b, to_b) * area)
         * ufl.ds(1)
     )
+    walls = SIDES[1:] if gdim > 1 else SIDES[1:2]
+    ids = tuple(range(2, 2 + len(walls)))
+    J += ufl.dot(n, Gh) ** 2 / (2 * area) * ufl.ds(ids)
     F += ufl.derivative(J, Gh, v)
     names = {DOMAIN: mesh, "kappa": kappa_h, "centroids": c_h}
-    plain = UFLResidual("plain", F, [uh, Gh], names=names, markers={"ds": {1: "Left"}})
+    sides = {1: "Left", **dict(zip(ids, walls, strict=True))}
+    plain = UFLResidual("plain", F, [uh, Gh], names=names, markers={"ds": sides})
 
     u = Field("u", domain, ("DG", 0))
     G = Field("G", domain, ("DG", 0, (gdim,)))
     centroids = KnownCoefficient("centroids", domain, ("DG", 0, (gdim,)))
     x = ufl.SpatialCoordinate(domain)
+    value, left = 1 + x[gdim - 1], ("Left",)
+    misfit = (
+        LeastSquaresMisfit("c", G, u, centroids)
+        + LeastSquaresDirichletMisfit("c_left", G, u, centroids, value, left)
+        + LeastSquaresNeumannMisfit("c_walls", G, walls)
+    )
     model = (
-        TwoPointFlux("a", u, kappa, 1 + x[gdim - 1], markers=("Left",))
-        + NonOrthogonalCorrection("b", u, G, kappa, centroids, markers=("Left",))
-        + LeastSquaresMisfit(
-            "c", G, u, centroids, 1 + x[gdim - 1], markers=("Left",)
-        ).to_residual([G])
+        TwoPointFlux("a", u, kappa)
+        + TwoPointDirichlet("a_left", u, kappa, value, left)
+        + NonOrthogonalCorrection("b", u, G, kappa, centroids)
+        + NonOrthogonalDirichletCorrection("b_left", u, G, kappa, centroids, left)
+        + misfit.to_residual([G])
     )
     plain_values, model_values = create_diffusivity_values(plain, kappa, domain)
     plain_values["plain.centroids"] = ufl.SpatialCoordinate(plain.unknowns[0].domain)
@@ -272,15 +290,52 @@ def test_two_point_flux_with_its_correction(cell, box, compare):
     )
 
 
-def test_conservative_and_convective_upwinding_agree(box, same_assembly):
-    """For a divergence-free velocity, the conservative form with its upwind
-    flux, outflow and inflow equals the convective form with its upwinding and
-    inflow: by summation by parts, their difference is the divergence."""
+def test_the_least_squares_gradient_of_a_linear_field_between_walls_is_exact(box):
+    """The field x, with its values on the left and right sides and walls at
+    the bottom and top, where its normal derivative vanishes, as the fit
+    takes it there: the gradient is (1, 0) in every cell, the corners too."""
+    domain = Domain("square", "triangle")
+    u = Field("u", domain, ("DG", 0))
+    G = Field("G", domain, ("DG", 0, (2,)))
+    centroids = KnownCoefficient("centroids", domain, ("DG", 0, (2,)))
+    x = ufl.SpatialCoordinate(domain)
+    misfit = (
+        LeastSquaresMisfit("gradient", G, u, centroids)
+        + LeastSquaresDirichletMisfit("ends", G, u, centroids, x[0], ("Left", "Right"))
+        + LeastSquaresNeumannMisfit("walls", G, ("Bottom", "Top"))
+    )
+    residual = misfit.to_residual([G])
+    disc = discretize([residual], DomainMaps({domain: box("triangle")}))
+    disc.set({centroids: x})
+    disc.function(u).interpolate(lambda p: p[0])
+    (gradient,) = Solver(disc[residual]).solve()
+    values = gradient.x.array.reshape(-1, 2)
+    assert np.allclose(values, [1.0, 0.0], atol=1e-12)
+
+
+@pytest.mark.parametrize("velocity", ["constant", "diverging", "piecewise"])
+def test_the_divergence_correction_makes_the_conservative_form_convective(
+    velocity, box, same_assembly
+):
+    """The conservative form with its upwind flux, outflow and inflow, and the
+    correction of the divergence, equals the convective form with its
+    upwinding and inflow: by summation by parts, their difference is the
+    divergence in the cells and the jumps of the normal component across the
+    facets. For a constant velocity, without either, one with divergence, and
+    a piecewise constant one, whose normal component jumps; each is tangential
+    to the bottom and the top and enters through the left side."""
     domain = Domain("square", "triangle")
     u = Field("u", domain, ("DG", 1))
     x = ufl.SpatialCoordinate(domain)
-    beta, g = ufl.as_vector((2.0, 0.0)), 1 + x[1]
-    n = ufl.FacetNormal(domain)
+    known = {}
+    if velocity == "constant":
+        beta = ufl.as_vector((2.0, 0.0))
+    elif velocity == "diverging":
+        beta = ufl.as_vector((2.0 + x[0], x[1] * (1 - x[1])))
+    else:
+        beta = KnownCoefficient("beta", domain, ("DG", 0, (2,)))
+        known = {beta: ufl.as_vector((2.0 + x[0] + x[1], 0.0))}
+    g, n = 1 + x[1], ufl.FacetNormal(domain)
     convective = (
         ConvectiveAdvection("cells", u, beta)
         + InteriorUpwinding("facets", u, beta)
@@ -291,6 +346,7 @@ def test_conservative_and_convective_upwinding_agree(box, same_assembly):
         + UpwindFlux("facets", u, beta)
         + Outflow("outflow", u, beta, ("Right",))
         + BoundaryFlux("inflow", u, -ufl.dot(beta, n) * g, ("Left",))
+        + DivergenceCorrection("divergence", u, beta)
     )
     maps = DomainMaps({domain: box("triangle")})
     discretizations = [
@@ -300,6 +356,7 @@ def test_conservative_and_convective_upwinding_agree(box, same_assembly):
         0.5, 1.5, discretizations[0].function(u).x.array.size
     )
     for disc in discretizations:
+        disc.set(known)
         disc.function(u).x.array[:] = values
         disc.function(u).x.scatter_forward()
     same_assembly(discretizations[0][convective], discretizations[1][conservative])
@@ -335,14 +392,21 @@ def test_two_point_fluxes_converge_on_skewed_meshes_only_when_corrected(correct)
     model = (
         Reaction("reaction", {u: 1}, {}, forward_rate=1.0)
         + Source("source", u, source)
-        + TwoPointFlux("two_point", u, kappa, exact)
+        + TwoPointFlux("two_point", u, kappa)
+        + TwoPointDirichlet("two_point_boundary", u, kappa, exact)
     )
     if correct:
         G = Field("G", domain, ("DG", 0, (2,)))
+        misfit = LeastSquaresMisfit(
+            "gradient", G, u, centroids
+        ) + LeastSquaresDirichletMisfit("gradient_boundary", G, u, centroids, exact)
         model = (
             model
             + NonOrthogonalCorrection("correction", u, G, kappa, centroids)
-            + LeastSquaresMisfit("gradient", G, u, centroids, exact).to_residual([G])
+            + NonOrthogonalDirichletCorrection(
+                "correction_boundary", u, G, kappa, centroids
+            )
+            + misfit.to_residual([G])
         )
     halves = ufl.conditional(ufl.lt(x[0], 0.5), kappa_left, kappa_right)
     errors = []

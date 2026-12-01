@@ -11,9 +11,13 @@
   diffusion, :class:`WeightedInteriorPenalty`, with :class:`NitscheDirichlet`
   on the boundary; upwinding of advection in convective form,
   :class:`InteriorUpwinding` with :class:`InflowBoundary`, or conservative
-  form, :class:`UpwindFlux`; and for piecewise constants,
-  :class:`TwoPointFlux` with :class:`NonOrthogonalCorrection` and the
-  gradient of :class:`LeastSquaresMisfit`.
+  form, :class:`UpwindFlux`, with :class:`DivergenceCorrection` for a
+  discrete flow that is not free of divergence; and for piecewise constants,
+  :class:`TwoPointFlux` and :class:`TwoPointDirichlet`, corrected by
+  :class:`NonOrthogonalCorrection` and
+  :class:`NonOrthogonalDirichletCorrection` with the gradient of
+  :class:`LeastSquaresMisfit`, :class:`LeastSquaresDirichletMisfit` and
+  :class:`LeastSquaresNeumannMisfit`.
 - Interfaces between subdomains: :class:`InterfaceLagrangeMultiplier`, a condition
   across an interface with a Lagrange multiplier for the flux, or penalized,
   by an exchange flux, :class:`InterfacePenalty`, or by an energy,
@@ -37,11 +41,17 @@ from .advection import Advection, ConservativeAdvection, ConvectiveAdvection
 from .boundary import BoundaryConstraint, BoundaryFlux, DirichletMultiplier, Outflow
 from .charge import Conduction
 from .dg import (
+    DivergenceCorrection,
     InflowBoundary,
     InteriorUpwinding,
+    LeastSquaresDirichletMisfit,
     LeastSquaresMisfit,
+    LeastSquaresNeumannMisfit,
     NitscheDirichlet,
     NonOrthogonalCorrection,
+    NonOrthogonalDirichletCorrection,
+    NormalVelocityJump,
+    TwoPointDirichlet,
     TwoPointFlux,
     UpwindFlux,
     WeightedInteriorPenalty,
@@ -100,11 +110,17 @@ __all__ = [
     "GradDiv",
     "DirichletMultiplier",
     "Outflow",
+    "DivergenceCorrection",
     "InflowBoundary",
     "InteriorUpwinding",
+    "LeastSquaresDirichletMisfit",
     "LeastSquaresMisfit",
+    "LeastSquaresNeumannMisfit",
     "NitscheDirichlet",
     "NonOrthogonalCorrection",
+    "NonOrthogonalDirichletCorrection",
+    "NormalVelocityJump",
+    "TwoPointDirichlet",
     "TwoPointFlux",
     "UpwindFlux",
     "WeightedInteriorPenalty",

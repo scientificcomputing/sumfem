@@ -66,13 +66,31 @@
 .. autoclass:: UpwindFlux
    :members:
 
+.. autoclass:: NormalVelocityJump
+   :members:
+
+.. autoclass:: DivergenceCorrection
+   :members:
+
 .. autoclass:: TwoPointFlux
+   :members:
+
+.. autoclass:: TwoPointDirichlet
    :members:
 
 .. autoclass:: NonOrthogonalCorrection
    :members:
 
+.. autoclass:: NonOrthogonalDirichletCorrection
+   :members:
+
 .. autoclass:: LeastSquaresMisfit
+   :members:
+
+.. autoclass:: LeastSquaresDirichletMisfit
+   :members:
+
+.. autoclass:: LeastSquaresNeumannMisfit
    :members:
 ```
 
