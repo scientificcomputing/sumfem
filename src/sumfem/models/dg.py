@@ -18,11 +18,13 @@ from ufl.algorithms import expand_derivatives
 
 from sumfem.symbolic import Field, Functional, Residual, ResidualSum, as_expr
 
+from .boundary import BoundaryFlux, BoundaryMisfit
 from .diffusion import Source
 
 __all__ = [
     "DivergenceCorrection",
     "InflowBoundary",
+    "InteriorFlux",
     "InteriorUpwinding",
     "LeastSquaresDirichletMisfit",
     "LeastSquaresMisfit",
@@ -128,8 +130,8 @@ class NitscheDirichlet(Residual):
     r"""A boundary value of diffusion by Nitsche's method.
 
     The terms :eq:`dg-nitsche-dirichlet` of `Nitsche (1971)
-    <https://doi.org/10.1007/BF02995904>`_. Sum
-    it with :class:`~sumfem.models.Diffusion` and, for a discontinuous field,
+    <https://doi.org/10.1007/BF02995904>`_. Sum it with
+    :class:`~sumfem.models.Diffusion` and, for a discontinuous field,
     :class:`WeightedInteriorPenalty`. Other boundaries have no diffusive
     flux. As there, the cells are simplices.
 
@@ -263,12 +265,24 @@ class InteriorUpwinding(Residual):
         return (upwinding - ufl.inner(flux * jump_u, ufl.avg(w))) * domain.dS()
 
 
-class InflowBoundary(Residual):
+class InflowBoundary(BoundaryFlux):
     r"""The boundary value where the flow enters, for the convective form.
 
-    The upwinding of :class:`InteriorUpwinding` with the boundary value as
-    the value outside the domain, :eq:`dg-inflow-boundary`. Where the flow
-    leaves, it vanishes.
+    The upwinding of :class:`InteriorUpwinding` with the boundary value
+    :math:`g` as the value outside the domain: the inflow of
+    :class:`~sumfem.models.BoundaryFlux` is weighted by the negative part of
+    :math:`\boldsymbol{\beta} \cdot \mathbf{n}`, with the outward normal
+    :math:`\mathbf{n}`,
+
+    .. math::
+       :label: dg-inflow-boundary
+
+       \begin{aligned}
+         q &= -\frac{|\boldsymbol{\beta} \cdot \mathbf{n}|
+           - \boldsymbol{\beta} \cdot \mathbf{n}}{2}\, (u - g).
+       \end{aligned}
+
+    Where the flow leaves, it vanishes.
 
     Args:
         name: Name of the model.
@@ -279,15 +293,6 @@ class InflowBoundary(Residual):
             boundary.
     """
 
-    _field: Field
-    """The field."""
-    _velocity: ufl.core.expr.Expr
-    """The velocity."""
-    _value: ufl.core.expr.Expr
-    """The boundary value."""
-    _markers: tuple[str, ...]
-    """Facet markers of the boundary."""
-
     def __init__(
         self,
         name: str,
@@ -296,53 +301,93 @@ class InflowBoundary(Residual):
         value: ufl.core.expr.Expr | float,
         markers: tuple[str, ...] = (),
     ):
+        normal = ufl.dot(as_expr(velocity), ufl.FacetNormal(field.domain))
+        inflow = -0.5 * (abs(normal) - normal) * (field - as_expr(value))
+        super().__init__(name, field, inflow, markers)
+
+
+class InteriorFlux(Residual):
+    r"""A numerical flux of a discontinuous field through the interior facets.
+
+    The flux exchanges the field between the two cells of each interior
+    facet, :eq:`dg-interior-flux`. With the test function one, the terms of
+    each facet cancel, so the field is conserved.
+
+    Args:
+        name: Name of the model.
+        field: The field ``u``, of a discontinuous element.
+        flux: The flux through each interior facet, along the normal out of
+            its ``"+"`` side, of the field's shape.
+
+    Raises:
+        ValueError: If the flux has another shape than the field.
+    """
+
+    _field: Field
+    """The field."""
+    _flux: ufl.core.expr.Expr
+    """The flux through the interior facets."""
+
+    def __init__(
+        self,
+        name: str,
+        field: Field,
+        flux: ufl.core.expr.Expr | npt.ArrayLike,
+    ):
         super().__init__(name)
         self._field = field
-        self._velocity = as_expr(velocity)
-        self._value = as_expr(value)
-        self._markers = tuple(markers)
+        self._flux = as_expr(flux)
+        if self._flux.ufl_shape != field.ufl_shape:
+            raise ValueError(
+                f"The flux of {name!r} has the shape {self._flux.ufl_shape}, "
+                f"but {field.name!r} has {field.ufl_shape}."
+            )
 
     def residual(self) -> ufl.Form:
-        r"""The inflow of the difference to the boundary value.
+        r"""The flux times the jump of the test function.
 
-        With the outward normal :math:`\mathbf{n}` and the boundary value
-        :math:`g`, weighted by the negative part of
-        :math:`\boldsymbol{\beta} \cdot \mathbf{n}`,
+        With the flux :math:`\hat{F}` and the jump
+        :math:`[\![w]\!] = w^+ - w^-` across each interior facet :math:`F`,
 
         .. math::
-           :label: dg-inflow-boundary
+           :label: dg-interior-flux
 
            \begin{aligned}
-             b_B(u, w) &= \sum_{F \subset \Gamma} \int_F
-               \frac{|\boldsymbol{\beta} \cdot \mathbf{n}|
-               - \boldsymbol{\beta} \cdot \mathbf{n}}{2}\, (u - g)\, w
-               \,\mathrm{d}s.
+             b(u, w) &= \sum_F \int_F \hat{F}\, [\![w]\!] \,\mathrm{d}s.
            \end{aligned}
 
         Returns:
-            The form over the boundary.
+            The form over the interior facets.
         """
-        u, w, domain = self._field, self._field.v, self._field.domain
-        flux = ufl.dot(self._velocity, ufl.FacetNormal(domain))
-        inflow = 0.5 * (abs(flux) - flux)
-        form = ufl.inner(inflow * (u - self._value), w)
-        return form * domain.ds(*self._markers)
+        w, domain = self._field.v, self._field.domain
+        return ufl.inner(self._flux, ufl.jump(w)) * domain.dS()
 
 
-class UpwindFlux(Residual):
+class UpwindFlux(InteriorFlux):
     r"""The upwind flux of advection in conservative form on the interior facets.
 
-    The advective flux through a facet takes the value of the cell upstream of
-    it, :eq:`dg-upwind-flux`. Sum it with
-    :class:`~sumfem.models.ConservativeAdvection`; on the boundary,
-    :class:`~sumfem.models.Outflow` where the flow leaves and a
+    The advective flux through a facet takes the value of the cell upstream
+    of it. With the average :math:`\{q\} = \frac{1}{2} (q^+ + q^-)`, the
+    normal :math:`\mathbf{n}` out of the ``"+"`` side and the jump of
+    :eq:`dg-interior-flux`, the flux is
+
+    .. math::
+       :label: dg-upwind-flux
+
+       \begin{aligned}
+         \hat{F} &= \{\boldsymbol{\beta}\} \cdot \mathbf{n}\, \{u\}
+           + \frac{|\{\boldsymbol{\beta}\} \cdot \mathbf{n}|}{2}\, [\![u]\!].
+       \end{aligned}
+
+    Sum it with :class:`~sumfem.models.ConservativeAdvection`; on the
+    boundary, :class:`~sumfem.models.Outflow` where the flow leaves and a
     :class:`~sumfem.models.BoundaryFlux` of the inflow
-    :math:`-\boldsymbol{\beta} \cdot \mathbf{n}\, g` where it enters. With the
-    test function one, the facet terms cancel, so the advected quantity is
-    conserved for any velocity, e.g. a drift that is not divergence free. For a
-    divergence-free velocity, the sum equals that of the convective form with
-    :class:`InteriorUpwinding` and :class:`InflowBoundary`, and so it does for
-    a discrete flow with :class:`DivergenceCorrection`.
+    :math:`-\boldsymbol{\beta} \cdot \mathbf{n}\, g` where it enters. The
+    advected quantity is conserved for any velocity, e.g. a drift that is not
+    divergence free. For a divergence-free velocity, the sum equals that of
+    the convective form with :class:`InteriorUpwinding` and
+    :class:`InflowBoundary`, and so it does for a discrete flow with
+    :class:`DivergenceCorrection`.
 
     Args:
         name: Name of the model.
@@ -350,57 +395,41 @@ class UpwindFlux(Residual):
         velocity: The velocity ``beta``.
     """
 
-    _field: Field
-    """The field."""
-    _velocity: ufl.core.expr.Expr
-    """The velocity."""
-
     def __init__(
         self,
         name: str,
         field: Field,
         velocity: ufl.core.expr.Expr | npt.ArrayLike,
     ):
-        super().__init__(name)
-        self._field = field
-        self._velocity = as_expr(velocity)
-
-    def residual(self) -> ufl.Form:
-        r"""The flux of the upstream value through the interior facets.
-
-        With the notation of :eq:`dg-interior-upwinding`,
-
-        .. math::
-           :label: dg-upwind-flux
-
-           \begin{aligned}
-             b_I^c(u, w) &= \sum_F \int_F
-               \left( \{\boldsymbol{\beta}\} \cdot \mathbf{n}\, \{u\}
-               + \frac{|\{\boldsymbol{\beta}\} \cdot \mathbf{n}|}{2}\, [\![u]\!]
-               \right) [\![w]\!] \,\mathrm{d}s.
-           \end{aligned}
-
-        Returns:
-            The form over the interior facets.
-        """
-        u, w, domain = self._field, self._field.v, self._field.domain
-        flux = ufl.dot(ufl.avg(self._velocity), ufl.FacetNormal(domain)("+"))
-        upwind = flux * ufl.avg(u) + 0.5 * abs(flux) * ufl.jump(u)
-        return ufl.inner(upwind, ufl.jump(w)) * domain.dS()
+        n = ufl.FacetNormal(field.domain)("+")
+        normal = ufl.dot(ufl.avg(as_expr(velocity)), n)
+        flux = normal * ufl.avg(field) + 0.5 * abs(normal) * ufl.jump(field)
+        super().__init__(name, field, flux)
 
 
-class TwoPointFlux(Residual):
+class TwoPointFlux(InteriorFlux):
     r"""The two-point fluxes of the diffusion of piecewise constants.
 
     For piecewise constants, the gradients vanish, so the diffusion acts only
-    on the facets: the two-point fluxes of finite volumes,
-    :eq:`dg-two-point-flux`, with harmonic weights where the diffusivity jumps
-    (`Eymard, Gallouët and Herbin (2000)
-    <https://doi.org/10.1016/S1570-8659(00)07005-8>`_). They are consistent
-    where the segment between the centroids of the two cells of a facet is
-    orthogonal to it; elsewhere, add :class:`NonOrthogonalCorrection`. The
-    boundary has no diffusive flux without :class:`TwoPointDirichlet`. The
-    cells are simplices.
+    on the facets: the two-point fluxes of finite volumes, with harmonic
+    weights where the diffusivity jumps (`Eymard, Gallouët and Herbin (2000)
+    <https://doi.org/10.1016/S1570-8659(00)07005-8>`_). On a simplex, the
+    centroid of a cell :math:`K` lies at the distance :math:`\delta_K` from
+    its facet :math:`F`, and the flux of :eq:`dg-interior-flux` is
+
+    .. math::
+       :label: dg-two-point-flux
+
+       \begin{aligned}
+         \delta_K &= \frac{d}{d + 1}\, \frac{|K|}{|F|}, \\
+         T &= \frac{1}{\delta_{K^+} / \kappa^+ + \delta_{K^-} / \kappa^-}, \\
+         \hat{F} &= T\, [\![u]\!].
+       \end{aligned}
+
+    They are consistent where the segment between the centroids of the two
+    cells of a facet is orthogonal to it; elsewhere, add
+    :class:`NonOrthogonalCorrection`. The boundary has no diffusive flux
+    without :class:`TwoPointDirichlet`. The cells are simplices.
 
     Args:
         name: Name of the model.
@@ -408,50 +437,31 @@ class TwoPointFlux(Residual):
         diffusivity: The scalar diffusivity ``kappa``.
     """
 
-    _field: Field
-    """The field."""
-    _diffusivity: ufl.core.expr.Expr
-    """The diffusivity."""
-
     def __init__(
         self, name: str, field: Field, diffusivity: ufl.core.expr.Expr | float
     ):
-        super().__init__(name)
-        self._field = field
-        self._diffusivity = as_expr(diffusivity)
-
-    def residual(self) -> ufl.Form:
-        r"""The fluxes between the centroids of the cells of each interior facet.
-
-        On a simplex, the centroid of a cell :math:`K` lies at the distance
-        :math:`\delta_K` from its facet :math:`F`, and
-
-        .. math::
-           :label: dg-two-point-flux
-
-           \begin{aligned}
-             \delta_K &= \frac{d}{d + 1}\, \frac{|K|}{|F|}, \\
-             T &= \frac{1}{\delta_{K^+} / \kappa^+ + \delta_{K^-} / \kappa^-}, \\
-             a^0(u, w) &= \sum_F \int_F T\, [\![u]\!]\, [\![w]\!] \,\mathrm{d}s.
-           \end{aligned}
-
-        Returns:
-            The form over the interior facets.
-        """
-        u, w, domain = self._field, self._field.v, self._field.domain
-        kappa = self._diffusivity
+        domain, kappa = field.domain, as_expr(diffusivity)
         d = domain.topological_dimension
         delta = d / (d + 1) * ufl.CellVolume(domain) / ufl.FacetArea(domain)
         T = 1 / (delta("+") / kappa("+") + delta("-") / kappa("-"))
-        return ufl.inner(T * ufl.jump(u), ufl.jump(w)) * domain.dS()
+        super().__init__(name, field, T * ufl.jump(field))
 
 
-class TwoPointDirichlet(Residual):
+class TwoPointDirichlet(BoundaryFlux):
     r"""The two-point flux of piecewise constants to a boundary value.
 
-    The flux from the centroid of a cell to the value on its facets of the
-    boundary, :eq:`dg-two-point-dirichlet`, as :class:`TwoPointFlux` has
-    between the centroids of two cells.
+    The flux from the centroid of a cell to the value :math:`g` on its
+    facets of the boundary, as :class:`TwoPointFlux` has between the
+    centroids of two cells: with the distance :math:`\delta_K` of
+    :eq:`dg-two-point-flux`, the inflow of
+    :class:`~sumfem.models.BoundaryFlux` is
+
+    .. math::
+       :label: dg-two-point-dirichlet
+
+       \begin{aligned}
+         q &= -\frac{\kappa}{\delta_K}\, (u - g).
+       \end{aligned}
 
     Args:
         name: Name of the model.
@@ -462,15 +472,6 @@ class TwoPointDirichlet(Residual):
             boundary.
     """
 
-    _field: Field
-    """The field."""
-    _diffusivity: ufl.core.expr.Expr
-    """The diffusivity."""
-    _value: ufl.core.expr.Expr
-    """The boundary value."""
-    _markers: tuple[str, ...]
-    """Facet markers of the boundary."""
-
     def __init__(
         self,
         name: str,
@@ -479,48 +480,40 @@ class TwoPointDirichlet(Residual):
         value: ufl.core.expr.Expr | float,
         markers: tuple[str, ...] = (),
     ):
-        super().__init__(name)
-        self._field = field
-        self._diffusivity = as_expr(diffusivity)
-        self._value = as_expr(value)
-        self._markers = tuple(markers)
-
-    def residual(self) -> ufl.Form:
-        r"""The fluxes from the centroids to the boundary value.
-
-        With the distance :math:`\delta_K` of :eq:`dg-two-point-flux` and the
-        boundary value :math:`g`,
-
-        .. math::
-           :label: dg-two-point-dirichlet
-
-           \begin{aligned}
-             a^0_\Gamma(u, w) &= \sum_{F \subset \Gamma} \int_F
-               \frac{\kappa}{\delta_K}\, (u - g)\, w \,\mathrm{d}s.
-           \end{aligned}
-
-        Returns:
-            The form over the boundary.
-        """
-        u, w, domain = self._field, self._field.v, self._field.domain
+        domain = field.domain
         d = domain.topological_dimension
         delta = d / (d + 1) * ufl.CellVolume(domain) / ufl.FacetArea(domain)
-        boundary = ufl.inner(self._diffusivity / delta * (u - self._value), w)
-        return boundary * domain.ds(*self._markers)
+        inflow = -as_expr(diffusivity) / delta * (field - as_expr(value))
+        super().__init__(name, field, inflow, markers)
 
 
-class NonOrthogonalCorrection(Residual):
+class NonOrthogonalCorrection(InteriorFlux):
     r"""The flux along the facets that two-point fluxes miss on non-orthogonal meshes.
 
-    The over-relaxed correction :eq:`dg-non-orthogonal-correction` of Jasak
-    (PhD thesis, Imperial College London, 1996) splits the normal into the
-    direction between the centroids of the two cells of a facet, which
-    :class:`TwoPointFlux` takes, and a remainder along the facet, whose flux it
-    takes with a cell gradient of the field, e.g. of
+    The over-relaxed correction of Jasak (PhD thesis, Imperial College
+    London, 1996) splits the normal into the direction between the centroids
+    :math:`\mathbf{c}^\pm` of the two cells of a facet, which
+    :class:`TwoPointFlux` takes, and a remainder along the facet, whose flux
+    it takes with a cell gradient :math:`\mathbf{G}` of the field, e.g. of
     :class:`LeastSquaresMisfit` (Eqs. (3)-(4) of `Darwish, Mangani and
-    Moukalled (2017) <https://doi.org/10.1080/10407790.2017.1330060>`_). On
-    meshes whose facets are orthogonal to the segments between the centroids,
-    e.g. crossed meshes of squares, it vanishes.
+    Moukalled (2017) <https://doi.org/10.1080/10407790.2017.1330060>`_). Both
+    parts take the diffusivity of the two-point flux, :math:`\kappa_T`, with
+    :math:`T` and :math:`\delta` of :eq:`dg-two-point-flux`, so the flux of
+    :eq:`dg-interior-flux` is
+
+    .. math::
+       :label: dg-non-orthogonal-correction
+
+       \begin{aligned}
+         \mathbf{d} &= \mathbf{c}^- - \mathbf{c}^+, \\
+         \mathbf{k} &= \mathbf{n}
+           - \frac{\mathbf{d}}{\mathbf{d} \cdot \mathbf{n}}, \\
+         \kappa_T &= T\, (\delta_{K^+} + \delta_{K^-}), \\
+         \hat{F} &= -\kappa_T\, \mathbf{k} \cdot \{\mathbf{G}\}.
+       \end{aligned}
+
+    On meshes whose facets are orthogonal to the segments between the
+    centroids, e.g. crossed meshes of squares, it vanishes.
 
     Args:
         name: Name of the model.
@@ -531,15 +524,6 @@ class NonOrthogonalCorrection(Residual):
             piecewise constant vectors set to the spatial coordinate.
     """
 
-    _field: Field
-    """The field."""
-    _gradient: Field
-    """The gradient of the field."""
-    _diffusivity: ufl.core.expr.Expr
-    """The diffusivity."""
-    _centroids: ufl.core.expr.Expr
-    """The centroids of the cells."""
-
     def __init__(
         self,
         name: str,
@@ -548,58 +532,37 @@ class NonOrthogonalCorrection(Residual):
         diffusivity: ufl.core.expr.Expr | float,
         centroids: ufl.core.expr.Expr,
     ):
-        super().__init__(name)
-        self._field = field
-        self._gradient = gradient
-        self._diffusivity = as_expr(diffusivity)
-        self._centroids = centroids
-
-    def residual(self) -> ufl.Form:
-        r"""The flux of the gradient along the interior facets.
-
-        With the centroids :math:`\mathbf{c}^\pm` of the two cells of a facet,
-        :math:`T` and :math:`\delta` of :eq:`dg-two-point-flux`, and the
-        gradient :math:`\mathbf{G}`, both parts take the diffusivity of the
-        two-point flux, :math:`\kappa_T`:
-
-        .. math::
-           :label: dg-non-orthogonal-correction
-
-           \begin{aligned}
-             \mathbf{d} &= \mathbf{c}^- - \mathbf{c}^+, \\
-             \mathbf{k} &= \mathbf{n}
-               - \frac{\mathbf{d}}{\mathbf{d} \cdot \mathbf{n}}, \\
-             \kappa_T &= T\, (\delta_{K^+} + \delta_{K^-}), \\
-             c(\mathbf{G}, w) &= -\sum_F \int_F
-               \kappa_T\, \mathbf{k} \cdot \{\mathbf{G}\}\, [\![w]\!]
-               \,\mathrm{d}s.
-           \end{aligned}
-
-        Returns:
-            The form over the interior facets.
-        """
-        w, G, domain = self._field.v, self._gradient, self._field.domain
-        c, kappa = self._centroids, self._diffusivity
-        n = ufl.FacetNormal(domain)
+        domain, kappa, c = field.domain, as_expr(diffusivity), centroids
+        n = ufl.FacetNormal(domain)("+")
         between = c("-") - c("+")
-        k = n("+") - between / ufl.dot(between, n("+"))
+        k = n - between / ufl.dot(between, n)
         d = domain.topological_dimension
         delta = d / (d + 1) * ufl.CellVolume(domain) / ufl.FacetArea(domain)
         kappa_T = (delta("+") + delta("-")) / (
             delta("+") / kappa("+") + delta("-") / kappa("-")
         )
-        flux = kappa_T * ufl.dot(ufl.avg(G), k)
-        return -ufl.inner(flux, ufl.jump(w)) * domain.dS()
+        flux = -kappa_T * ufl.dot(ufl.avg(gradient), k)
+        super().__init__(name, field, flux)
 
 
-class NonOrthogonalDirichletCorrection(Residual):
+class NonOrthogonalDirichletCorrection(BoundaryFlux):
     r"""The correction of :class:`TwoPointDirichlet` on non-orthogonal boundary facets.
 
     The correction of :class:`NonOrthogonalCorrection` on a facet of the
-    boundary, :eq:`dg-non-orthogonal-dirichlet-correction`, where the
-    facet's point takes the place of the other centroid
-    (Eqs. (24)-(25) of `Darwish, Mangani and Moukalled (2017)
-    <https://doi.org/10.1080/10407790.2017.1330060>`_).
+    boundary, where the facet's point :math:`\mathbf{x}` takes the place of
+    the other centroid (Eqs. (24)-(25) of `Darwish, Mangani and Moukalled
+    (2017) <https://doi.org/10.1080/10407790.2017.1330060>`_): with the
+    centroid :math:`\mathbf{c}` of the facet's cell, the inflow of
+    :class:`~sumfem.models.BoundaryFlux` is
+
+    .. math::
+       :label: dg-non-orthogonal-dirichlet-correction
+
+       \begin{aligned}
+         \mathbf{k}_\Gamma &= \mathbf{n} - \frac{\mathbf{x} - \mathbf{c}}
+           {(\mathbf{x} - \mathbf{c}) \cdot \mathbf{n}}, \\
+         q &= \kappa\, \mathbf{k}_\Gamma \cdot \mathbf{G}.
+       \end{aligned}
 
     Args:
         name: Name of the model.
@@ -611,17 +574,6 @@ class NonOrthogonalDirichletCorrection(Residual):
             boundary.
     """
 
-    _field: Field
-    """The field."""
-    _gradient: Field
-    """The gradient of the field."""
-    _diffusivity: ufl.core.expr.Expr
-    """The diffusivity."""
-    _centroids: ufl.core.expr.Expr
-    """The centroids of the cells."""
-    _markers: tuple[str, ...]
-    """Facet markers of the boundary."""
-
     def __init__(
         self,
         name: str,
@@ -631,38 +583,12 @@ class NonOrthogonalDirichletCorrection(Residual):
         centroids: ufl.core.expr.Expr,
         markers: tuple[str, ...] = (),
     ):
-        super().__init__(name)
-        self._field = field
-        self._gradient = gradient
-        self._diffusivity = as_expr(diffusivity)
-        self._centroids = centroids
-        self._markers = tuple(markers)
-
-    def residual(self) -> ufl.Form:
-        r"""The flux of the gradient along the boundary facets.
-
-        With the point :math:`\mathbf{x}` of a facet of the boundary
-        :math:`\Gamma` and the centroid :math:`\mathbf{c}` of its cell,
-
-        .. math::
-           :label: dg-non-orthogonal-dirichlet-correction
-
-           \begin{aligned}
-             \mathbf{k}_\Gamma &= \mathbf{n} - \frac{\mathbf{x} - \mathbf{c}}
-               {(\mathbf{x} - \mathbf{c}) \cdot \mathbf{n}}, \\
-             c_\Gamma(\mathbf{G}, w) &= -\sum_{F \subset \Gamma} \int_F
-               \kappa\, \mathbf{k}_\Gamma \cdot \mathbf{G}\, w \,\mathrm{d}s.
-           \end{aligned}
-
-        Returns:
-            The form over the boundary.
-        """
-        w, G, domain = self._field.v, self._gradient, self._field.domain
-        c = self._centroids
+        domain = field.domain
         x, n = ufl.SpatialCoordinate(domain), ufl.FacetNormal(domain)
-        k = n - (x - c) / ufl.dot(x - c, n)
-        boundary = -ufl.inner(self._diffusivity * ufl.dot(G, k), w)
-        return boundary * domain.ds(*self._markers)
+        to_boundary = x - centroids
+        k = n - to_boundary / ufl.dot(to_boundary, n)
+        inflow = as_expr(diffusivity) * ufl.dot(gradient, k)
+        super().__init__(name, field, inflow, markers)
 
 
 class LeastSquaresMisfit(Functional):
@@ -670,13 +596,12 @@ class LeastSquaresMisfit(Functional):
 
     The gradient of each cell fits the differences of the field to the cells
     across its facets by least squares, :eq:`dg-least-squares-misfit`, so it
-    is exact for linear functions
-    on any mesh. Its variation in the gradient alone,
-    ``to_residual([gradient])``, gives the equations of the gradient, the
-    normal equations of the fit, with the field held. Each cell needs
+    is exact for linear functions on any mesh. Its variation in the gradient
+    alone, ``to_residual([gradient])``, gives the equations of the gradient,
+    the normal equations of the fit, with the field held. Each cell needs
     neighbours in as many independent directions as the dimension; on the
-    boundary, :class:`LeastSquaresDirichletMisfit` and
-    :class:`LeastSquaresNeumannMisfit` add them.
+    boundary, :class:`~sumfem.models.BoundaryMisfit` adds them, e.g.
+    :class:`LeastSquaresDirichletMisfit` and :class:`LeastSquaresNeumannMisfit`.
 
     Args:
         name: Name of the functional.
@@ -735,12 +660,22 @@ class LeastSquaresMisfit(Functional):
         return interior * domain.dS()
 
 
-class LeastSquaresDirichletMisfit(Functional):
+class LeastSquaresDirichletMisfit(BoundaryMisfit):
     r"""The misfit of a gradient of piecewise constants to a boundary value.
 
-    The term of :class:`LeastSquaresMisfit` of a facet of the boundary,
-    :eq:`dg-least-squares-dirichlet-misfit`, with the value at the facet's
-    point in the place of the neighbour.
+    The boundary value :math:`g` at the facet's point :math:`\mathbf{x}`
+    takes the place of the neighbour of :eq:`dg-least-squares-misfit`, with
+    the centroid :math:`\mathbf{c}_K` of the facet's cell: the misfit and the
+    weight of :class:`~sumfem.models.BoundaryMisfit`, averaged over each
+    facet :math:`F`, are
+
+    .. math::
+       :label: dg-least-squares-dirichlet-misfit
+
+       \begin{aligned}
+         e &= \mathbf{G}_K \cdot (\mathbf{x} - \mathbf{c}_K) - (g - u_K), \\
+         w &= \frac{1}{|\mathbf{x} - \mathbf{c}_K|^2\, |F|}.
+       \end{aligned}
 
     Args:
         name: Name of the functional.
@@ -752,17 +687,6 @@ class LeastSquaresDirichletMisfit(Functional):
             boundary.
     """
 
-    _gradient: Field
-    """The gradient."""
-    _field: Field
-    """The field."""
-    _centroids: ufl.core.expr.Expr
-    """The centroids of the cells."""
-    _value: ufl.core.expr.Expr
-    """The boundary value."""
-    _markers: tuple[str, ...]
-    """Facet markers of the boundary."""
-
     def __init__(
         self,
         name: str,
@@ -772,87 +696,41 @@ class LeastSquaresDirichletMisfit(Functional):
         value: ufl.core.expr.Expr | float,
         markers: tuple[str, ...] = (),
     ):
-        super().__init__(name)
-        self._gradient = gradient
-        self._field = field
-        self._centroids = centroids
-        self._value = as_expr(value)
-        self._markers = tuple(markers)
-
-    def functional(self) -> ufl.Form:
-        r"""The misfits to the boundary value.
-
-        With the point :math:`\mathbf{x}` of a facet of the boundary
-        :math:`\Gamma`, the centroid :math:`\mathbf{c}_K` of its cell and the
-        value :math:`g`,
-
-        .. math::
-           :label: dg-least-squares-dirichlet-misfit
-
-           \begin{aligned}
-             J_\Gamma(\mathbf{G}, u) &= \sum_{F \subset \Gamma}
-               \frac{\left( \mathbf{G}_K \cdot (\mathbf{x} - \mathbf{c}_K)
-               - (g - u_K) \right)^2}{2\, |\mathbf{x} - \mathbf{c}_K|^2}.
-           \end{aligned}
-
-        Returns:
-            The form over the boundary.
-        """
-        G, u, domain = self._gradient, self._field, self._gradient.domain
-        x, area = ufl.SpatialCoordinate(domain), ufl.FacetArea(domain)
-        to_boundary = x - self._centroids
-        misfit = ufl.dot(G, to_boundary) - (self._value - u)
-        squared = ufl.inner(misfit, misfit)
-        boundary = squared / (2 * ufl.dot(to_boundary, to_boundary) * area)
-        return boundary * domain.ds(*self._markers)
+        domain = gradient.domain
+        to_boundary = ufl.SpatialCoordinate(domain) - centroids
+        misfit = ufl.dot(gradient, to_boundary) - (as_expr(value) - field)
+        area = ufl.FacetArea(domain)
+        weight = 1 / (ufl.dot(to_boundary, to_boundary) * area)
+        super().__init__(name, misfit, weight, markers)
 
 
-class LeastSquaresNeumannMisfit(Functional):
+class LeastSquaresNeumannMisfit(BoundaryMisfit):
     r"""The misfit of a gradient of piecewise constants to a zero normal derivative.
 
-    The term of :class:`LeastSquaresMisfit` of a facet of a boundary where
-    the field has no normal derivative, e.g. a wall without flux,
-    :eq:`dg-least-squares-neumann-misfit`.
+    On a boundary where the field has no normal derivative, e.g. a wall
+    without flux, the misfit and the weight of
+    :class:`~sumfem.models.BoundaryMisfit`, with the outward normal
+    :math:`\mathbf{n}` and averaged over each facet :math:`F`, are
+
+    .. math::
+       :label: dg-least-squares-neumann-misfit
+
+       \begin{aligned}
+         e &= \mathbf{n} \cdot \mathbf{G}_K, \\
+         w &= \frac{1}{|F|}.
+       \end{aligned}
 
     Args:
         name: Name of the functional.
         gradient: The gradient ``G``, piecewise constant.
-        markers: Facet markers of the boundary ``Gamma_N``. Empty for the
-            whole boundary.
+        markers: Facet markers of the boundary ``Gamma``. Empty for the whole
+            boundary.
     """
 
-    _gradient: Field
-    """The gradient."""
-    _markers: tuple[str, ...]
-    """Facet markers of the boundary."""
-
     def __init__(self, name: str, gradient: Field, markers: tuple[str, ...] = ()):
-        super().__init__(name)
-        self._gradient = gradient
-        self._markers = tuple(markers)
-
-    def functional(self) -> ufl.Form:
-        r"""The normal derivatives of the gradient on the boundary.
-
-        With the outward normal :math:`\mathbf{n}` of a facet of the boundary
-        :math:`\Gamma_N`,
-
-        .. math::
-           :label: dg-least-squares-neumann-misfit
-
-           \begin{aligned}
-             J_N(\mathbf{G}) &= \sum_{F \subset \Gamma_N}
-               \frac{(\mathbf{n} \cdot \mathbf{G}_K)^2}{2}.
-           \end{aligned}
-
-        Returns:
-            The form over the boundary.
-        """
-        G, domain = self._gradient, self._gradient.domain
-        n, area = ufl.FacetNormal(domain), ufl.FacetArea(domain)
-        normal = ufl.dot(G, n)
-        wall = ufl.inner(normal, normal) / (2 * area)
-        return wall * domain.ds(*self._markers)
+        domain = gradient.domain
+        normal = ufl.dot(gradient, ufl.FacetNormal(domain))
+        super().__init__(name, normal, 1 / ufl.FacetArea(domain), markers)
 
 
 class NormalVelocityJump(Residual):

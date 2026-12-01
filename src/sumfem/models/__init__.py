@@ -4,9 +4,10 @@
   :class:`Diffusion`, :class:`ConvectiveAdvection` and
   :class:`ConservativeAdvection`, :class:`Source` and :class:`Poisson`, and
   Ohmic :class:`Conduction`.
-- Boundaries: :class:`BoundaryFlux`, :class:`Outflow`, and constraints
-  with Lagrange multipliers, :class:`BoundaryConstraint` and
-  :class:`DirichletMultiplier`.
+- Boundaries: :class:`BoundaryFlux`, :class:`Outflow`, constraints with
+  Lagrange multipliers, :class:`BoundaryConstraint` and
+  :class:`DirichletMultiplier`, and conditions by least squares,
+  :class:`BoundaryMisfit`.
 - Facets of discontinuous fields: the weighted interior penalty of
   diffusion, :class:`WeightedInteriorPenalty`, with :class:`NitscheDirichlet`
   on the boundary; upwinding of advection in convective form,
@@ -17,7 +18,8 @@
   :class:`NonOrthogonalCorrection` and
   :class:`NonOrthogonalDirichletCorrection` with the gradient of
   :class:`LeastSquaresMisfit`, :class:`LeastSquaresDirichletMisfit` and
-  :class:`LeastSquaresNeumannMisfit`.
+  :class:`LeastSquaresNeumannMisfit`; the fluxes through the interior facets
+  are each an :class:`InteriorFlux`.
 - Interfaces between subdomains: :class:`InterfaceLagrangeMultiplier`, a condition
   across an interface with a Lagrange multiplier for the flux, or penalized,
   by an exchange flux, :class:`InterfacePenalty`, or by an energy,
@@ -38,11 +40,18 @@ Models of electrochemistry are in :mod:`sumfem.electrochemistry`.
 """
 
 from .advection import Advection, ConservativeAdvection, ConvectiveAdvection
-from .boundary import BoundaryConstraint, BoundaryFlux, DirichletMultiplier, Outflow
+from .boundary import (
+    BoundaryConstraint,
+    BoundaryFlux,
+    BoundaryMisfit,
+    DirichletMultiplier,
+    Outflow,
+)
 from .charge import Conduction
 from .dg import (
     DivergenceCorrection,
     InflowBoundary,
+    InteriorFlux,
     InteriorUpwinding,
     LeastSquaresDirichletMisfit,
     LeastSquaresMisfit,
@@ -94,6 +103,7 @@ __all__ = [
     "ConvectiveAdvection",
     "BoundaryConstraint",
     "BoundaryFlux",
+    "BoundaryMisfit",
     "Conduction",
     "Diffusion",
     "InterfaceLagrangeMultiplier",
@@ -112,6 +122,7 @@ __all__ = [
     "Outflow",
     "DivergenceCorrection",
     "InflowBoundary",
+    "InteriorFlux",
     "InteriorUpwinding",
     "LeastSquaresDirichletMisfit",
     "LeastSquaresMisfit",

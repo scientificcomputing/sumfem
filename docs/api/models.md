@@ -46,6 +46,9 @@
 
 .. autoclass:: DirichletMultiplier
    :members:
+
+.. autoclass:: BoundaryMisfit
+   :members:
 ```
 
 ## Facets of discontinuous fields
@@ -61,6 +64,9 @@
    :members:
 
 .. autoclass:: InflowBoundary
+   :members:
+
+.. autoclass:: InteriorFlux
    :members:
 
 .. autoclass:: UpwindFlux

@@ -291,13 +291,15 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-inflow)
 #
-# {py:class}`InflowBoundary <sumfem.models.InflowBoundary>` holds it:
+# {py:class}`InflowBoundary <sumfem.models.InflowBoundary>` holds it, as the
+# inflow $q$ of a {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`, whose
+# residual is $-\int_{\Gamma} q\, w \,\mathrm{d}s$:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: InflowBoundary
 # :start-at: def __init__
-# :prepend: class InflowBoundary(Residual):
+# :prepend: class InflowBoundary(BoundaryFlux):
 # ```
 
 # With the upwinding and the inflow term, and $\mu_0 > 0$ in
@@ -328,21 +330,24 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-two-point)
 #
-# {py:class}`TwoPointFlux <sumfem.models.TwoPointFlux>` holds $a_I^0$ and
-# {py:class}`TwoPointDirichlet <sumfem.models.TwoPointDirichlet>` holds $a_B^0$:
+# {py:class}`TwoPointFlux <sumfem.models.TwoPointFlux>` holds $a_I^0$, as the
+# flux $\hat{F}$ of an {py:class}`InteriorFlux <sumfem.models.InteriorFlux>`,
+# whose residual is $\sum_F \int_F \hat{F}\, [\![w]\!] \,\mathrm{d}s$, and
+# {py:class}`TwoPointDirichlet <sumfem.models.TwoPointDirichlet>` holds $a_B^0$,
+# as an inflow:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: TwoPointFlux
 # :start-at: def __init__
-# :prepend: class TwoPointFlux(Residual):
+# :prepend: class TwoPointFlux(InteriorFlux):
 # ```
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: TwoPointDirichlet
 # :start-at: def __init__
-# :prepend: class TwoPointDirichlet(Residual):
+# :prepend: class TwoPointDirichlet(BoundaryFlux):
 # ```
 
 # The two-point flux is consistent only where the segment between the
@@ -382,14 +387,14 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :language: python
 # :pyobject: NonOrthogonalCorrection
 # :start-at: def __init__
-# :prepend: class NonOrthogonalCorrection(Residual):
+# :prepend: class NonOrthogonalCorrection(InteriorFlux):
 # ```
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: NonOrthogonalDirichletCorrection
 # :start-at: def __init__
-# :prepend: class NonOrthogonalDirichletCorrection(Residual):
+# :prepend: class NonOrthogonalDirichletCorrection(BoundaryFlux):
 # ```
 
 # The gradient is a second unknown, fitted in each cell by least squares to
@@ -410,9 +415,7 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # variation in the gradient alone, with the unknown held, gives the equations
 # of the gradient, the normal equations of the fit.
 # {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` holds the
-# terms of the neighbouring cells, and
-# {py:class}`LeastSquaresDirichletMisfit <sumfem.models.LeastSquaresDirichletMisfit>`
-# those of the boundary value; their sum is that functional:
+# terms of the neighbouring cells:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
@@ -421,11 +424,17 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :prepend: class LeastSquaresMisfit(Functional):
 # ```
 #
+# On a boundary facet, the boundary value takes the place of the neighbour, in
+# a {py:class}`BoundaryMisfit <sumfem.models.BoundaryMisfit>`, the weighted
+# square $\frac{1}{2} \int_\Gamma w\, e^2 \,\mathrm{d}s$ of a misfit $e$;
+# {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives its misfit and
+# weight, and the sum of the two is that functional:
+#
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: LeastSquaresDirichletMisfit
 # :start-at: def __init__
-# :prepend: class LeastSquaresDirichletMisfit(Functional):
+# :prepend: class LeastSquaresDirichletMisfit(BoundaryMisfit):
 # ```
 
 # ### The weighted-average method
