@@ -194,46 +194,19 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 #
 # The symmetric term keeps the diffusion symmetric in $u$ and $w$, as it is in
 # $a_\mathcal{K}$ of {eq}`weighted-by-parts`, and the penalty makes it stable
-# for a large enough $\alpha$. A model holds the terms, a
-# {py:class}`Residual <sumfem.symbolic.Residual>` as
-# in {doc}`../getting_started/02_components`:
-
-
-# +
-class WeightedInteriorPenalty(symbolic.Residual):
-    """The weighted interior penalty of the diffusion on the interior facets.
-
-    Args:
-        name: Name of the model.
-        field: The unknown, of a discontinuous element.
-        diffusivity: The diffusivity, constant in each cell.
-        penalty: The penalty constant.
-    """
-
-    def __init__(self, name, field, diffusivity, penalty):
-        super().__init__(name)
-        self.field = field
-        self.diffusivity = symbolic.as_expr(diffusivity)
-        self.penalty = symbolic.as_expr(penalty)
-
-    def residual(self):
-        u, w, domain = self.field, self.field.v, self.field.domain
-        kappa_p, kappa_m = self.diffusivity("+"), self.diffusivity("-")
-        omega_p = kappa_m / (kappa_p + kappa_m)
-        omega_m = kappa_p / (kappa_p + kappa_m)
-        gamma = kappa_p * kappa_m / (kappa_p + kappa_m)
-        n = ufl.FacetNormal(domain)("+")
-        h = ufl.avg(ufl.CellVolume(domain) / ufl.FacetArea(domain))
-        grad_u, grad_w = ufl.grad(u), ufl.grad(w)
-        flux_u = omega_p * kappa_p * grad_u("+") + omega_m * kappa_m * grad_u("-")
-        flux_w = omega_p * kappa_p * grad_w("+") + omega_m * kappa_m * grad_w("-")
-        jump_u, jump_w = ufl.jump(u), ufl.jump(w)
-        consistency = ufl.dot(flux_u, n) * jump_w + ufl.dot(flux_w, n) * jump_u
-        penalty = self.penalty * gamma / h * jump_u * jump_w
-        return (penalty - consistency) * domain.dS()
-
-
-# -
+# for a large enough $\alpha$. The model
+# {py:class}`WeightedInteriorPenalty <sumfem.models.WeightedInteriorPenalty>`
+# holds the terms, a {py:class}`Residual <sumfem.symbolic.Residual>` as in
+# {doc}`../getting_started/02_components`. Its constructor keeps the
+# arguments, as UFL expressions by {py:func}`as_expr <sumfem.symbolic.as_expr>`,
+# and its residual builds the terms from them:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: WeightedInteriorPenalty
+# :start-at: def __init__
+# :prepend: class WeightedInteriorPenalty(Residual):
+# ```
 
 # Where $\kappa^+ = \kappa^-$, $a_I$ is the symmetric interior penalty
 # method; where $\kappa$ jumps, it takes the diffusivity of each side.
@@ -265,32 +238,15 @@ class WeightedInteriorPenalty(symbolic.Residual):
 # In terms of fluxes, the two terms are upwinding, and for degree zero they
 # make the method for the flow the upwind finite volume scheme of Section 9.2
 # of {footcite}`EYMARD2000713`, which also takes the boundary value where the
-# flow enters, as the inflow term below does. A model holds them:
-
-
-# +
-class InteriorUpwinding(symbolic.Residual):
-    """The centered term of the flow and its upwinding on the interior facets.
-
-    Args:
-        name: Name of the model.
-        field: The unknown, of a discontinuous element.
-        velocity: The velocity of the flow.
-    """
-
-    def __init__(self, name, field, velocity):
-        super().__init__(name)
-        self.field = field
-        self.velocity = symbolic.as_expr(velocity)
-
-    def residual(self):
-        u, w = self.field, self.field.v
-        flux = ufl.dot(ufl.avg(self.velocity), ufl.FacetNormal(u.domain)("+"))
-        upwinding = 0.5 * abs(flux) * ufl.jump(w)
-        return (-flux * ufl.avg(w) + upwinding) * ufl.jump(u) * u.domain.dS()
-
-
-# -
+# flow enters, as the inflow term below does.
+# {py:class}`InteriorUpwinding <sumfem.models.InteriorUpwinding>` holds them:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: InteriorUpwinding
+# :start-at: def __init__
+# :prepend: class InteriorUpwinding(Residual):
+# ```
 
 # Swapping the names of the sides leaves $b_I$ unchanged too.
 #
@@ -312,40 +268,14 @@ class InteriorUpwinding(symbolic.Residual):
 # \end{aligned}
 # $$ (weighted-nitsche)
 #
-# A model holds them:
-
-
-# +
-class NitscheBoundary(symbolic.Residual):
-    """Nitsche's terms of the diffusion with the boundary value.
-
-    Args:
-        name: Name of the model.
-        field: The unknown, of a discontinuous element.
-        diffusivity: The diffusivity.
-        boundary_value: The boundary value.
-        penalty: The penalty constant.
-    """
-
-    def __init__(self, name, field, diffusivity, boundary_value, penalty):
-        super().__init__(name)
-        self.field = field
-        self.diffusivity = symbolic.as_expr(diffusivity)
-        self.boundary_value = symbolic.as_expr(boundary_value)
-        self.penalty = symbolic.as_expr(penalty)
-
-    def residual(self):
-        u, w, kappa = self.field, self.field.v, self.diffusivity
-        n = ufl.FacetNormal(u.domain)
-        h = ufl.CellVolume(u.domain) / ufl.FacetArea(u.domain)
-        difference = u - self.boundary_value
-        flux_u = ufl.dot(kappa * ufl.grad(u), n)
-        flux_w = ufl.dot(kappa * ufl.grad(w), n)
-        penalty = self.penalty * kappa / h * difference * w
-        return (penalty - flux_u * w - difference * flux_w) * u.domain.ds()
-
-
-# -
+# {py:class}`NitscheDirichlet <sumfem.models.NitscheDirichlet>` holds them:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: NitscheDirichlet
+# :start-at: def __init__
+# :prepend: class NitscheDirichlet(Residual):
+# ```
 
 # Nitsche's method imposes the boundary value on the diffusion. The flow takes
 # it where it enters, where $\boldsymbol{\beta} \cdot \mathbf{n} < 0$, by the
@@ -361,34 +291,14 @@ class NitscheBoundary(symbolic.Residual):
 # \end{aligned}
 # $$ (weighted-inflow)
 #
-# A model holds it:
-
-
-# +
-class InflowBoundary(symbolic.Residual):
-    """The boundary value where the flow enters.
-
-    Args:
-        name: Name of the model.
-        field: The unknown, of a discontinuous element.
-        velocity: The velocity of the flow.
-        boundary_value: The boundary value.
-    """
-
-    def __init__(self, name, field, velocity, boundary_value):
-        super().__init__(name)
-        self.field = field
-        self.velocity = symbolic.as_expr(velocity)
-        self.boundary_value = symbolic.as_expr(boundary_value)
-
-    def residual(self):
-        u, w = self.field, self.field.v
-        flux = ufl.dot(self.velocity, ufl.FacetNormal(u.domain))
-        inflow = 0.5 * (abs(flux) - flux)
-        return inflow * (u - self.boundary_value) * w * u.domain.ds()
-
-
-# -
+# {py:class}`InflowBoundary <sumfem.models.InflowBoundary>` holds it:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: InflowBoundary
+# :start-at: def __init__
+# :prepend: class InflowBoundary(Residual):
+# ```
 
 # With the upwinding and the inflow term, and $\mu_0 > 0$ in
 # {eq}`weighted-assumptions`, the flow and the reaction control $u$ and its
@@ -418,37 +328,14 @@ class InflowBoundary(symbolic.Residual):
 # \end{aligned}
 # $$ (weighted-two-point)
 #
-# A model holds them:
-
-
-# +
-class TwoPointFlux(symbolic.Residual):
-    """The two-point fluxes of the diffusion of piecewise constants.
-
-    Args:
-        name: Name of the model.
-        field: The unknown, piecewise constant.
-        diffusivity: The diffusivity, constant in each cell.
-        boundary_value: The boundary value.
-    """
-
-    def __init__(self, name, field, diffusivity, boundary_value):
-        super().__init__(name)
-        self.field = field
-        self.diffusivity = symbolic.as_expr(diffusivity)
-        self.boundary_value = symbolic.as_expr(boundary_value)
-
-    def residual(self):
-        u, w, domain = self.field, self.field.v, self.field.domain
-        kappa, d = self.diffusivity, domain.topological_dimension
-        delta = d / (d + 1) * ufl.CellVolume(domain) / ufl.FacetArea(domain)
-        transmissibility = 1 / (delta("+") / kappa("+") + delta("-") / kappa("-"))
-        interior = transmissibility * ufl.jump(u) * ufl.jump(w)
-        boundary = kappa / delta * (u - self.boundary_value) * w
-        return interior * domain.dS() + boundary * domain.ds()
-
-
-# -
+# {py:class}`TwoPointFlux <sumfem.models.TwoPointFlux>` holds them:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: TwoPointFlux
+# :start-at: def __init__
+# :prepend: class TwoPointFlux(Residual):
+# ```
 
 # The two-point flux is consistent only where the segment between the
 # centroids $\mathbf{c}^\pm$ of the two cells of a facet is orthogonal to it
@@ -477,44 +364,16 @@ class TwoPointFlux(symbolic.Residual):
 # $$ (weighted-correction)
 #
 # The centroids are a known coefficient, the coordinates interpolated into
-# piecewise constants. A model holds the correction:
-
-
-# +
-class NonOrthogonalCorrection(symbolic.Residual):
-    """The flux along the facets that two-point fluxes miss on non-orthogonal meshes.
-
-    Args:
-        name: Name of the model.
-        field: The unknown, piecewise constant.
-        gradient: The gradient of the unknown, piecewise constant.
-        diffusivity: The diffusivity, constant in each cell.
-        centroids: The centroids of the cells.
-    """
-
-    def __init__(self, name, field, gradient, diffusivity, centroids):
-        super().__init__(name)
-        self.field, self.gradient, self.centroids = field, gradient, centroids
-        self.diffusivity = symbolic.as_expr(diffusivity)
-
-    def residual(self):
-        w, G, domain = self.field.v, self.gradient, self.field.domain
-        c, kappa = self.centroids, self.diffusivity
-        x, n = ufl.SpatialCoordinate(domain), ufl.FacetNormal(domain)
-        between = c("-") - c("+")
-        k = n("+") - between / ufl.dot(between, n("+"))
-        d = domain.topological_dimension
-        delta = d / (d + 1) * ufl.CellVolume(domain) / ufl.FacetArea(domain)
-        kappa_T = (delta("+") + delta("-")) / (
-            delta("+") / kappa("+") + delta("-") / kappa("-")
-        )
-        k_boundary = n - (x - c) / ufl.dot(x - c, n)
-        interior = -kappa_T * ufl.dot(k, ufl.avg(G)) * ufl.jump(w)
-        boundary = -kappa * ufl.dot(k_boundary, G) * w
-        return interior * domain.dS() + boundary * domain.ds()
-
-
-# -
+# piecewise constants.
+# {py:class}`NonOrthogonalCorrection <sumfem.models.NonOrthogonalCorrection>`
+# holds the correction:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: NonOrthogonalCorrection
+# :start-at: def __init__
+# :prepend: class NonOrthogonalCorrection(Residual):
+# ```
 
 # The gradient is a second unknown, fitted in each cell by least squares to
 # the values in the neighbouring cells, and to the boundary value on its
@@ -532,47 +391,16 @@ class NonOrthogonalCorrection(symbolic.Residual):
 # {py:class}`Functional <sumfem.symbolic.Functional>` of the gradient and the
 # unknown, as in {doc}`../getting_started/04_energy_functionals`. Its
 # variation in the gradient alone, with the unknown held, gives the equations
-# of the gradient, the normal equations of the fit:
-
-
-# +
-class LeastSquaresMisfit(symbolic.Functional):
-    """The misfit of a gradient of piecewise constants to the neighbouring values.
-
-    Args:
-        name: Name of the functional.
-        gradient: The gradient, piecewise constant.
-        field: The unknown, piecewise constant.
-        centroids: The centroids of the cells.
-        boundary_value: The boundary value.
-    """
-
-    def __init__(self, name, gradient, field, centroids, boundary_value):
-        super().__init__(name)
-        self.gradient, self.field, self.centroids = gradient, field, centroids
-        self.boundary_value = symbolic.as_expr(boundary_value)
-
-    def functional(self):
-        G, u, domain, c = (
-            self.gradient,
-            self.field,
-            self.gradient.domain,
-            self.centroids,
-        )
-        x, area = ufl.SpatialCoordinate(domain), ufl.FacetArea(domain)
-        between = c("-") - c("+")
-        difference = u("-") - u("+")
-        interior = (
-            (ufl.dot(between, G("+")) - difference) ** 2
-            + (ufl.dot(between, G("-")) - difference) ** 2
-        ) / (2 * ufl.dot(between, between) * area("+"))
-        to_boundary = x - c
-        misfit = ufl.dot(to_boundary, G) - (self.boundary_value - u)
-        boundary = misfit**2 / (2 * ufl.dot(to_boundary, to_boundary) * area)
-        return interior * domain.dS() + boundary * domain.ds()
-
-
-# -
+# of the gradient, the normal equations of the fit.
+# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` is that
+# functional:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: LeastSquaresMisfit
+# :start-at: def __init__
+# :prepend: class LeastSquaresMisfit(Functional):
+# ```
 
 # ### The weighted-average method
 #
@@ -615,29 +443,29 @@ def create_weighted_average_residual(
     Returns:
         The sum of the model of the equation and the models of the facets.
     """
-    flow = InteriorUpwinding("interior_flow", u, beta) + InflowBoundary(
+    flow = models.InteriorUpwinding("interior_flow", u, beta) + models.InflowBoundary(
         "inflow", u, beta, g
     )
     if u.ufl_element().degree > 0:
         return (
             create_advection_diffusion_reaction(u, kappa, beta, mu, f)
-            + WeightedInteriorPenalty("interior_diffusion", u, kappa, penalty)
-            + NitscheBoundary("boundary_diffusion", u, kappa, g, penalty)
+            + models.WeightedInteriorPenalty("interior_diffusion", u, kappa, penalty)
+            + models.NitscheDirichlet("boundary_diffusion", u, kappa, g, penalty)
             + flow
         )
     model = (
         models.Reaction("reaction", {u: 1}, {}, forward_rate=mu)
         + models.Source("source", u, f)
-        + TwoPointFlux("two_point", u, kappa, g)
+        + models.TwoPointFlux("two_point", u, kappa, g)
         + flow
     )
     if correct:
         shape = (u.domain.geometric_dimension,)
         G = symbolic.Field("G", u.domain, ("DG", 0, shape))
-        misfit = LeastSquaresMisfit("gradient", G, u, centroids, g)
+        misfit = models.LeastSquaresMisfit("gradient", G, u, centroids, g)
         model = (
             model
-            + NonOrthogonalCorrection("correction", u, G, kappa, centroids)
+            + models.NonOrthogonalCorrection("correction", u, G, kappa, centroids)
             + misfit.to_residual([G])
         )
     return model
@@ -1111,7 +939,7 @@ if MPI.COMM_WORLD.rank == 0:
 # a finite volume scheme of first order, which needs the non-orthogonal
 # correction where the facets are not orthogonal to the segments between the
 # centroids.
-#
+
 # ## References
 #
 # ```{footbibliography}
