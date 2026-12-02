@@ -13,13 +13,14 @@
   on the boundary; upwinding of advection in convective form,
   :class:`InteriorUpwinding` with :class:`InflowBoundary`, or conservative
   form, :class:`UpwindFlux`, with :class:`DivergenceCorrection` for a
-  discrete flow that is not free of divergence; and for piecewise constants,
-  :class:`TwoPointFlux` and :class:`TwoPointDirichlet`, corrected by
-  :class:`NonOrthogonalCorrection` and
-  :class:`NonOrthogonalDirichletCorrection` with the gradient of
+  discrete flow that is not free of divergence; the fluxes through the
+  interior facets are each an :class:`InteriorFlux`.
+- Finite volumes of piecewise constants: :class:`TwoPointFlux` and
+  :class:`TwoPointDirichlet`, with :func:`centroid_to_facet_distance` and
+  :func:`transmissibility`, corrected by :class:`NonOrthogonalCorrection`
+  and :class:`NonOrthogonalDirichletCorrection` with the gradient of
   :class:`LeastSquaresMisfit`, :class:`LeastSquaresDirichletMisfit` and
-  :class:`LeastSquaresNeumannMisfit`; the fluxes through the interior facets
-  are each an :class:`InteriorFlux`.
+  :class:`LeastSquaresNeumannMisfit`.
 - Interfaces between subdomains: :class:`InterfaceLagrangeMultiplier`, a condition
   across an interface with a Lagrange multiplier for the flux, or penalized,
   by an exchange flux, :class:`InterfacePenalty`, or by an energy,
@@ -53,19 +54,23 @@ from .dg import (
     InflowBoundary,
     InteriorFlux,
     InteriorUpwinding,
-    LeastSquaresDirichletMisfit,
-    LeastSquaresMisfit,
-    LeastSquaresNeumannMisfit,
     NitscheDirichlet,
-    NonOrthogonalCorrection,
-    NonOrthogonalDirichletCorrection,
     NormalVelocityJump,
-    TwoPointDirichlet,
-    TwoPointFlux,
     UpwindFlux,
     WeightedInteriorPenalty,
 )
 from .diffusion import Accumulation, Diffusion, Poisson, Source
+from .finite_volume import (
+    LeastSquaresDirichletMisfit,
+    LeastSquaresMisfit,
+    LeastSquaresNeumannMisfit,
+    NonOrthogonalCorrection,
+    NonOrthogonalDirichletCorrection,
+    TwoPointDirichlet,
+    TwoPointFlux,
+    centroid_to_facet_distance,
+    transmissibility,
+)
 from .flow import (
     Brinkman,
     BrinkmanForchheimer,
@@ -135,6 +140,8 @@ __all__ = [
     "TwoPointFlux",
     "UpwindFlux",
     "WeightedInteriorPenalty",
+    "centroid_to_facet_distance",
+    "transmissibility",
     "Poisson",
     "Source",
     "apply_coefficient",

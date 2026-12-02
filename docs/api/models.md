@@ -77,6 +77,14 @@
 
 .. autoclass:: DivergenceCorrection
    :members:
+```
+
+## Finite volumes of piecewise constants
+
+```{eval-rst}
+.. autofunction:: centroid_to_facet_distance
+
+.. autofunction:: transmissibility
 
 .. autoclass:: TwoPointFlux
    :members:
