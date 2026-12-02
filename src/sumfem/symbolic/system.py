@@ -16,6 +16,7 @@ import typing
 
 import ufl
 from ufl.algorithms import expand_derivatives
+from ufl.algorithms.estimate_degrees import estimate_total_polynomial_degree
 
 from ..error_handling import SystemBuildError
 from .components import Jacobian, Residual
@@ -53,6 +54,43 @@ def _placed(form: ufl.Form | ufl.ZeroBaseForm | None) -> ufl.Form | None:
     """
     block = _nonempty(form)
     return None if block is None else place_subdomain_integrals(block)
+
+
+RESIDUAL_DEGREE = "sumfem_residual_quadrature_degree"
+"""Metadata of an integral of a system: the quadrature degree estimated for
+the residual it was derived from, see :func:`with_residual_degrees`."""
+
+
+def with_residual_degrees(form: FormOrZero) -> FormOrZero:
+    """Tag each integral of a residual with its estimated quadrature degree.
+
+    Each integral without an explicit degree gets the degree UFL estimates
+    for its integrand as the metadata :data:`RESIDUAL_DEGREE`. The Jacobian
+    derived from the residual keeps the tag, and the discretization uses it
+    as the degree of both, bounded by its ``max_quadrature_degree``, so each
+    term of the Jacobian is integrated with the same rule as the residual
+    term it is derived from.
+
+    Args:
+        form: A residual, or a block of one.
+
+    Returns:
+        The form with its integrals tagged.
+    """
+    if isinstance(form, ufl.ZeroBaseForm):
+        return form
+    integrals = []
+    for integral in form.integrals():
+        if "quadrature_degree" not in integral.metadata():
+            estimate = estimate_total_polynomial_degree(
+                expand_derivatives(integral.integrand())
+            )
+            degree = max(estimate) if isinstance(estimate, tuple) else estimate
+            integral = integral.reconstruct(
+                metadata={**integral.metadata(), RESIDUAL_DEGREE: degree}
+            )
+        integrals.append(integral)
+    return ufl.Form(integrals)
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -273,22 +311,58 @@ class System:
         trials = self.trial_functions
 
         def renumbered(form: FormOrZero) -> FormOrZero:
+            """Map a form to the system's coordinates, scales and arguments.
+
+            Args:
+                form: A form of the summands.
+
+            Returns:
+                The form with the coordinates applied, each equation scaled
+                and the fields' arguments replaced by the blocks'.
+            """
             return replace(replace(apply_coordinates(form), scale), renumber)
 
         def linearize(form: FormOrZero) -> FormOrZero:
+            """Derive the Jacobian of a renumbered residual.
+
+            Args:
+                form: The residual.
+
+            Returns:
+                Its derivative with respect to the unknowns, in the
+                directions of the trial functions.
+            """
             if isinstance(form, ufl.ZeroBaseForm):
                 return ufl.ZeroBaseForm((*form.arguments(), trials[0]))
             if len(order) == 1:
                 return ufl.derivative(form, order[0], trials[0])
             return ufl.derivative(form, list(order), list(trials))
 
-        def total(forms: typing.Iterable[FormOrZero]) -> FormOrZero:
+        def sum_forms(forms: typing.Iterable[FormOrZero]) -> FormOrZero:
+            """Add forms.
+
+            Args:
+                forms: The forms, at least one.
+
+            Returns:
+                Their sum.
+            """
             return functools.reduce(lambda a, b: a + b, forms)
 
         residual_forms = [F_m for F_m, _, _ in self._summands]
         jacobians = [J_m for _, J_m, _ in self._summands]
         preconditioners = [P_m for _, _, P_m in self._summands]
-        F = expand_derivatives(renumbered(total(residual_forms)))
+        F = expand_derivatives(renumbered(sum_forms(residual_forms)))
+        # Tag the residual's integrals with their estimated quadrature degrees
+        # before linearizing, so the Jacobian is integrated with the same ones
+        if len(order) == 1:
+            F = with_residual_degrees(F)
+        elif not isinstance(F, ufl.ZeroBaseForm):
+            F = sum_forms(
+                with_residual_degrees(F_i)
+                for F_i in ufl.extract_blocks(F)
+                if F_i is not None
+            )
 
         # The Jacobian of each summand: hand-written if given, else derived
         jacobian_terms = [
@@ -300,12 +374,12 @@ class System:
         if all(J_m is None for J_m in jacobians):
             J = expand_derivatives(linearize(F))
         else:
-            J = expand_derivatives(total(jacobian_terms))
+            J = expand_derivatives(sum_forms(jacobian_terms))
 
         P = None
         if any(P_m is not None for P_m in preconditioners):
             P = expand_derivatives(
-                total(
+                sum_forms(
                     renumbered(P_m.linearized(order)) if P_m is not None else J_m
                     for P_m, J_m in zip(preconditioners, jacobian_terms, strict=True)
                 )
