@@ -12,34 +12,63 @@
 #     name: python3
 # ---
 
-# # A porous electrode benchmark
+# # A porous electrode benchmark: two potentials coupled by Butler-Volmer kinetics
 #
-# This demo solves the porous electrode of the benchmark of
-# {cite}`Wang2025`, in one, two and three dimensions, and validates it
-# against a reference solution of the problem reduced to one dimension, see
-# {ref}`electrode-validation`. It shows how to:
+# In this example, we solve the porous electrode benchmark of {cite}`Wang2025`
+# in one, two and three dimensions. To verify the solutions, we compare them
+# with an accurate solution of the problem reduced to one dimension, see
+# {ref}`electrode-verification`. We show how to:
 #
-# - Build a battery model with sumfem's
-#   {ref}`models of electrochemistry <electrode-electrochemistry>`, then
+# - Model the electronic and ionic conduction in a porous electrode with
+#   sumfem's {ref}`models of electrochemistry <electrode-electrochemistry>`,
 #   with its {ref}`generic components <electrode-generic>` alone, and in
 #   {ref}`plain UFL <electrode-ufl>`
-# - Give its parameters units, check them, and solve the model scaled
+# - Give the parameters units, check them, and solve the model scaled
 # - Reduce the model to
 #   {ref}`one equation for the overpotential <electrode-one-equation>`
 #
-# ## The model
+# ## A dual-continuum model of the electrode
 #
-# In porous electrode theory {cite}`NewmanTiedemann1975`, a macrohomogeneous
-# model, the pores of the electrode are not resolved. Averaged over a
-# volume, the solid and the electrolyte become two continua that coexist
-# at every point, each with its own potential: the dual-continuum model of
-# {cite}`Wang2025`. In an electrode of width $W$, the solid has the potential
-# $\phi_e$ and the conductivity $\sigma$, and the electrolyte the potential
-# $\phi_l$ and the conductivity $\kappa$. The reaction at their interface,
-# of specific area $a$, carries the current $a\, i(\eta)$ from the solid to
-# the electrolyte, by Butler-Volmer kinetics
-# {cite}`Butler1924,ErdeyGruzVolmer1930` with the exchange current density
-# $i_0$,
+# Porous electrode theory {cite}`NewmanTobias1962,NewmanTiedemann1975` does
+# not resolve the pores of the electrode, which are filled with electrolyte.
+# Instead, it averages the solid and the electrolyte over small volumes, so
+# that both become continua that coexist at every point, each with its own
+# potential. Wang et al. {cite}`Wang2025` frame this model as a
+# dual-continuum model, after the double-porosity model of the flow through
+# fissured rock {cite}`Barenblatt1960`. There, two pressures coexist at every
+# point, and liquid flows between them in proportion to their difference.
+#
+# ```{admonition} Model simplifications
+# :class: note
+#
+# Following {cite}`Wang2025`, we
+#
+# - neglect the transport of species, which holds where the concentrations
+#   vary little;
+# - take the temperature as uniform, neglecting the heat of the current and
+#   of the reaction;
+# - take the porosity of the electrode as uniform;
+# - assume a one-electron reaction with symmetric transfer coefficients.
+#
+# All coefficients of the model are therefore constant. In general, the
+# conductivity of the electrolyte, the exchange current density and the
+# equilibrium potential vary with the concentrations and the temperature.
+# The effective conductivities and the specific area also vary with the
+# porosity. The current changes the coefficients only indirectly, through
+# the concentrations and the heat.
+#
+# The reaction then couples only the conduction in the two phases.
+# Electrochemists call this a secondary current distribution: it includes
+# the ohmic and the kinetic losses, but not those of mass transport.
+# ```
+#
+# In an electrode of thickness $W$, the solid has the potential $\phi_e$ and
+# the effective electronic conductivity $\sigma$. The electrolyte has the
+# potential $\phi_l$ and the effective ionic conductivity $\kappa$. At their
+# interface, of active area $a$ per unit volume, the reaction carries the
+# current $a\, i(\eta)$ from the solid to the electrolyte. Butler-Volmer
+# kinetics {cite}`Butler1924,ErdeyGruzVolmer1930` give $i(\eta)$ from the
+# exchange current density $i_0$:
 #
 # $$
 # \begin{aligned}
@@ -51,9 +80,11 @@
 # $$ (electrode)
 #
 # with the overpotential $\eta$ and the equilibrium potential $E_{eq}$. The
-# applied current density $j$ enters the solid through the current
-# collector at $x = 0$, and leaves the electrolyte through the membrane at
-# $x = W$:
+# applied current density $j$ enters the solid through the current collector
+# at $x = 0$. It leaves the electrolyte through the membrane at $x = W$. The
+# benchmark applies a negative $j$, which reverses the direction of the
+# current. The reaction is then a reduction, as when the negative electrode
+# of a battery charges:
 #
 # $$
 # \begin{aligned}
@@ -62,9 +93,9 @@
 # \end{aligned}
 # $$ (electrode-currents)
 #
-# and no current crosses the other boundaries.
+# with the outward unit normal $n$. No current crosses the other boundaries.
 #
-# We import the relevant packages required for this modelling
+# We use the following packages:
 
 # + tags=["hide-input"]
 import os
@@ -100,12 +131,12 @@ if "PYVISTA_JUPYTER_BACKEND" not in os.environ:
     pyvista.set_jupyter_backend("static")
 # -
 
-# ## The electrode
+# ## Mesh, boundaries and parameters
 #
-# The electrode is a rectangle of width $W$ and height $H$, of
-# quadrilaterals, in the precision of PETSc's real type, which assembly and
-# solvers use. The potentials are of degree two. The number of cells across
-# the electrode is shared with the meshes of the other dimensions below:
+# We mesh the electrode, a rectangle of width $W$ and height $H$, with
+# quadrilaterals. We give the mesh the precision of PETSc's real type, which
+# assembly and the solvers use, and the potentials the degree two. We reuse the
+# number of cells across the electrode in the other dimensions below:
 
 cell_name = "quadrilateral"
 degree = 2
@@ -120,12 +151,12 @@ rectangle = dolfinx.mesh.create_rectangle(
     dtype=dtype,
 )
 
-# The current collector and the membrane are located by their coordinates.
-# The tolerance of the locators is relative to the width and to the
-# precision of the coordinates, as an absolute one, such as the default of
-# {py:func}`np.isclose <numpy.isclose>`, does not scale with the size of the
-# electrode, see {ref}`units-length-scale`. The symbolic domain has the width
-# as its length scale.
+# We locate the current collector and the membrane by their coordinates. We
+# make the tolerance relative to the width and to the precision of the
+# coordinates. An absolute tolerance, such as the default of
+# {py:func}`np.isclose <numpy.isclose>`, would not scale with the size of the
+# electrode, see {ref}`units-length-scale`. We give the symbolic domain the
+# width as its length scale.
 
 
 # +
@@ -150,10 +181,10 @@ marked = mark(rectangle, 1, width, tolerance)
 domain = symbolic.Domain.from_mesh("electrode", rectangle, length_scale=width)
 # -
 
-# The parameters have the values of the benchmark, in their units, so that
-# sumfem can check the units, see {ref}`units-checking`, and scale the
-# equations, see {ref}`units-scaling`. The potentials are fields in volts,
-# of a typical size of a tenth of a volt:
+# We give the parameters the values of the benchmark in their units. With these
+# units, we check the equations, see {ref}`units-checking`, and scale them, see
+# {ref}`units-scaling`. We define the potentials as fields in volts, of a
+# typical size of a tenth of a volt:
 
 # +
 S, m, A, V = syu.siemens, syu.meter, syu.ampere, syu.volt
@@ -162,9 +193,9 @@ S, m, A, V = syu.siemens, syu.meter, syu.ampere, syu.volt
 def create_parameters(domain: symbolic.Domain) -> dict[str, symbolic.Parameter]:
     """The parameters of the benchmark on a domain."""
     values = {
-        "sigma": (103.1891, S / m, "Conductivity of the solid"),
-        "kappa": (5.9514, S / m, "Conductivity of the electrolyte"),
-        "a": (1.64e4, 1 / m, "Specific area"),
+        "sigma": (103.1891, S / m, "Effective electronic conductivity of the solid"),
+        "kappa": (5.9514, S / m, "Effective ionic conductivity of the electrolyte"),
+        "a": (1.64e4, 1 / m, "Specific interfacial surface area"),
         "i0": (2.7657, A / m**2, "Exchange current density"),
         "E_eq": (-0.1609, V, "Equilibrium potential"),
         "j": (-400.0, A / m**2, "Applied current density"),
@@ -190,45 +221,50 @@ phi_e_field, phi_l_field = create_potentials(domain, degree)
 maps = discrete.DomainMaps({domain: marked})
 # -
 
-# The model is written three times below, from the top down: with the
-# models of electrochemistry, with sumfem's generic components alone, and in
-# plain UFL. Each gives the same solution.
+# ## Three formulations of the model in two dimensions
+#
+# Below, we write the model three times, from the highest-level interface to
+# the lowest: with the models of electrochemistry, with sumfem's generic
+# components, and in plain UFL. At each level down, we write more of the
+# equations ourselves and control more of them. All three give the same
+# solution.
 #
 # (electrode-electrochemistry)=
-# ## With the models of electrochemistry
+# ### With the models of electrochemistry
 #
-# {py:mod}`sumfem.electrochemistry` holds the models of electrochemistry. An
-# {py:class}`~sumfem.electrochemistry.Electrolyte` holds Faraday's constant
-# $F$, the gas constant $R$ and the temperature $T$, as parameters with
-# units that the models built on it share; here it is of uniform
-# composition, without ions.
+# {py:mod}`sumfem.electrochemistry` holds the models of electrochemistry. They
+# share the parameters of an {py:class}`~sumfem.electrochemistry.Electrolyte`:
+# Faraday's constant $F$, the gas constant $R$ and the temperature $T$, with
+# their units. We resolve no ions, so the electrolyte conducts with the
+# effective conductivity $\kappa$ alone.
 #
-# The model is a sum of components, one per term of {eq}`electrode` and
-# {eq}`electrode-currents`. Each takes a name first, which identifies it in
-# messages and prefixes the parameters it creates, then the field whose
-# equation it adds to, then its coefficients:
+# We write the model as a sum of components, each of which adds one or more
+# terms of {eq}`electrode` and {eq}`electrode-currents`. We give each component
+# a name. The name identifies the component in messages and prefixes the
+# parameters it creates:
 #
-# - {py:class}`Conduction <sumfem.models.Conduction>`, the Ohmic conduction
-#   term of each equation of {eq}`electrode`, takes the potential and the
-#   conductivity. A component in the volume acts on the whole domain unless
-#   it is given the markers of the cells to act on, an optional argument, so
-#   the conductions need none here.
-# - {py:class}`~sumfem.electrochemistry.ExchangeCurrentButlerVolmer`, the
-#   reaction, takes the potentials of the solid and of the electrolyte and
-#   the electrolyte, and adds the current $a\, i(\eta)$ to the equation of
-#   the solid and subtracts it from that of the electrolyte. Its exchange
-#   current density, equilibrium potential, transfer coefficients and
-#   specific area are keyword arguments.
-# - {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`, the applied
-#   current of {eq}`electrode-currents`, takes the potential and the current
-#   that enters through the boundary per unit area: $j$ into the solid on
-#   the current collector, and $-j$ into the electrolyte on the membrane. A
-#   flux acts on a part of the boundary, so its markers are required: a
-#   tuple of the names given by `mark` above, as a component may act on
-#   several marked parts.
+# - {py:class}`Conduction <sumfem.models.Conduction>` is the Ohmic
+#   conduction term of each equation of {eq}`electrode`. It takes the
+#   potential and the conductivity. Unless given the markers of cells, it
+#   acts on the whole domain.
+# - {py:class}`~sumfem.electrochemistry.ExchangeCurrentButlerVolmer` is the
+#   reaction. It takes the potentials of the solid and of the electrolyte,
+#   and the electrolyte. It adds the current $a\, i(\eta)$ to the equation
+#   of the solid and subtracts it from that of the electrolyte, so the total
+#   current is conserved. Its exchange current density, equilibrium
+#   potential, transfer coefficients and specific area are keyword
+#   arguments.
+# - {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>` is the applied
+#   current of {eq}`electrode-currents`. It takes the potential and the
+#   current that enters through the boundary per unit area: $j$ into the
+#   solid on the current collector, and $-j$ into the electrolyte on the
+#   membrane. Its markers name where it acts.
 #
-# The conductions and the applied currents are generic components of
-# {py:mod}`sumfem.models`, the reaction a model of electrochemistry:
+# {ref}`The formulation in plain UFL <electrode-ufl>` writes out the weak form
+# that these components assemble.
+#
+# We take the conductions and the applied currents from the generic components
+# of {py:mod}`sumfem.models`. Only the reaction is a model of electrochemistry:
 
 
 # +
@@ -263,7 +299,7 @@ electrolyte = Electrolyte("electrolyte", domain)
 model, reaction = electrode(parameters, electrolyte, phi_e_field, phi_l_field)
 # -
 
-# The units are checked, the equations scaled, and the model solved:
+# We check the units, scale the equations and solve the model:
 
 
 # +
@@ -279,8 +315,9 @@ def solve(
 disc = solve(model, maps)
 # -
 
-# The reaction carries all of the applied current, which enters through the
-# current collector of height $H$:
+# The reaction carries all of the applied current. Per unit depth out of the
+# plane, its integral over the electrode therefore equals $jH$, where $H$ is
+# the height of the current collector:
 
 # +
 reacted = disc.assemble_scalar(reaction.source() * domain.dx())
@@ -289,9 +326,11 @@ print(f"Reacted over applied current: {reacted / applied}")
 assert np.isclose(reacted, applied, rtol=1e-8)
 # -
 
-# The overpotential varies across the electrode alone. It is plotted with
-# [PyVista](https://pyvista.org), gathered from all processes by
-# {py:func}`gather_grid <sumfem.plotting.gather_grid>`:
+# The geometry, the coefficients and the boundary conditions are uniform in
+# $y$. The overpotential therefore varies across the electrode alone. We gather
+# it from all processes with {py:func}`gather_grid
+# <sumfem.plotting.gather_grid>` and plot it with
+# [PyVista](https://pyvista.org):
 
 
 # +
@@ -318,10 +357,10 @@ if MPI.COMM_WORLD.rank == 0:
     plotter.show()
 # -
 
-# Only currents are prescribed, and the potentials enter the reaction only
-# through their difference, so both potentials are determined up to the
-# same constant: their difference is what the model determines, and what the
-# formulations below are compared by:
+# We prescribe only currents, and the potentials enter the reaction only
+# through their difference. Both potentials are therefore determined only up to
+# the same constant. Their difference is unique, so we compare the formulations
+# below by it:
 
 
 # +
@@ -338,13 +377,13 @@ reference_difference = potential_difference(disc)
 # -
 
 # (electrode-generic)=
-# ## With generic components
+# ### With sumfem's generic components
 #
-# Without the models of electrochemistry, $F$, $R$ and $T$ are parameters
-# of their own: the exact constants
-# {py:data}`FARADAY <sumfem.symbolic.FARADAY>` and
-# {py:data}`GAS_CONSTANT <sumfem.symbolic.GAS_CONSTANT>` in SI units, and the
-# room temperature, the default of the electrolyte above:
+# Without the models of electrochemistry, we define $F$, $R$ and $T$ as
+# parameters of their own. For $F$ and $R$, we take the exact constants
+# {py:data}`FARADAY <sumfem.symbolic.FARADAY>` and {py:data}`GAS_CONSTANT
+# <sumfem.symbolic.GAS_CONSTANT>` in SI units. For $T$, we take the room
+# temperature, the default of the electrolyte above:
 
 # +
 C, J, K, mol = syu.coulomb, syu.joule, syu.kelvin, syu.mol
@@ -357,10 +396,11 @@ R = symbolic.Parameter(
 T = symbolic.Parameter("T", domain, default=298.15, unit=K)
 # -
 
-# The reaction is then a source in each equation of {eq}`electrode`, with the
-# current density of {py:func}`butler_volmer <sumfem.models.butler_volmer>`,
-# which takes the overpotential over the thermal voltage $R T / F$, and its
-# transfer coefficients one half by default:
+# We then add the reaction to each equation of {eq}`electrode` as a source. We
+# compute its current density with {py:func}`butler_volmer
+# <sumfem.models.butler_volmer>`, which takes the overpotential over the
+# thermal voltage $R T / F$. By default, its transfer coefficients are
+# symmetric:
 
 # +
 eta = phi_e_field - phi_l_field - parameters["E_eq"]
@@ -379,11 +419,12 @@ assert generic_difference < 1e-10
 # -
 
 # (electrode-ufl)=
-# ## In plain UFL
+# ### With plain UFL
 #
-# The weak form of {eq}`electrode` and {eq}`electrode-currents` is written in
-# plain UFL, as in a UFL file of DOLFINx, on a mesh of the same cells, with
-# the current collector and the membrane as the boundary markers 1 and 2:
+# We write the weak form of {eq}`electrode` and {eq}`electrode-currents` in
+# plain UFL, as in a UFL file of DOLFINx, without the components of sumfem. We
+# use a mesh of the same cells, with the boundary markers 1 and 2 for the
+# current collector and the membrane:
 
 # +
 mesh = ufl.Mesh(element("Lagrange", cell_name, 1, shape=(2,)))
@@ -407,12 +448,12 @@ residual = (
 )
 # -
 
-# {py:class}`UFLResidual <sumfem.symbolic.UFLResidual>` turns it into a
-# residual of sumfem, as introduced in
-# {doc}`../../docs/getting_started/01_poisson_in_ufl`: the coefficients become
-# the potentials, the constants the parameters above, the UFL mesh the
-# domain, and the boundary markers 1 and 2 the current collector and the
-# membrane:
+# We turn this form into a residual of sumfem with {py:class}`UFLResidual
+# <sumfem.symbolic.UFLResidual>`, as introduced in
+# {doc}`../../docs/getting_started/01_poisson_in_ufl`. We map the coefficients
+# to the potentials, and the constants to the parameters above. We map the UFL
+# mesh to the domain, and the boundary markers 1 and 2 to the current collector
+# and the membrane:
 
 # +
 plain = symbolic.UFLResidual(
@@ -440,12 +481,18 @@ print(f"Relative difference of phi_e - phi_l: {plain_difference:.1e}")
 assert plain_difference < 1e-10
 # -
 
-# ## One-dimensional modelling
+# ## The same model in one and three dimensions
 #
-# In one dimension, the same components solve the problem across an
-# electrode of a given width, on an interval of a given number of cells,
-# marked with a tolerance as above. The overpotential and the current that
-# reacts are returned, so that the solution can be checked:
+# The components do not depend on the dimension of the mesh. We therefore
+# reuse `electrode` unchanged on an interval and on a box, and check the
+# current balance on each.
+#
+# ### On an interval
+#
+# We solve the problem across an electrode of a given width. We mesh it as an
+# interval of a given number of cells, and mark it with a tolerance as above.
+# We return the overpotential and the current that reacts, so that we can check
+# the solution:
 
 
 # +
@@ -478,11 +525,11 @@ print(f"Reacted over applied current: {reacted_1d / parameters['j'].default_si}"
 assert np.isclose(reacted_1d, parameters["j"].default_si, rtol=1e-8)
 # -
 
-# ## Three-dimensional modelling
+# ### On a box
 #
-# A box of hexahedra, finely resolved across the electrode and coarsely
-# along it, where the solution is constant. The reaction carries the applied
-# current, through the current collector of area $H^2$:
+# We mesh a box with hexahedra, finely across the electrode and coarsely along
+# it, where the solution is constant. Again, the reaction carries the applied
+# current, which passes through the current collector of area $H^2$:
 
 # +
 box = dolfinx.mesh.create_box(
@@ -508,11 +555,12 @@ assert np.isclose(reacted_3d, applied_3d, rtol=1e-8)
 # -
 
 # (electrode-one-equation)=
-# ## One equation for the overpotential
+# ## Reduction to one equation for the overpotential
 #
-# With constant conductivities, the two potentials can be eliminated:
-# subtracting the equations of {eq}`electrode` divided by their
-# conductivities gives one equation for the overpotential,
+# With constant conductivities and equilibrium potential, we can eliminate the
+# two potentials. We divide each equation of {eq}`electrode` by its
+# conductivity and subtract them, which gives one equation for the
+# overpotential,
 #
 # $$
 # \begin{aligned}
@@ -524,14 +572,13 @@ assert np.isclose(reacted_3d, applied_3d, rtol=1e-8)
 # \end{aligned}
 # $$ (overpotential-equation)
 #
-# a diffusion with a source. The reduction has no model of
-# electrochemistry: it is one equation for one field, derived for constant
-# conductivities. It is written, as in {ref}`electrode-generic`, with the
-# generic components {py:class}`Diffusion <sumfem.models.Diffusion>`,
-# {py:class}`Source <sumfem.models.Source>` and
-# {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>` and the parameters
-# $F$, $R$ and $T$ defined there, on the rectangle. Integrating it shows
-# that the reaction carries the applied current here too:
+# a nonlinear reaction-diffusion equation. It keeps the Butler-Volmer kinetics
+# but needs no model of electrochemistry. As in {ref}`electrode-generic`, we
+# write it on the rectangle with the generic components {py:class}`Diffusion
+# <sumfem.models.Diffusion>`, {py:class}`Source <sumfem.models.Source>` and
+# {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`, and the parameters
+# $F$, $R$ and $T$ defined there. By integrating the reaction, we check that it
+# carries the applied current here too:
 
 # +
 eta_field = symbolic.Field("eta", domain, ("Lagrange", degree), unit=V, scale=0.1)
@@ -559,13 +606,13 @@ print(f"Reacted over applied current: {reacted_eta / applied}")
 assert np.isclose(reacted_eta, applied, rtol=1e-8)
 # -
 
-# (electrode-validation)=
-# ## Validation
+# (electrode-verification)=
+# ## Verification against a one-dimensional reference
 #
-# The solution depends on $x$ alone. Across the electrode, the current
-# $i_l$ of the electrolyte grows from zero at the current collector to $j$
-# at the membrane, and with constant conductivities the overpotential and
-# $i_l$ solve
+# The solution depends on $x$ alone. Across the electrode, the current density
+# $i_l$ of the electrolyte grows in magnitude from zero at the current
+# collector to $j$ at the membrane. With constant conductivities, the
+# overpotential and $i_l$ solve
 #
 # $$
 # \begin{aligned}
@@ -574,10 +621,11 @@ assert np.isclose(reacted_eta, applied, rtol=1e-8)
 # \end{aligned}
 # $$ (electrode-reduced)
 #
-# a boundary value problem for {py:func}`scipy.integrate.solve_bvp`, with
-# the values of the parameters and of the electrolyte in SI. It starts from
-# a mesh of the given points, refines it until the residual is below the
-# tolerance, and stops with an error past the given number of nodes:
+# a boundary value problem. We solve it with
+# {py:func}`scipy.integrate.solve_bvp`, with the values of the parameters and
+# of the electrolyte in SI. The solver starts from a mesh of the given points.
+# It refines the mesh until the residual is below the tolerance, and stops with
+# an error past the given number of nodes:
 
 
 # +
@@ -616,11 +664,11 @@ def reference_solution(
 
 # -
 
-# The tolerance is far below the errors of the finite elements, so that the
-# reference is exact for the comparison. The solution varies most in a
-# reaction layer at the membrane, which the solver resolves by refining; a
-# start from points as fine as the finite elements, and a limit of nodes far
-# above what the refinement needs, leave it room to:
+# We choose the tolerance far below the errors of the finite elements, so the
+# reference is exact for the comparison. The solution varies most in a reaction
+# layer at the membrane, which the solver resolves by refining. To leave it
+# room, we start from points as fine as the finite elements, and set the limit
+# of nodes far above what the refinement needs:
 
 reference = reference_solution(
     parameters,
@@ -630,10 +678,12 @@ reference = reference_solution(
     max_nodes=100_000,
 )
 
-# Each solution is compared with it on a line across the middle of its
-# electrode, from the current collector to the membrane, by the relative
-# root mean square of the difference. The solution is interpolated on the
-# line with its own degree, at a number of points that resolves it:
+# We compare each solution with the reference on a line across the middle of
+# its electrode, from the current collector to the membrane. We measure the
+# error as the root mean square of the difference, over the largest magnitude
+# of the reference overpotential, sampled at uniformly spaced points. We
+# interpolate the solution on the line with its own degree, at a number of
+# points that resolves it:
 
 
 # +
@@ -673,7 +723,8 @@ for name, value in errors.items():
 assert all(value < 1e-5 for value in errors.values())
 # -
 
-# Across the electrode, the solution in one dimension and the reference:
+# Across the electrode, we plot the solution in one dimension and the
+# reference:
 
 x_dofs = eta_1d.function_space.tabulate_dof_coordinates()[:, 0]
 order = np.argsort(x_dofs)
@@ -686,23 +737,22 @@ plt.legend()
 plt.show()
 
 # (electrode-convergence)=
-# ### Convergence
+# ### Convergence under mesh refinement
 #
-# For a smooth solution, Lagrange elements of degree $p$ are known to
-# converge at order $p + 1$ in the $L^2$ norm as the cell size $h$ is
-# refined, see Chapter 0 of {cite}`BrennerScott2008`. Halving the cell size
-# divides the error by $2^{p+1}$, so the observed rate
+# For a smooth solution, Lagrange elements of degree $p$ converge at order $p +
+# 1$ in the $L^2$ norm as the cell size $h$ is refined, see Chapter 0 of
+# {cite}`BrennerScott2008`. Halving the cell size then divides the error by
+# $2^{p+1}$, so the observed rate
 #
 # $$
 # r = \log_2 \frac{e_h}{e_{h/2}}
 # $$ (convergence-rate)
 #
-# approaches $p + 1$. The fixed points of the line above would limit the
-# error under refinement, so the solution across the electrode is compared
-# with the reference in the relative $L^2$ norm over the whole interval. The
-# reference is interpolated in a degree above that of the solution, so that
-# its interpolation error falls faster than the error measured:
-#
+# approaches $p + 1$. On the line above, the fixed points would limit the error
+# under refinement. We therefore compare the solution with the reference in the
+# relative $L^2$ norm over the whole interval. We interpolate the reference in
+# a degree above that of the solution, so that its interpolation error falls
+# faster than the error measured:
 
 
 # +
@@ -725,10 +775,10 @@ def l2_error(
 
 # -
 
-# The interval is refined twice from a coarse mesh, for the degrees one to
-# three. The coarsest mesh resolves the reaction layer at the membrane, and
-# the finest stays far above the tolerance of the reference. The rate
-# {eq}`convergence-rate` exceeds $p + 1/2$ on every refinement:
+# We refine the interval twice from a coarse mesh, for the degrees one to
+# three. Already the coarsest mesh resolves the reaction layer at the membrane,
+# and the finest keeps the error far above the tolerance of the reference. On
+# every refinement, the rate {eq}`convergence-rate` exceeds $p + 1/2$:
 
 # +
 refinements = (8, 16, 32)
@@ -747,17 +797,22 @@ for p_degree in (1, 2, 3):
     assert (rates > p_degree + 0.5).all()
 # -
 
-# ### A thicker electrode
+# For each degree, the rates approach $p + 1$.
 #
-# In a thicker electrode, the conductivity of the electrolyte, lower than
-# that of the solid, confines the reaction to a layer at the membrane. The
-# overpotential is nearly uniform across most of the electrode and varies
-# steeply in the layer. The parameters, not the electrode, set the thickness
-# of the layer, so the thicker the electrode, the smaller the part of it the
-# layer takes. The same components solve the problem, from the same initial
-# guess, on a thicker electrode. The same number of cells across would leave
-# few cells in the layer, so the mesh has more, and the reference starts
-# from points across the thicker electrode:
+# ### Reaction layers in a thicker electrode
+#
+# Because the electrolyte conducts less than the solid, most of the reaction in
+# a thicker electrode takes place in a layer at the membrane. A weaker layer
+# forms at the current collector, where the current passes between the solid
+# and the collector. Between the layers, the overpotential is nearly uniform.
+# The coefficients and the kinetics, not the electrode, set the thickness of
+# the layers, the penetration depth of the reaction. The thicker the electrode,
+# the smaller the part of it they take.
+#
+# We solve the problem on a thicker electrode with the same components, from
+# the same initial guess. With the same number of cells across, few cells would
+# fall in the layers, so we use more. We start the reference from points across
+# the thicker electrode:
 
 # +
 thick = 10 * width
@@ -775,10 +830,10 @@ print(f"Thick electrode: relative error {error_thick:.1e}")
 assert error_thick < 1e-4
 # -
 
-# The current balance is not checked here: the steep layer needs a higher
-# quadrature degree for the integral of the reaction than the default
-# estimate gives. Across the thick electrode, the overpotential and its
-# reaction layer at the membrane:
+# Here, we skip the check of the current balance. The integral of the reaction
+# over the steep layer needs a higher quadrature degree than the default
+# estimate gives. Across the thick electrode, we plot the overpotential and its
+# reaction layers:
 
 x_thick = eta_thick.function_space.tabulate_dof_coordinates()[:, 0]
 order_thick = np.argsort(x_thick)
