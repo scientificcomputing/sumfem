@@ -261,7 +261,7 @@ class BoundaryMisfit(Functional):
         name: Name of the functional.
         misfit: The misfit ``e`` of the condition, an expression on one
             domain.
-        weight: The weight ``w`` of its square.
+        weight: The weight ``theta`` of its square.
         markers: Facet markers of the boundary ``Gamma``. Empty for the whole
             boundary.
 
@@ -299,13 +299,13 @@ class BoundaryMisfit(Functional):
     def functional(self) -> ufl.Form:
         r"""The weighted square of the misfit on the boundary.
 
-        With the misfit :math:`e` and the weight :math:`w`,
+        With the misfit :math:`e` and the weight :math:`\theta`,
 
         .. math::
            :label: boundary-misfit
 
            \begin{aligned}
-             J &= \frac{1}{2} \int_\Gamma w\, e \cdot e \,\mathrm{d}s.
+             J &= \frac{1}{2} \int_\Gamma \theta\, e \cdot e \,\mathrm{d}s.
            \end{aligned}
 
         Returns:

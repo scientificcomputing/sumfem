@@ -214,7 +214,7 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :language: python
 # :pyobject: WeightedInteriorPenalty.residual
 # :start-at: u, w, domain
-# :prepend: "    def residual(self) -> ufl.Form:"
+# :prepend: "    def residual(self):"
 # ```
 
 # Where $\kappa^+ = \kappa^-$, $a_I$ is the symmetric interior penalty
@@ -253,11 +253,10 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :language: python
 # :pyobject: InteriorUpwinding.residual
 # :start-at: u, w, domain
-# :dedent: 4
-# :prepend: def residual(self) -> ufl.Form:
+# :prepend: "class InteriorUpwinding(Residual):\n    def residual(self):"
 # ```
 
-# Swapping the names of the sides leaves $b_I$ unchanged too.
+# Neither does $b_I$ depend on the orientation of the facet normal.
 #
 # ### The boundary
 #
@@ -283,8 +282,7 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :language: python
 # :pyobject: NitscheDirichlet.residual
 # :start-at: u, w, domain
-# :dedent: 4
-# :prepend: def residual(self) -> ufl.Form:
+# :prepend: "class NitscheDirichlet(Residual):\n    def residual(self):"
 # ```
 
 # Nitsche's method imposes the boundary value on the diffusion. The flow takes
@@ -323,12 +321,11 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # {eq}`weighted-by-parts`, which keeps only the reaction and the source, and
 # on the facets, so the diffusion would act only through the penalties of
 # $a_I$ and $a_B$, and the flow only through $b_I$ and $b_B$. The method takes
-# the two-point
-# fluxes of finite volumes instead, with harmonic weights where the
-# diffusivity jumps (Section 7.1 of {footcite}`EYMARD2000713`). On a simplex
-# $K$ of dimension $d$, the centroid lies at $1 / (d + 1)$ of the height $h$ of
-# $K$ over its facet $F$, and $|K| = h\, |F| / d$, so the centroid lies at the
-# distance $\delta_K$ from $F$. The diffusivities of the two cells of a facet
+# the two-point fluxes of finite volumes instead, with harmonic weights where
+# the diffusivity jumps (Section 7.1 of {footcite}`EYMARD2000713`). On a
+# simplex $K$ of dimension $d$, the centroid lies at $1 / (d + 1)$ of the
+# height $h$ of $K$ over its facet $F$, and $|K| = h\, |F| / d$, so its
+# distance to $F$ is $\delta_K$. The diffusivities of the two cells of a facet
 # act in series over these distances, with the transmissibility $T$:
 #
 # $$
@@ -348,10 +345,10 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :language: python
 # :pyobject: centroid_to_facet_distance
 # :start-at: d = domain
-# :prepend: def centroid_to_facet_distance(domain: Domain) -> ufl.core.expr.Expr:
+# :prepend: def centroid_to_facet_distance(domain):
 # ```
 #
-# and {py:func}`~sumfem.models.transmissibility` computes $T$ from it:
+# {py:func}`~sumfem.models.transmissibility` computes $T$ from it:
 #
 # ```{literalinclude} ../../src/sumfem/models/finite_volume.py
 # :language: python
@@ -433,7 +430,7 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 
 # The gradient is a second unknown, fitted in each cell by least squares to
 # the values in the neighbouring cells, and to the boundary value on its
-# boundary facets, which makes it exact for linear functions on any mesh:
+# boundary facets, which makes it exact for linear functions:
 #
 # $$
 # \begin{aligned}
@@ -455,15 +452,16 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :language: python
 # :pyobject: LeastSquaresMisfit.functional
 # :start-at: G, u, domain
-# :dedent: 4
-# :prepend: def functional(self) -> ufl.Form:
+# :prepend: "class LeastSquaresMisfit(Functional):\n    def functional(self):"
 # ```
 #
 # On a boundary facet, the boundary value takes the place of the neighbour, in
 # a {py:class}`BoundaryMisfit <sumfem.models.BoundaryMisfit>`, the weighted
-# square $\frac{1}{2} \int_\Gamma w\, e^2 \,\mathrm{d}s$ of a misfit $e$;
-# {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives its misfit and
-# weight, and the sum of the two is that functional:
+# square $\frac{1}{2} \int_\Gamma \theta\, e^2 \,\mathrm{d}s$ of a misfit
+# $e$. {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives the misfit
+# and weight of a boundary facet, and summed with
+# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` it
+# completes the fit:
 #
 # ```{literalinclude} ../../src/sumfem/models/finite_volume.py
 # :language: python
@@ -659,7 +657,7 @@ if MPI.COMM_WORLD.rank == 0:
 # layer at the outflow $y = 1$ solves
 # $-\kappa\, \partial_y^2 v + b\, \partial_y v = 0$, so its width
 # $\delta = \kappa / b$ is smaller on the right half, where the diffusivity
-# is, and shrinks as the flow speeds up. Right: $u$ is continuous across the
+# is smaller, and shrinks as the flow speeds up. Right: $u$ is continuous across the
 # jump, dashed, where its slope changes by the ratio of the diffusivities, so
 # that the flux $\kappa\, \partial_x u$ is continuous too, as for the
 # solution of {eq}`weighted-problem`: $\cos^2(\pi x)$ vanishes with its

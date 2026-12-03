@@ -341,7 +341,7 @@ class LeastSquaresDirichletMisfit(BoundaryMisfit):
 
        \begin{aligned}
          e &= \mathbf{G}_K \cdot (\mathbf{x} - \mathbf{c}_K) - (g - u_K), \\
-         w &= \frac{1}{|\mathbf{x} - \mathbf{c}_K|^2\, |F|}.
+         \theta &= \frac{1}{|\mathbf{x} - \mathbf{c}_K|^2\, |F|}.
        \end{aligned}
 
     Args:
@@ -385,7 +385,7 @@ class LeastSquaresNeumannMisfit(BoundaryMisfit):
 
        \begin{aligned}
          e &= \mathbf{n} \cdot \mathbf{G}_K, \\
-         w &= \frac{1}{|F|}.
+         \theta &= \frac{1}{|F|}.
        \end{aligned}
 
     Args:
