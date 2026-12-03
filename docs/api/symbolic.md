@@ -46,11 +46,6 @@
 .. autoclass:: Indicator
    :members:
 
-.. autoclass:: CellCentroid
-   :members:
-
-.. autofunction:: sumfem.symbolic.domains.interpolation_in_forms
-
 .. autofunction:: as_expr
 
 .. autofunction:: value_at_defaults

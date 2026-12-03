@@ -15,7 +15,6 @@ from sumfem.models import Source
 from sumfem.post_processing import error, norm
 from sumfem.solvers import Solver
 from sumfem.symbolic import (
-    CellCentroid,
     DirichletBC,
     Domain,
     Field,
@@ -25,9 +24,7 @@ from sumfem.symbolic import (
     SystemBuildError,
     UnitError,
     build_system,
-    domains,
 )
-from sumfem.symbolic.domains import interpolation_in_forms
 
 
 def quadratic(x):
@@ -620,10 +617,8 @@ def check_centroids(domain, marked):
 
     Args:
         domain: The domain.
-        marked: Its mesh.
-
-    Returns:
-        The discretization.
+        marked: Its mesh, of a degree-one geometry, whose nodes are the
+            vertices.
     """
     mesh = marked.mesh
     centroids = domain.centroids
@@ -651,7 +646,6 @@ def check_centroids(domain, marked):
     assert disc.assemble_scalar(ufl.dot(jump, jump) * domain.dS()) == pytest.approx(
         integral_over_facets(ufl.dot(exact_jump, exact_jump), mesh)
     )
-    return disc
 
 
 def integral_over_facets(integrand, mesh):
@@ -684,31 +678,17 @@ def create_distorted_box(box, cell):
     return marked
 
 
-@pytest.mark.parametrize("cell", ["interval", "triangle", "tetrahedron"])
+@pytest.mark.parametrize(
+    "cell", ["interval", "triangle", "tetrahedron", "quadrilateral", "hexahedron"]
+)
 def test_the_centroids_are_the_means_of_the_vertices(cell, box):
-    """The centroids of the domain, by interpolation in the forms where UFL
-    and FFCx have it, else by the terminals of the discretization, and
-    cached."""
+    """The centroids of the domain, in pure UFL from the vertices of each
+    cell, cached; on the distorted quadrilaterals and hexahedra, the image of
+    the centre of the reference cell, as the coordinates interpolated into
+    piecewise constants are."""
     domain = Domain("box", cell)
     assert domain.centroids is domain.centroids
-    expected = ufl.Interpolate if interpolation_in_forms() else ufl.classes.ListTensor
-    assert isinstance(domain.centroids, expected)
     check_centroids(domain, create_distorted_box(box, cell))
-
-
-@pytest.mark.parametrize("cell", ["interval", "triangle", "tetrahedron"])
-def test_the_terminals_of_the_centroids_are_filled_and_not_settable(
-    cell, box, monkeypatch
-):
-    """Without interpolation in forms, the centroids are the terminals that
-    the discretization fills, and that cannot be set."""
-    monkeypatch.setattr(domains, "interpolation_in_forms", lambda: False)
-    domain = Domain("box", cell)
-    disc = check_centroids(domain, create_distorted_box(box, cell))
-    for coordinate in domain.centroids.ufl_operands:
-        assert isinstance(coordinate, CellCentroid)
-        with pytest.raises(TypeError, match="cannot be set"):
-            disc.set({coordinate: 0.0})
 
 
 def test_an_indicator_needs_its_markers_on_the_mesh(square):

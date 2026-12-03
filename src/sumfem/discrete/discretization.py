@@ -41,7 +41,6 @@ from ..symbolic.expressions import FormOrZero, evaluate_constant
 from ..symbolic.si import has_units, si_factor, to_si
 from ..symbolic.system import System
 from ..symbolic.terminals import (
-    CellCentroid,
     Field,
     FieldRole,
     FieldTerminal,
@@ -277,8 +276,6 @@ class Discretization:
             )
         elif isinstance(terminal, Indicator):
             function = self._create_indicator(terminal)
-        elif isinstance(terminal, CellCentroid):
-            function = self._create_centroid(terminal)
         elif isinstance(terminal, Parameter | KnownCoefficient):
             space = self._shared_space(
                 domain_of(terminal.ufl_function_space()), terminal.ufl_element()
@@ -315,23 +312,6 @@ class Discretization:
         tdim = marked.mesh.topology.dim
         cells = np.concatenate([marked.entities(tdim, m) for m in indicator.markers])
         function.x.array[space.dofmap.list[cells, 0]] = 1.0
-        function.x.scatter_forward()
-        return function
-
-    def _create_centroid(self, centroid: CellCentroid) -> dolfinx.fem.Function:
-        """Create the function of a coordinate of the centroids of the cells.
-
-        Args:
-            centroid: The coordinate.
-
-        Returns:
-            The piecewise constant function, with its ghost values.
-        """
-        domain = domain_of(centroid.ufl_function_space())
-        space = self._shared_space(domain, centroid.ufl_element())
-        function = dolfinx.fem.Function(space, name=centroid.name)
-        axis = centroid.axis
-        function.interpolate(lambda x: x[axis])
         function.x.scatter_forward()
         return function
 
@@ -432,14 +412,13 @@ class Discretization:
             ValueError: If a sympy quantity has the wrong dimension, or an
                 expression the wrong shape.
             TypeError: For an expression given to a parameter, or any value
-                given to an :class:`~sumfem.symbolic.terminals.Indicator` or a
-                :class:`~sumfem.symbolic.terminals.CellCentroid`.
+                given to an :class:`~sumfem.symbolic.terminals.Indicator`.
         """
         for key, value in values.items():
             terminal = self.terminal(key)
-            if isinstance(terminal, Indicator | CellCentroid):
+            if isinstance(terminal, Indicator):
                 raise TypeError(
-                    f"{type(terminal).__name__} {terminal.name!r} follows from "
+                    f"Indicator {terminal.name!r} follows from the markers of "
                     "the mesh, and cannot be set."
                 )
             function = self.function(terminal)

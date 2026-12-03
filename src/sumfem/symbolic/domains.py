@@ -27,7 +27,6 @@ __all__ = [
     "Domain",
     "Subdomain",
     "domain_of",
-    "interpolation_in_forms",
     "place_subdomain_integrals",
 ]
 
@@ -93,28 +92,6 @@ def create_coordinate_element(
         coordinate_element_degree,
         lagrange_variant,
         shape=(gdim,),
-    )
-
-
-@functools.cache
-def interpolation_in_forms() -> bool:
-    """Whether UFL and FFCx compile :class:`ufl.Interpolate` inside forms.
-
-    Both need it: UFL to balance the modifiers of its terms, and FFCx to
-    tabulate it as a terminal. Their releases up to the start of 2026 do not.
-
-    Returns:
-        Whether forms may hold interpolations, e.g.
-        :attr:`Domain.centroids`.
-    """
-    import ufl.algorithms.balancing
-
-    try:
-        import ffcx.ir.analysis.modified_terminals as terminals
-    except ImportError:
-        return False
-    return "Interpolate" in vars(ufl.algorithms.balancing) and "Interpolate" in vars(
-        terminals
     )
 
 
@@ -395,33 +372,37 @@ class Domain(ufl.Mesh):
 
     @property
     def centroids(self) -> ufl.core.expr.Expr:
-        """The centroids of the cells, the vector of their coordinates.
+        r"""The centroids of the cells, the mean of their vertices.
 
-        Where UFL and FFCx compile interpolation in forms,
-        :func:`~sumfem.symbolic.domains.interpolation_in_forms`, this is the
-        interpolation of the spatial coordinate into piecewise constant
-        vectors, which the forms evaluate themselves. Otherwise, each coordinate is a
-        :class:`~sumfem.symbolic.terminals.CellCentroid`, which the
-        discretization fills from the mesh. Both are :eq:`cell-centroid` on
-        affine cells. The centroids are cached, so a discretization handles
-        them once.
+        For a cell :math:`K` with the vertices
+        :math:`\mathbf{x}_0, \dots, \mathbf{x}_{n-1}`,
+
+        .. math::
+           :label: cell-centroid
+
+           \begin{aligned}
+             \mathbf{c}_K &= \frac{1}{n} \sum_{i=0}^{n-1} \mathbf{x}_i,
+           \end{aligned}
+
+        in pure UFL, from the vertices of the cell, which the form compiler
+        evaluates, :class:`ufl.classes.CellVertices`: it needs no data, so
+        it holds on every mesh the domain is discretized on. On an affine
+        simplex, it is the centroid. On a quadrilateral or a hexahedron of
+        a degree-one geometry, it is the image of the centre of the
+        reference cell, which is the centroid only on a parallelogram or a
+        parallelepiped. Only the vertices enter, not the other nodes of a
+        higher-degree geometry. It is cached.
 
         Returns:
             The vector of the coordinates.
         """
-        from .elements import as_element
-        from .terminals import CellCentroid
-
         if self._centroids is None:
-            if interpolation_in_forms():
-                space = ufl.FunctionSpace(
-                    self, as_element(("DG", 0, (self.gdim,)), self)
-                )
-                self._centroids = ufl.Interpolate(ufl.SpatialCoordinate(self), space)
-            else:
-                self._centroids = ufl.as_vector(
-                    [CellCentroid(self, axis) for axis in range(self.gdim)]
-                )
+            vertices = ufl.classes.CellVertices(self)
+            count = self.ufl_cell().num_vertices
+            total = vertices[0, :]
+            for vertex in range(1, count):
+                total = total + vertices[vertex, :]
+            self._centroids = total / count
         return self._centroids
 
     def piecewise(

@@ -405,8 +405,8 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # $$ (weighted-correction)
 #
 # The centroids are those of the domain,
-# {py:attr}`Domain.centroids <sumfem.symbolic.Domain.centroids>`, which the
-# forms or the discretization compute from the mesh.
+# {py:attr}`Domain.centroids <sumfem.symbolic.Domain.centroids>`, the mean of
+# the vertices of each cell, which the forms evaluate from the mesh.
 # {py:class}`NonOrthogonalCorrection <sumfem.models.NonOrthogonalCorrection>`
 # holds the correction on the interior facets, the first sum of
 # {eq}`weighted-correction`, as the flux of an

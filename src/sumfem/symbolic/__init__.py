@@ -8,9 +8,7 @@
 - :class:`Field`, :class:`Parameter`, :class:`KnownCoefficient`: the named
   objects residuals and functionals are written with, with units, and the
   :class:`Indicator` of marked cells, from :meth:`Domain.indicator`, which
-  :meth:`Domain.piecewise` builds expressions with a value per region from,
-  and the :class:`CellCentroid` coordinates of :attr:`Domain.centroids`,
-  which the discretization fills from the mesh.
+  :meth:`Domain.piecewise` builds expressions with a value per region from.
 - :class:`Residual`: a reusable contribution to a residual, summed with
   ``+`` into a :class:`ResidualSum`.
 - :class:`Functional`: a reusable contribution to a scalar functional,
@@ -56,7 +54,6 @@ from .domains import Domain, Subdomain
 from .expressions import as_expr
 from .system import System, build_system
 from .terminals import (
-    CellCentroid,
     Field,
     Indicator,
     KnownCoefficient,
@@ -111,7 +108,6 @@ __all__ = [
     "Field",
     "KnownCoefficient",
     "Indicator",
-    "CellCentroid",
     "Residual",
     "Parameter",
     "PiGroup",

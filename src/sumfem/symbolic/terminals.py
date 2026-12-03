@@ -31,7 +31,6 @@ import basix.ufl
 import numpy as np
 import numpy.typing as npt
 import sympy
-import sympy.physics.units as syu
 import ufl
 import ufl.algorithms
 import ufl.pullback
@@ -58,7 +57,6 @@ __all__ = [
     "FieldRole",
     "FieldTerminal",
     "Indicator",
-    "CellCentroid",
     "KnownCoefficient",
     "Parameter",
     "TimeDerivative",
@@ -702,61 +700,6 @@ class Indicator(KnownCoefficient):
     def markers(self) -> tuple[str, ...]:
         """The cell markers."""
         return self._markers
-
-
-class CellCentroid(KnownCoefficient):
-    r"""A coordinate of the centroids of the cells.
-
-    For a simplex :math:`K` of dimension :math:`d` with the vertices
-    :math:`\mathbf{x}_0, \dots, \mathbf{x}_d`,
-
-    .. math::
-       :label: cell-centroid
-
-       \begin{aligned}
-         \mathbf{c}_K &= \frac{1}{d + 1} \sum_{i=0}^{d} \mathbf{x}_i,
-       \end{aligned}
-
-    of which this is one coordinate, in DG0, in metres. The discretization
-    fills it by interpolating the coordinate, which on an affine cell is
-    exact, and it is not settable. On other cells, it is the image of the
-    centre of the reference cell. Use
-    :attr:`~sumfem.symbolic.domains.Domain.centroids`, the vector of all
-    coordinates. Each coordinate is a scalar quantity, so that forms with
-    the centroids have their units checked.
-
-    Args:
-        domain: The domain of the cells.
-        axis: The index of the coordinate, below the geometric dimension.
-
-    Raises:
-        ComponentError: For an axis outside the geometric dimension.
-    """
-
-    _axis: int
-    """The index of the coordinate."""
-
-    def __init__(self, domain: Domain, axis: int):
-        if not 0 <= axis < domain.gdim:
-            raise ComponentError(
-                f"A centroid of {domain.name!r} has the axes 0 to {domain.gdim - 1}, "
-                f"not {axis}."
-            )
-        coordinate = "xyz"[axis]
-        super().__init__(
-            f"{domain.name}.centroid[{coordinate}]",
-            domain,
-            ("DG", 0),
-            unit=syu.meter,
-            scale=domain.length_scale,
-            doc=f"Coordinate {coordinate} of the centroids of the cells",
-        )
-        self._axis = axis
-
-    @property
-    def axis(self) -> int:
-        """The index of the coordinate."""
-        return self._axis
 
 
 def create_piecewise(
