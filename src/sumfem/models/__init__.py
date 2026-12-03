@@ -8,13 +8,16 @@
   Lagrange multipliers, :class:`BoundaryConstraint` and
   :class:`DirichletMultiplier`, and conditions by least squares,
   :class:`BoundaryMisfit`.
-- Facets of discontinuous fields: the weighted interior penalty of
-  diffusion, :class:`WeightedInteriorPenalty`, with :class:`NitscheDirichlet`
-  on the boundary; upwinding of advection in convective form,
+- Facets of discontinuous fields: the weighted interior penalty of diffusion,
+  :class:`WeightedInteriorPenalty`, the sum of :class:`InteriorPenalty`,
+  :class:`InteriorConsistency` and :class:`InteriorSymmetry` with a
+  :func:`weighted_average`, and on the boundary :class:`NitscheDirichlet`, the
+  sum of :class:`NitschePenalty`, :class:`NitscheConsistency` and
+  :class:`NitscheSymmetry`; upwinding of advection in convective form,
   :class:`InteriorUpwinding` with :class:`InflowBoundary`, or conservative
-  form, :class:`UpwindFlux`, with :class:`DivergenceCorrection` for a
-  discrete flow that is not free of divergence; the fluxes through the
-  interior facets are each an :class:`InteriorFlux`.
+  form, :class:`UpwindFlux`, with :class:`DivergenceCorrection` for a discrete
+  flow that is not free of divergence; the fluxes through the interior facets
+  are each an :class:`InteriorFlux`.
 - Finite volumes of piecewise constants: :class:`TwoPointFlux` and
   :class:`TwoPointDirichlet`, with :func:`centroid_to_facet_distance` and
   :func:`transmissibility`, corrected by :class:`NonOrthogonalCorrection`
@@ -52,9 +55,15 @@ from .charge import Conduction
 from .dg import (
     DivergenceCorrection,
     InflowBoundary,
+    InteriorConsistency,
     InteriorFlux,
+    InteriorPenalty,
+    InteriorSymmetry,
     InteriorUpwinding,
+    NitscheConsistency,
     NitscheDirichlet,
+    NitschePenalty,
+    NitscheSymmetry,
     NormalVelocityJump,
     UpwindFlux,
     WeightedInteriorPenalty,
@@ -87,7 +96,14 @@ from .interface import (
     InterfacePenalty,
     InterfacePenaltyEnergy,
 )
-from .operators import apply_coefficient, normal_projection, tangential_projection
+from .operators import (
+    apply_coefficient,
+    facet_size,
+    normal_projection,
+    tangential_projection,
+    upwind_weight,
+    weighted_average,
+)
 from .porous import (
     bruggeman,
     ergun_coefficient,
@@ -133,6 +149,9 @@ __all__ = [
     "LeastSquaresMisfit",
     "LeastSquaresNeumannMisfit",
     "NitscheDirichlet",
+    "NitschePenalty",
+    "NitscheConsistency",
+    "NitscheSymmetry",
     "NonOrthogonalCorrection",
     "NonOrthogonalDirichletCorrection",
     "NormalVelocityJump",
@@ -140,11 +159,17 @@ __all__ = [
     "TwoPointFlux",
     "UpwindFlux",
     "WeightedInteriorPenalty",
+    "InteriorPenalty",
+    "InteriorConsistency",
+    "InteriorSymmetry",
+    "upwind_weight",
+    "weighted_average",
     "centroid_to_facet_distance",
     "transmissibility",
     "Poisson",
     "Source",
     "apply_coefficient",
+    "facet_size",
     "normal_projection",
     "tangential_projection",
     "bruggeman",

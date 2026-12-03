@@ -18,48 +18,249 @@ from sumfem.symbolic import Field, Residual, ResidualSum, as_expr
 
 from .boundary import BoundaryFlux
 from .diffusion import Source
+from .operators import facet_size, restricted, upwind_weight, weighted_average
 
 __all__ = [
     "DivergenceCorrection",
     "InflowBoundary",
+    "InteriorConsistency",
     "InteriorFlux",
+    "InteriorPenalty",
+    "InteriorSymmetry",
     "InteriorUpwinding",
+    "NitscheConsistency",
     "NitscheDirichlet",
+    "NitschePenalty",
+    "NitscheSymmetry",
     "NormalVelocityJump",
     "UpwindFlux",
     "WeightedInteriorPenalty",
 ]
 
 
-class WeightedInteriorPenalty(Residual):
-    r"""The weighted interior penalty of diffusion on the interior facets.
+class InteriorPenalty(Residual):
+    r"""The penalty of the jumps of a field on the interior facets.
 
-    For a field of a discontinuous element and a diffusivity that may jump
-    between cells, the terms :eq:`dg-weighted-interior-penalty` weight each
-    side of a facet with the diffusivity of the other, as in `Burman and Zunino
-    (2006) <https://doi.org/10.1137/050634736>`_ and `Ern, Stephansen and
-    Zunino (2009) <https://doi.org/10.1093/imanum/drm050>`_. Where the
-    diffusivity is continuous, it is the symmetric interior penalty method. The
-    terms need the diffusivity of each side and no orientation of the facets.
-    Sum it with :class:`~sumfem.models.Diffusion` for the cells and
-    :class:`NitscheDirichlet` on the boundary; for piecewise constants, use
-    :class:`~sumfem.models.TwoPointFlux` instead. The cells are simplices, as
-    FFCx evaluates the cell volume of affine cells only.
+    The penalty :eq:`dg-interior-penalty` weights the jumps with a coefficient
+    of the facets over the size of the cells, from :func:`facet_size`.
 
     Args:
         name: Name of the model.
         field: The field ``u``, of a discontinuous element.
-        diffusivity: The scalar diffusivity ``kappa``.
+        coefficient: The coefficient ``gamma``, an expression of the interior
+            facets, e.g. the average of the diffusivity.
         penalty: The penalty constant ``alpha``, e.g. ten times the square of
             the degree.
     """
 
     _field: Field
     """The field."""
-    _diffusivity: ufl.core.expr.Expr
-    """The diffusivity."""
+    _coefficient: ufl.core.expr.Expr
+    """The coefficient of the facets."""
     _penalty: ufl.core.expr.Expr
     """The penalty constant."""
+
+    def __init__(
+        self,
+        name: str,
+        field: Field,
+        coefficient: ufl.core.expr.Expr | float,
+        penalty: ufl.core.expr.Expr | float,
+    ):
+        super().__init__(name)
+        self._field = field
+        self._coefficient = as_expr(coefficient)
+        self._penalty = as_expr(penalty)
+
+    def residual(self) -> ufl.Form:
+        r"""The penalty of the jumps.
+
+        With the jump :math:`[\![q]\!] = q^+ - q^-` across an interior facet
+        :math:`F` between the cells :math:`K^\pm`, the coefficient
+        :math:`\gamma`, the penalty constant :math:`\alpha` and the sizes
+        :eq:`facet-size` of the cells,
+
+        .. math::
+           :label: dg-interior-penalty
+
+           \begin{aligned}
+             h_F &= \frac{|K^+| + |K^-|}{2 |F|}, \\
+             p_I(u, w) &= \sum_F \int_F
+               \frac{\alpha \gamma}{h_F}\, [\![u]\!]\, [\![w]\!] \,\mathrm{d}s.
+           \end{aligned}
+
+        Returns:
+            The form over the interior facets.
+        """
+        u, w, domain = self._field, self._field.v, self._field.domain
+        h = ufl.avg(facet_size(domain))
+        penalty = self._penalty * self._coefficient / h * ufl.jump(u)
+        return ufl.inner(penalty, ufl.jump(w)) * domain.dS()
+
+
+class InteriorConsistency(Residual):
+    r"""The averaged flux of a field against the jumps of its test function.
+
+    The term :eq:`dg-interior-consistency` comes from integrating the
+    diffusion by parts in each cell. The flux is averaged by
+    :func:`weighted_average`.
+
+    Args:
+        name: Name of the model.
+        field: The field ``u``, of a discontinuous element.
+        diffusivity: The scalar diffusivity ``kappa``.
+        weight: The weight ``omega`` of the ``"+"`` side in the average.
+    """
+
+    _field: Field
+    """The field."""
+    _diffusivity: ufl.core.expr.Expr
+    """The diffusivity."""
+    _weight: ufl.core.expr.Expr
+    """The weight of the ``"+"`` side."""
+
+    def __init__(
+        self,
+        name: str,
+        field: Field,
+        diffusivity: ufl.core.expr.Expr | float,
+        weight: ufl.core.expr.Expr | float = 0.5,
+    ):
+        super().__init__(name)
+        self._field = field
+        self._diffusivity = as_expr(diffusivity)
+        self._weight = as_expr(weight)
+
+    def flux_form(self, u: ufl.core.expr.Expr, w: ufl.core.expr.Expr) -> ufl.Form:
+        r"""The averaged flux of one argument against the jumps of the other.
+
+        With the normal :math:`\mathbf{n}` out of the ``"+"`` side of an
+        interior facet and the average :eq:`dg-weighted-average`,
+
+        .. math::
+           :label: dg-interior-consistency
+
+           \begin{aligned}
+             c_I(u, w) &= -\sum_F \int_F
+               \{\kappa \nabla u\}_\omega \cdot \mathbf{n}\, [\![w]\!]
+               \,\mathrm{d}s.
+           \end{aligned}
+
+        Args:
+            u: The argument whose flux is averaged.
+            w: The argument whose jumps are taken.
+
+        Returns:
+            The form over the interior facets.
+        """
+        domain = self._field.domain
+        n = ufl.FacetNormal(domain)("+")
+        flux = weighted_average(self._diffusivity * ufl.grad(u), self._weight)
+        jump = restricted(w, "+") - restricted(w, "-")
+        return -ufl.inner(ufl.dot(flux, n), jump) * domain.dS()
+
+    def residual(self) -> ufl.Form:
+        """The form :math:`c_I(u, w)` of the field and its test function.
+
+        Returns:
+            The form over the interior facets.
+        """
+        return self.flux_form(self._field, self._field.v)
+
+
+class InteriorSymmetry(InteriorConsistency):
+    r"""The jumps of a quantity against the averaged flux of a test function.
+
+    The term :eq:`dg-interior-symmetry` makes the diffusion symmetric in the
+    field and its test function. The jumped quantity defaults to the field.
+    Another quantity, e.g. an expression of other fields, puts its jumps into
+    the equation of the field.
+
+    Args:
+        name: Name of the model.
+        field: The field whose test function ``w`` the average takes.
+        diffusivity: The scalar diffusivity ``kappa`` of the average.
+        weight: The weight ``omega`` of the ``"+"`` side in the average.
+        quantity: The jumped quantity ``q``. Defaults to the field.
+    """
+
+    _quantity: ufl.core.expr.Expr
+    """The jumped quantity."""
+
+    def __init__(
+        self,
+        name: str,
+        field: Field,
+        diffusivity: ufl.core.expr.Expr | float,
+        weight: ufl.core.expr.Expr | float = 0.5,
+        quantity: ufl.core.expr.Expr | None = None,
+    ):
+        super().__init__(name, field, diffusivity, weight)
+        self._quantity = field if quantity is None else as_expr(quantity)
+
+    def residual(self) -> ufl.Form:
+        r"""The consistency form with its arguments swapped.
+
+        .. math::
+           :label: dg-interior-symmetry
+
+           \begin{aligned}
+             s_I(q, w) &= c_I(w, q) = -\sum_F \int_F [\![q]\!]\,
+               \{\kappa \nabla w\}_\omega \cdot \mathbf{n} \,\mathrm{d}s.
+           \end{aligned}
+
+        Returns:
+            The form over the interior facets.
+        """
+        return self.flux_form(self._field.v, self._quantity)
+
+
+class WeightedInteriorPenalty(ResidualSum):
+    r"""The weighted interior penalty of diffusion on the interior facets.
+
+    For a field of a discontinuous element and a diffusivity that may jump
+    between cells, each side of a facet takes the weight of the diffusivity
+    of the other, as in `Burman and Zunino (2006)
+    <https://doi.org/10.1137/050634736>`_ and `Ern, Stephansen and Zunino
+    (2009) <https://doi.org/10.1093/imanum/drm050>`_. The weight of the
+    ``"+"`` side and the coefficient of the penalty, half the harmonic mean of
+    the diffusivities, are
+
+    .. math::
+       :label: dg-diffusivity-weights
+
+       \begin{aligned}
+         \omega &= \frac{\kappa^-}{\kappa^+ + \kappa^-}, \\
+         \gamma &= \frac{\kappa^+ \kappa^-}{\kappa^+ + \kappa^-}.
+       \end{aligned}
+
+    Where the diffusivity is continuous, the terms are the symmetric interior
+    penalty method. The model is the sum
+
+    .. math::
+       :label: dg-weighted-interior-penalty
+
+       \begin{aligned}
+         a_I(u, w) &= p_I(u, w) + c_I(u, w) + s_I(u, w)
+       \end{aligned}
+
+    of ``"<name>_penalty"``, :class:`InteriorPenalty`,
+    :eq:`dg-interior-penalty`, ``"<name>_consistency"``,
+    :class:`InteriorConsistency`, :eq:`dg-interior-consistency`, and
+    ``"<name>_symmetry"``, :class:`InteriorSymmetry`,
+    :eq:`dg-interior-symmetry`. The terms need the diffusivity of each side,
+    and no orientation of the facets. Sum the model with
+    :class:`~sumfem.models.Diffusion` for the cells and
+    :class:`NitscheDirichlet` on the boundary. For piecewise constants, use
+    :class:`~sumfem.models.TwoPointFlux` instead.
+
+    Args:
+        name: Name of the sum, and prefix of its summands' names.
+        field: The field ``u``, of a discontinuous element.
+        diffusivity: The scalar diffusivity ``kappa``.
+        penalty: The penalty constant ``alpha``, e.g. ten times the square of
+            the degree.
+    """
 
     def __init__(
         self,
@@ -68,63 +269,25 @@ class WeightedInteriorPenalty(Residual):
         diffusivity: ufl.core.expr.Expr | float,
         penalty: ufl.core.expr.Expr | float,
     ):
-        super().__init__(name)
-        self._field = field
-        self._diffusivity = as_expr(diffusivity)
-        self._penalty = as_expr(penalty)
-
-    def residual(self) -> ufl.Form:
-        r"""The penalty and the consistency terms of the jumps.
-
-        With the values :math:`q^\pm` of the two cells :math:`K^\pm` of an
-        interior facet :math:`F`, the normal :math:`\mathbf{n}` out of
-        :math:`K^+`, the jump :math:`[\![q]\!] = q^+ - q^-` and the penalty
-        constant :math:`\alpha`,
-
-        .. math::
-           :label: dg-weighted-interior-penalty
-
-           \begin{aligned}
-             \omega^\pm &= \frac{\kappa^\mp}{\kappa^+ + \kappa^-}, \\
-             \{\mathbf{q}\}_\omega &= \omega^+ \mathbf{q}^+ + \omega^- \mathbf{q}^-, \\
-             \gamma &= \frac{\kappa^+ \kappa^-}{\kappa^+ + \kappa^-}, \\
-             h_F &= \frac{|K^+| + |K^-|}{2 |F|}, \\
-             a_I(u, w) &= \sum_F \int_F
-               \frac{\alpha \gamma}{h_F}\, [\![u]\!]\, [\![w]\!]
-               - \{\kappa \nabla u\}_\omega \cdot \mathbf{n}\, [\![w]\!]
-               - \{\kappa \nabla w\}_\omega \cdot \mathbf{n}\, [\![u]\!]
-               \,\mathrm{d}s.
-           \end{aligned}
-
-        Returns:
-            The form over the interior facets.
-        """
-        u, w, domain = self._field, self._field.v, self._field.domain
-        kappa_p, kappa_m = self._diffusivity("+"), self._diffusivity("-")
-        kappa_sum = kappa_p + kappa_m
-        omega_p, omega_m = kappa_m / kappa_sum, kappa_p / kappa_sum
-        gamma = kappa_p * kappa_m / kappa_sum
-        n = ufl.FacetNormal(domain)("+")
-        h = ufl.avg(ufl.CellVolume(domain) / ufl.FacetArea(domain))
-        grad_u, grad_w = ufl.grad(u), ufl.grad(w)
-        flux_u = omega_p * kappa_p * grad_u("+") + omega_m * kappa_m * grad_u("-")
-        flux_w = omega_p * kappa_p * grad_w("+") + omega_m * kappa_m * grad_w("-")
-        jump_u, jump_w = ufl.jump(u), ufl.jump(w)
-        consistency = ufl.inner(ufl.dot(flux_u, n), jump_w) + ufl.inner(
-            jump_u, ufl.dot(flux_w, n)
+        kappa = as_expr(diffusivity)
+        kappa_p, kappa_m = restricted(kappa, "+"), restricted(kappa, "-")
+        weight = kappa_m / (kappa_p + kappa_m)
+        coefficient = kappa_p * kappa_m / (kappa_p + kappa_m)
+        super().__init__(
+            [
+                InteriorPenalty(f"{name}_penalty", field, coefficient, penalty),
+                InteriorConsistency(f"{name}_consistency", field, kappa, weight),
+                InteriorSymmetry(f"{name}_symmetry", field, kappa, weight),
+            ],
+            name=name,
         )
-        penalty = ufl.inner(self._penalty * gamma / h * jump_u, jump_w)
-        return (penalty - consistency) * domain.dS()
 
 
-class NitscheDirichlet(Residual):
-    r"""A boundary value of diffusion by Nitsche's method.
+class NitschePenalty(Residual):
+    r"""The penalty of the difference of a field from a boundary value.
 
-    The terms :eq:`dg-nitsche-dirichlet` of `Nitsche (1971)
-    <https://doi.org/10.1007/BF02995904>`_. Sum it with
-    :class:`~sumfem.models.Diffusion` and, for a discontinuous field,
-    :class:`WeightedInteriorPenalty`. Other boundaries have no diffusive
-    flux. As there, the cells are simplices.
+    The penalty :eq:`dg-nitsche-penalty` weights the difference with the
+    diffusivity over the size of the cell, from :func:`facet_size`.
 
     Args:
         name: Name of the model.
@@ -164,44 +327,211 @@ class NitscheDirichlet(Residual):
         self._markers = tuple(markers)
 
     def residual(self) -> ufl.Form:
-        r"""The penalty, consistency and symmetry terms of the boundary value.
+        r"""The penalty of the difference from the boundary value.
 
-        With the outward normal :math:`\mathbf{n}`, the boundary value
-        :math:`g`, the penalty constant :math:`\alpha` and the size
-        :math:`h_F = |K| / |F|` of the cell :math:`K` of a boundary facet
-        :math:`F`,
+        With the boundary value :math:`g`, the penalty constant
+        :math:`\alpha` and the size :math:`h_F = |K| / |F|` :eq:`facet-size`
+        of the cell :math:`K` of a boundary facet :math:`F`,
 
         .. math::
-           :label: dg-nitsche-dirichlet
+           :label: dg-nitsche-penalty
 
            \begin{aligned}
-             a_B(u, w) &= \sum_{F \subset \Gamma} \int_F
-               \frac{\alpha \kappa}{h_F}\, (u - g)\, w
-               - \kappa \nabla u \cdot \mathbf{n}\, w
-               - (u - g)\, \kappa \nabla w \cdot \mathbf{n} \,\mathrm{d}s.
+             p_B(u, w) &= \sum_{F \subset \Gamma} \int_F
+               \frac{\alpha \kappa}{h_F}\, (u - g)\, w \,\mathrm{d}s.
            \end{aligned}
 
         Returns:
             The form over the boundary.
         """
         u, w, domain = self._field, self._field.v, self._field.domain
-        kappa = self._diffusivity
+        h = facet_size(domain)
+        penalty = self._penalty * self._diffusivity / h * (u - self._value)
+        return ufl.inner(penalty, w) * domain.ds(*self._markers)
+
+
+class NitscheConsistency(Residual):
+    r"""The flux of a field out of the boundary against its test function.
+
+    The term :eq:`dg-nitsche-consistency` is the boundary term of the
+    diffusion integrated by parts.
+
+    Args:
+        name: Name of the model.
+        field: The field ``u``.
+        diffusivity: The scalar diffusivity ``kappa``.
+        markers: Facet markers of the boundary ``Gamma``. Empty for the whole
+            boundary.
+    """
+
+    _field: Field
+    """The field."""
+    _diffusivity: ufl.core.expr.Expr
+    """The diffusivity."""
+    _markers: tuple[str, ...]
+    """Facet markers of the boundary."""
+
+    def __init__(
+        self,
+        name: str,
+        field: Field,
+        diffusivity: ufl.core.expr.Expr | float,
+        markers: tuple[str, ...] = (),
+    ):
+        super().__init__(name)
+        self._field = field
+        self._diffusivity = as_expr(diffusivity)
+        self._markers = tuple(markers)
+
+    def flux_form(self, u: ufl.core.expr.Expr, w: ufl.core.expr.Expr) -> ufl.Form:
+        r"""The flux of one argument out of the boundary against the other.
+
+        With the outward normal :math:`\mathbf{n}`,
+
+        .. math::
+           :label: dg-nitsche-consistency
+
+           \begin{aligned}
+             c_B(u, w) &= -\sum_{F \subset \Gamma} \int_F
+               \kappa \nabla u \cdot \mathbf{n}\, w \,\mathrm{d}s.
+           \end{aligned}
+
+        Args:
+            u: The argument whose flux is taken.
+            w: The argument the flux is tested with.
+
+        Returns:
+            The form over the boundary.
+        """
+        domain = self._field.domain
         n = ufl.FacetNormal(domain)
-        difference = u - self._value
-        flux_u = ufl.dot(kappa * ufl.grad(u), n)
-        flux_w = ufl.dot(kappa * ufl.grad(w), n)
-        h = ufl.CellVolume(domain) / ufl.FacetArea(domain)
-        penalty = ufl.inner(self._penalty * kappa / h * difference, w)
-        form = penalty - ufl.inner(flux_u, w) - ufl.inner(difference, flux_w)
-        return form * domain.ds(*self._markers)
+        flux = ufl.dot(self._diffusivity * ufl.grad(u), n)
+        return -ufl.inner(flux, w) * domain.ds(*self._markers)
+
+    def residual(self) -> ufl.Form:
+        """The form :math:`c_B(u, w)` of the field and its test function.
+
+        Returns:
+            The form over the boundary.
+        """
+        return self.flux_form(self._field, self._field.v)
+
+
+class NitscheSymmetry(NitscheConsistency):
+    r"""A quantity less its boundary value against the flux of a test function.
+
+    The term :eq:`dg-nitsche-symmetry` makes the diffusion symmetric in the
+    field and its test function. The quantity defaults to the field.
+    Another quantity, e.g. an expression of other fields, puts its boundary
+    value into the equation of the field.
+
+    Args:
+        name: Name of the model.
+        field: The field whose test function ``w`` the flux takes.
+        diffusivity: The scalar diffusivity ``kappa`` of the flux.
+        value: The boundary value ``g`` of the quantity.
+        markers: Facet markers of the boundary ``Gamma``. Empty for the whole
+            boundary.
+        quantity: The quantity ``q``. Defaults to the field.
+    """
+
+    _value: ufl.core.expr.Expr
+    """The boundary value of the quantity."""
+    _quantity: ufl.core.expr.Expr
+    """The quantity."""
+
+    def __init__(
+        self,
+        name: str,
+        field: Field,
+        diffusivity: ufl.core.expr.Expr | float,
+        value: ufl.core.expr.Expr | float,
+        markers: tuple[str, ...] = (),
+        quantity: ufl.core.expr.Expr | None = None,
+    ):
+        super().__init__(name, field, diffusivity, markers)
+        self._value = as_expr(value)
+        self._quantity = field if quantity is None else as_expr(quantity)
+
+    def residual(self) -> ufl.Form:
+        r"""The consistency form with its arguments swapped.
+
+        With the boundary value :math:`g`,
+
+        .. math::
+           :label: dg-nitsche-symmetry
+
+           \begin{aligned}
+             s_B(q, w) &= c_B(w, q - g) = -\sum_{F \subset \Gamma} \int_F
+               (q - g)\, \kappa \nabla w \cdot \mathbf{n} \,\mathrm{d}s.
+           \end{aligned}
+
+        Returns:
+            The form over the boundary.
+        """
+        return self.flux_form(self._field.v, self._quantity - self._value)
+
+
+class NitscheDirichlet(ResidualSum):
+    r"""A boundary value of diffusion by Nitsche's method.
+
+    The terms of `Nitsche (1971) <https://doi.org/10.1007/BF02995904>`_, the
+    sum
+
+    .. math::
+       :label: dg-nitsche-dirichlet
+
+       \begin{aligned}
+         a_B(u, w) &= p_B(u, w) + c_B(u, w) + s_B(u, w)
+       \end{aligned}
+
+    of ``"<name>_penalty"``, :class:`NitschePenalty`,
+    :eq:`dg-nitsche-penalty`, ``"<name>_consistency"``,
+    :class:`NitscheConsistency`, :eq:`dg-nitsche-consistency`, and
+    ``"<name>_symmetry"``, :class:`NitscheSymmetry`,
+    :eq:`dg-nitsche-symmetry`. Sum the model with
+    :class:`~sumfem.models.Diffusion` and, for a discontinuous field,
+    :class:`WeightedInteriorPenalty`. Other boundaries have no diffusive
+    flux.
+
+    Args:
+        name: Name of the sum, and prefix of its summands' names.
+        field: The field ``u``.
+        diffusivity: The scalar diffusivity ``kappa``.
+        value: The boundary value ``g``.
+        penalty: The penalty constant ``alpha``.
+        markers: Facet markers of the boundary ``Gamma``. Empty for the whole
+            boundary.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        field: Field,
+        diffusivity: ufl.core.expr.Expr | float,
+        value: ufl.core.expr.Expr | float,
+        penalty: ufl.core.expr.Expr | float,
+        markers: tuple[str, ...] = (),
+    ):
+        super().__init__(
+            [
+                NitschePenalty(
+                    f"{name}_penalty", field, diffusivity, value, penalty, markers
+                ),
+                NitscheConsistency(f"{name}_consistency", field, diffusivity, markers),
+                NitscheSymmetry(f"{name}_symmetry", field, diffusivity, value, markers),
+            ],
+            name=name,
+        )
 
 
 class InteriorUpwinding(Residual):
     r"""Upwinding of advection in convective form on the interior facets.
 
-    A centered term and a least-squares penalty of the jumps,
-    :eq:`dg-interior-upwinding`, which in terms of fluxes is upwinding (Section
-    2.3 of `Di Pietro and Ern (2012)
+    The jumps of the field against the downstream value of the test
+    function, :eq:`dg-interior-upwinding`: a centered term and a
+    least-squares penalty of the jumps, which in terms of fluxes is upwinding
+    (Section 2.3 of `Di Pietro and Ern (2012)
     <https://doi.org/10.1007/978-3-642-22980-0>`_). For piecewise constants it
     is the upwind finite volume scheme. Sum it with
     :class:`~sumfem.models.ConvectiveAdvection` and :class:`InflowBoundary`;
@@ -230,47 +560,49 @@ class InteriorUpwinding(Residual):
         self._velocity = as_expr(velocity)
 
     def residual(self) -> ufl.Form:
-        r"""The centered term and the penalty of the jumps.
+        r"""The jumps of the field against the downstream test function.
 
-        With the average :math:`\{q\} = \frac{1}{2} (q^+ + q^-)` and the other
-        notation of :eq:`dg-weighted-interior-penalty`,
+        With the normal :math:`\mathbf{n}` out of the ``"+"`` side, the normal
+        velocity :math:`b = \{\boldsymbol{\beta}\} \cdot \mathbf{n}`, its
+        upwind weight :eq:`upwind-weight`, the average
+        :math:`\{q\} = \frac{1}{2} (q^+ + q^-)` and the weighted average
+        :eq:`dg-weighted-average`,
 
         .. math::
            :label: dg-interior-upwinding
 
            \begin{aligned}
-             b_I(u, w) &= \sum_F \int_F
-               \frac{|\{\boldsymbol{\beta}\} \cdot \mathbf{n}|}{2}\,
-               [\![u]\!]\, [\![w]\!]
-               - \{\boldsymbol{\beta}\} \cdot \mathbf{n}\, [\![u]\!]\, \{w\}
-               \,\mathrm{d}s.
+             b_I(u, w) &= -\sum_F \int_F b\, [\![u]\!]\,
+               \{w\}_{1 - \omega_\uparrow} \,\mathrm{d}s \\
+             &= \sum_F \int_F \frac{|b|}{2}\, [\![u]\!]\, [\![w]\!]
+               - b\, [\![u]\!]\, \{w\} \,\mathrm{d}s.
            \end{aligned}
 
         Returns:
             The form over the interior facets.
         """
         u, w, domain = self._field, self._field.v, self._field.domain
-        flux = ufl.dot(ufl.avg(self._velocity), ufl.FacetNormal(domain)("+"))
-        jump_u = ufl.jump(u)
-        upwinding = ufl.inner(0.5 * abs(flux) * jump_u, ufl.jump(w))
-        return (upwinding - ufl.inner(flux * jump_u, ufl.avg(w))) * domain.dS()
+        b = ufl.dot(ufl.avg(self._velocity), ufl.FacetNormal(domain)("+"))
+        downstream = weighted_average(w, 1 - upwind_weight(b))
+        return -ufl.inner(b * ufl.jump(u), downstream) * domain.dS()
 
 
 class InflowBoundary(BoundaryFlux):
     r"""The boundary value where the flow enters, for the convective form.
 
     The upwinding of :class:`InteriorUpwinding` with the boundary value
-    :math:`g` as the value outside the domain: the inflow of
-    :class:`~sumfem.models.BoundaryFlux` is weighted by the negative part of
-    :math:`\boldsymbol{\beta} \cdot \mathbf{n}`, with the outward normal
-    :math:`\mathbf{n}`,
+    :math:`g` as the value outside the domain. With the outward normal
+    :math:`\mathbf{n}`, the normal velocity
+    :math:`b = \boldsymbol{\beta} \cdot \mathbf{n}` and the upwind weight
+    :math:`\omega_\uparrow` :eq:`upwind-weight` of the inside, the inflow of
+    :class:`~sumfem.models.BoundaryFlux` is
 
     .. math::
        :label: dg-inflow-boundary
 
        \begin{aligned}
-         q &= -\frac{|\boldsymbol{\beta} \cdot \mathbf{n}|
-           - \boldsymbol{\beta} \cdot \mathbf{n}}{2}\, (u - g).
+         q &= b\, (1 - \omega_\uparrow)\, (u - g)
+           = -\frac{|b| - b}{2}\, (u - g).
        \end{aligned}
 
     Where the flow leaves, it vanishes.
@@ -292,8 +624,8 @@ class InflowBoundary(BoundaryFlux):
         value: ufl.core.expr.Expr | float,
         markers: tuple[str, ...] = (),
     ):
-        normal = ufl.dot(as_expr(velocity), ufl.FacetNormal(field.domain))
-        inflow = -0.5 * (abs(normal) - normal) * (field - as_expr(value))
+        b = ufl.dot(as_expr(velocity), ufl.FacetNormal(field.domain))
+        inflow = b * (1 - upwind_weight(b)) * (field - as_expr(value))
         super().__init__(name, field, inflow, markers)
 
 
@@ -358,16 +690,19 @@ class UpwindFlux(InteriorFlux):
     r"""The upwind flux of advection in conservative form on the interior facets.
 
     The advective flux through a facet takes the value of the cell upstream
-    of it. With the average :math:`\{q\} = \frac{1}{2} (q^+ + q^-)`, the
-    normal :math:`\mathbf{n}` out of the ``"+"`` side and the jump of
+    of it. With the normal :math:`\mathbf{n}` out of the ``"+"`` side, the
+    normal velocity :math:`b = \{\boldsymbol{\beta}\} \cdot \mathbf{n}`, its
+    upwind weight :eq:`upwind-weight`, the weighted average
+    :eq:`dg-weighted-average`, the average
+    :math:`\{q\} = \frac{1}{2} (q^+ + q^-)` and the jump of
     :eq:`dg-interior-flux`, the flux is
 
     .. math::
        :label: dg-upwind-flux
 
        \begin{aligned}
-         \hat{F} &= \{\boldsymbol{\beta}\} \cdot \mathbf{n}\, \{u\}
-           + \frac{|\{\boldsymbol{\beta}\} \cdot \mathbf{n}|}{2}\, [\![u]\!].
+         \hat{F} &= b\, \{u\}_{\omega_\uparrow}
+           = b\, \{u\} + \frac{|b|}{2}\, [\![u]\!].
        \end{aligned}
 
     Sum it with :class:`~sumfem.models.ConservativeAdvection`; on the
@@ -393,9 +728,8 @@ class UpwindFlux(InteriorFlux):
         velocity: ufl.core.expr.Expr | npt.ArrayLike,
     ):
         n = ufl.FacetNormal(field.domain)("+")
-        normal = ufl.dot(ufl.avg(as_expr(velocity)), n)
-        flux = normal * ufl.avg(field) + 0.5 * abs(normal) * ufl.jump(field)
-        super().__init__(name, field, flux)
+        b = ufl.dot(ufl.avg(as_expr(velocity)), n)
+        super().__init__(name, field, b * weighted_average(field, upwind_weight(b)))
 
 
 class NormalVelocityJump(Residual):

@@ -172,6 +172,28 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-average)
 #
+# The helper `restricted` restricts an expression to one side of a facet. It
+# leaves a constant as it is, since UFL restricts only expressions of the
+# mesh:
+#
+# ```{literalinclude} ../../src/sumfem/models/operators.py
+# :language: python
+# :pyobject: restricted
+# :start-at: if ufl.domain
+# :prepend: "def restricted(expr, side):"
+# ```
+#
+# {py:func}`weighted_average <sumfem.models.weighted_average>` computes
+# $\{\mathbf{q}\}_\omega$ from the weight $\omega = \omega^+$ of the `"+"`
+# side, so that the weight of the `"-"` side is $1 - \omega$:
+#
+# ```{literalinclude} ../../src/sumfem/models/operators.py
+# :language: python
+# :pyobject: weighted_average
+# :start-at: omega = as_expr
+# :prepend: "def weighted_average(quantity, weight=0.5):"
+# ```
+#
 # Of the interior facets in {eq}`weighted-facets`, only the weighted average
 # of the flux remains. As in Burman and Zunino {footcite}`burman2006dd`, Ern,
 # Stephansen and Zunino {footcite}`Ern2009` and Section 4.5.2.2 of
@@ -194,27 +216,53 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 #
 # The symmetric term keeps the diffusion symmetric in $u$ and $w$, as it is in
 # $a_\mathcal{K}$ of {eq}`weighted-by-parts`, and the penalty makes it stable
-# for a large enough $\alpha$. The model
+# for a large enough $\alpha$. Each term is a model of its own, a
+# {py:class}`Residual <sumfem.symbolic.Residual>` as in
+# {doc}`../getting_started/02_components`. The terms take the weight
+# $\omega^+$ of the average and the coefficient $\gamma$ of the penalty as
+# arguments.
 # {py:class}`WeightedInteriorPenalty <sumfem.models.WeightedInteriorPenalty>`
-# holds the terms, a {py:class}`Residual <sumfem.symbolic.Residual>` as in
-# {doc}`../getting_started/02_components`. Its constructor keeps the
-# arguments, as UFL expressions by {py:func}`as_expr <sumfem.symbolic.as_expr>`:
+# computes both from the diffusivity and sums the terms:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: WeightedInteriorPenalty
 # :start-at: def __init__
-# :end-before: def residual
-# :prepend: class WeightedInteriorPenalty(Residual):
+# :prepend: class WeightedInteriorPenalty(ResidualSum):
 # ```
 #
-# Its residual builds the terms of {eq}`weighted-diffusion` from them:
+# {py:class}`InteriorPenalty <sumfem.models.InteriorPenalty>` builds the
+# penalty of {eq}`weighted-diffusion`, with the coefficient $\gamma$:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
-# :pyobject: WeightedInteriorPenalty.residual
+# :pyobject: InteriorPenalty.residual
 # :start-at: u, w, domain
-# :prepend: "    def residual(self):"
+# :prepend: "class InteriorPenalty(Residual):\n    def residual(self):"
+# ```
+#
+# {py:class}`InteriorConsistency <sumfem.models.InteriorConsistency>` builds
+# the averaged flux of one argument against the jumps of another, with the
+# average {eq}`weighted-average` of
+# {py:func}`weighted_average <sumfem.models.weighted_average>`. Its residual
+# passes the field and its test function:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: InteriorConsistency.flux_form
+# :start-at: domain = self._field.domain
+# :prepend: "class InteriorConsistency(Residual):\n    def flux_form(self, u, w):"
+# ```
+#
+# The symmetric term is the same form with the arguments swapped, so
+# {py:class}`InteriorSymmetry <sumfem.models.InteriorSymmetry>` passes the
+# test function to the flux and a quantity $q$, here $u$, to the jumps:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: InteriorSymmetry.residual
+# :start-at: return self.flux_form
+# :prepend: "class InteriorSymmetry(InteriorConsistency):\n    def residual(self):"
 # ```
 
 # Where $\kappa^+ = \kappa^-$, $a_I$ is the symmetric interior penalty
@@ -246,8 +294,33 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # In terms of fluxes, the two terms are upwinding, and for degree zero they
 # make the method for the flow the upwind finite volume scheme of Section 9.2
 # of {footcite}`EYMARD2000713`, which also takes the boundary value where the
-# flow enters, as the inflow term below does.
-# {py:class}`InteriorUpwinding <sumfem.models.InteriorUpwinding>` holds them:
+# flow enters, as the inflow term below does. The upwinding is a weighted
+# average {eq}`weighted-average` whose weight follows the flow. With the
+# normal velocity $b = \{\boldsymbol{\beta}\} \cdot \mathbf{n}$, the weight
+# of the `"+"` side is one where the flow leaves it, which is then upstream,
+# and zero where the flow enters it:
+#
+# $$
+# \begin{aligned}
+#   \omega_\uparrow &= \frac{1 + \operatorname{sign} b}{2}, \\
+#   b_I(u, w) &= -\sum_{F \in \mathcal{F}_I} \int_F b\, [\![u]\!]\,
+#     \{w\}_{1 - \omega_\uparrow} \,\mathrm{d}s.
+# \end{aligned}
+# $$ (upwind-average)
+#
+# The two terms of {eq}`weighted-flow` are thus the jumps of $u$ against the
+# downstream value of $w$.
+# {py:func}`upwind_weight <sumfem.models.upwind_weight>` computes the weight:
+#
+# ```{literalinclude} ../../src/sumfem/models/operators.py
+# :language: python
+# :pyobject: upwind_weight
+# :start-at: return (1 + ufl.sign
+# :prepend: "def upwind_weight(normal_velocity):"
+# ```
+#
+# {py:class}`InteriorUpwinding <sumfem.models.InteriorUpwinding>` holds the
+# terms:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
@@ -276,13 +349,34 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-nitsche)
 #
-# {py:class}`NitscheDirichlet <sumfem.models.NitscheDirichlet>` holds them:
+# {py:class}`NitscheDirichlet <sumfem.models.NitscheDirichlet>` sums the
+# three terms, the models
+# {py:class}`NitschePenalty <sumfem.models.NitschePenalty>`,
+# {py:class}`NitscheConsistency <sumfem.models.NitscheConsistency>` and
+# {py:class}`NitscheSymmetry <sumfem.models.NitscheSymmetry>`:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
-# :pyobject: NitscheDirichlet.residual
+# :pyobject: NitschePenalty.residual
 # :start-at: u, w, domain
-# :prepend: "class NitscheDirichlet(Residual):\n    def residual(self):"
+# :prepend: "class NitschePenalty(Residual):\n    def residual(self):"
+# ```
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: NitscheConsistency.flux_form
+# :start-at: domain = self._field.domain
+# :prepend: "class NitscheConsistency(Residual):\n    def flux_form(self, u, w):"
+# ```
+#
+# As in the interior, the symmetric term swaps the arguments, with $u - g$ in
+# place of the field:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: NitscheSymmetry.residual
+# :start-at: return self.flux_form
+# :prepend: "class NitscheSymmetry(NitscheConsistency):\n    def residual(self):"
 # ```
 
 # Nitsche's method imposes the boundary value on the diffusion. The flow takes
@@ -299,9 +393,12 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-inflow)
 #
-# {py:class}`InflowBoundary <sumfem.models.InflowBoundary>` holds it, as the
-# inflow $q$ of a {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`, whose
-# residual is $-\int_{\Gamma} q\, w \,\mathrm{d}s$:
+# With the outward normal, the upwind weight $\omega_\uparrow$ of the inside
+# is zero where the flow enters, so the factor of $u - g$ is
+# $\boldsymbol{\beta} \cdot \mathbf{n}\, (1 - \omega_\uparrow)$.
+# {py:class}`InflowBoundary <sumfem.models.InflowBoundary>` holds the term, as
+# the inflow $q$ of a {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`,
+# whose residual is $-\int_{\Gamma} q\, w \,\mathrm{d}s$:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python

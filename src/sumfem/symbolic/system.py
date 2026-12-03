@@ -60,16 +60,23 @@ RESIDUAL_DEGREE = "sumfem_residual_quadrature_degree"
 """Metadata of an integral of a system: the quadrature degree estimated for
 the residual it was derived from, see :func:`with_residual_degrees`."""
 
+_MIN_RESIDUAL_DEGREE = 2
+"""The lowest degree a residual integral is tagged with. A degree of 0 or 1
+gives a rule with a single point, and FFCx reuses a coefficient's value at
+that point in the other rules of the same kernel. Remove once
+https://github.com/FEniCS/ffcx/compare/dokken/fix-one-point-rule-in-sum
+is merged."""
+
 
 def with_residual_degrees(form: FormOrZero) -> FormOrZero:
     """Tag each integral of a residual with its estimated quadrature degree.
 
     Each integral without an explicit degree gets the degree UFL estimates
-    for its integrand as the metadata :data:`RESIDUAL_DEGREE`. The Jacobian
-    derived from the residual keeps the tag, and the discretization uses it
-    as the degree of both, bounded by its ``max_quadrature_degree``, so each
-    term of the Jacobian is integrated with the same rule as the residual
-    term it is derived from.
+    for its integrand, but at least two, as the metadata
+    :data:`RESIDUAL_DEGREE`. The Jacobian derived from the residual keeps the
+    tag, and the discretization uses it as the degree of both, bounded by its
+    ``max_quadrature_degree``, so each term of the Jacobian is integrated with
+    the same rule as the residual term it is derived from.
 
     Args:
         form: A residual, or a block of one.
@@ -86,6 +93,7 @@ def with_residual_degrees(form: FormOrZero) -> FormOrZero:
                 expand_derivatives(integral.integrand())
             )
             degree = max(estimate) if isinstance(estimate, tuple) else estimate
+            degree = max(degree, _MIN_RESIDUAL_DEGREE)
             integral = integral.reconstruct(
                 metadata={**integral.metadata(), RESIDUAL_DEGREE: degree}
             )
