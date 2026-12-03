@@ -607,6 +607,90 @@ def test_a_piecewise_expression_keeps_a_value_that_is_infinite_outside_its_regio
     )
 
 
+def check_centroids(domain, marked):
+    """Check the centroids of a domain on its mesh, discretized.
+
+    On every owned cell, each coordinate is the mean of that coordinate of
+    the vertices; on every interior facet, ghosts included, the jump of the
+    centroids is that of the coordinates interpolated into piecewise
+    constants.
+
+    Args:
+        domain: The domain.
+        marked: Its mesh, of a degree-one geometry, whose nodes are the
+            vertices.
+    """
+    mesh = marked.mesh
+    centroids = domain.centroids
+    u = Field("u", domain, ("DG", 0))
+    source = sum(centroids[axis] for axis in range(domain.gdim))
+    disc = discretize([Source("source", u, source)], DomainMaps({domain: marked}))
+    space = dolfinx.fem.functionspace(mesh, ("DG", 0))
+    v = ufl.TestFunction(space)
+    owned = mesh.topology.index_map(mesh.topology.dim).size_local
+    volumes = dolfinx.fem.assemble_vector(dolfinx.fem.form(v * ufl.dx)).array
+    nodes = mesh.geometry.dofmaps[0][:owned]
+    means = mesh.geometry.x[nodes].mean(axis=1)
+    cells = space.dofmap.list[:owned, 0]
+    for axis in range(domain.gdim):
+        form = dolfinx.fem.form(disc[centroids[axis]] * v * ufl.dx)
+        values = dolfinx.fem.assemble_vector(form).array[cells] / volumes[cells]
+        assert values == pytest.approx(means[:, axis], abs=1e-14)
+    exact = dolfinx.fem.Function(
+        dolfinx.fem.functionspace(mesh, ("DG", 0, (mesh.geometry.dim,)))
+    )
+    exact.interpolate(lambda x: x[: mesh.geometry.dim])
+    exact.x.scatter_forward()
+    jump = centroids("+") - centroids("-")
+    exact_jump = exact("+") - exact("-")
+    assert disc.assemble_scalar(ufl.dot(jump, jump) * domain.dS()) == pytest.approx(
+        integral_over_facets(ufl.dot(exact_jump, exact_jump), mesh)
+    )
+
+
+def integral_over_facets(integrand, mesh):
+    """The integral of an expression over the interior facets, over all processes.
+
+    Args:
+        integrand: The expression, of the mesh.
+        mesh: The mesh.
+
+    Returns:
+        The integral.
+    """
+    form = dolfinx.fem.form(integrand * ufl.dS(domain=mesh))
+    return mesh.comm.allreduce(dolfinx.fem.assemble_scalar(form), op=MPI.SUM)
+
+
+def create_distorted_box(box, cell):
+    """A unit box whose cells differ, as its x grows with x and y.
+
+    Args:
+        box: The factory of unit boxes.
+        cell: The cell type.
+
+    Returns:
+        The mesh.
+    """
+    marked = box(cell, n=3)
+    points = marked.mesh.geometry.x
+    points[:, 0] += 0.2 * points[:, 0] ** 2 * (1.0 + points[:, 1])
+    return marked
+
+
+@pytest.mark.parametrize(
+    "cell", ["interval", "triangle", "tetrahedron", "quadrilateral", "hexahedron"]
+)
+def test_the_centroids_are_the_means_of_the_vertices(cell, box):
+    """The centroids of the domain, in pure UFL from the vertices of each
+    cell, cached; on the distorted quadrilaterals and hexahedra, the image of
+    the centre of the reference cell, as the coordinates interpolated into
+    piecewise constants are."""
+    domain = Domain("box", cell)
+    assert domain.centroids is domain.centroids
+    check_centroids(domain, create_distorted_box(box, cell))
+
+
 def test_an_indicator_needs_its_markers_on_the_mesh(square):
     domain = Domain("square", "triangle")
     u = Field("u", domain, ("DG", 0))

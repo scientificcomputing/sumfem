@@ -1,7 +1,16 @@
 import pytest
+import sympy.physics.units as syu
 import ufl
 
-from sumfem.symbolic import ComponentError, Domain, Subdomain
+from sumfem.symbolic import (
+    ComponentError,
+    Domain,
+    Field,
+    Residual,
+    Subdomain,
+    UnitError,
+    build_system,
+)
 from sumfem.symbolic.domains import MEASURE_ENTITY_TYPE
 
 
@@ -153,3 +162,28 @@ def test_an_interface_measure_knows_its_sides():
     assert square.interfaces_of(square.dS()) == ()
     assert square.interfaces_of(square.ds("Interface")) == ()
     assert left.interfaces_of(measure) == ()
+
+
+@pytest.mark.parametrize("unit, error", [(syu.m, None), (syu.second, UnitError)])
+def test_the_centroids_are_a_cached_point_with_the_dimension_of_a_length(unit, error):
+    """A vector of the geometric dimension, the same on every use, which the
+    check of units takes as a length, on interior facets too."""
+    domain = Domain("box", "tetrahedron")
+    centroids = domain.centroids
+    assert centroids is domain.centroids
+    assert centroids.ufl_shape == (3,)
+    length = Field("L", domain, ("DG", 0), unit=unit)
+
+    class Distance(Residual):
+        """The distance between the centroids of the cells of each facet."""
+
+        def residual(self) -> ufl.Form:
+            between = centroids("+") - centroids("-")
+            distance = ufl.sqrt(ufl.dot(between, between))
+            return (distance - length("+")) * length.v("+") * domain.dS()
+
+    if error is None:
+        build_system(Distance("distance"), check_units=True)
+    else:
+        with pytest.raises(error):
+            build_system(Distance("distance"), check_units=True)

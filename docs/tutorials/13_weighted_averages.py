@@ -404,8 +404,9 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-correction)
 #
-# The centroids are a known coefficient, the coordinates interpolated into
-# piecewise constants.
+# The centroids are those of the domain,
+# {py:attr}`Domain.centroids <sumfem.symbolic.Domain.centroids>`, the mean of
+# the vertices of each cell, which the forms evaluate from the mesh.
 # {py:class}`NonOrthogonalCorrection <sumfem.models.NonOrthogonalCorrection>`
 # holds the correction on the interior facets, the first sum of
 # {eq}`weighted-correction`, as the flux of an
@@ -561,15 +562,15 @@ speeds = {"slow": 0.1, "fast": 1000.0}
 # The data carry units for the dimensional analysis below, as in
 # {doc}`03_units`. The diffusivity is constant in each cell, so it is a
 # {py:class}`KnownCoefficient <sumfem.symbolic.KnownCoefficient>` of degree
-# zero, whose values are set after discretization, and so are the centroids
-# of the cells, for the piecewise constant approximation:
+# zero, whose values are set after discretization. The centroids of the
+# cells, for the piecewise constant approximation, are those of the domain:
 
 m, s = syu.meter, syu.second
 domain = symbolic.Domain("square", "triangle")
 kappa = symbolic.KnownCoefficient(
     "kappa", domain, ("DG", 0), unit=m**2 / s, scale=kappa_right
 )
-centroids = symbolic.KnownCoefficient("centroids", domain, ("DG", 0, (2,)), unit=m)
+centroids = domain.centroids
 mu = symbolic.Parameter("mu", domain, default=reaction, unit=1 / s)
 x = ufl.SpatialCoordinate(domain)
 
@@ -721,16 +722,15 @@ for case, speed in speeds.items():
 # value of its half, as the mesh fits the halves. The conditional is only data
 # for the known coefficient: it is well defined only in integrals over the
 # cells, as on a facet between the halves both sides evaluate it at the same
-# points. The centroids are the coordinates interpolated into piecewise
-# constants, and are set where a model has them. The error of the unknown,
-# the first of the solution, is measured in the $L^2$ norm over the whole
-# square, and over the region upstream of the layer, below a horizontal line
-# on facets of every mesh. The errors and their rates are printed, and the
-# solution on the coarsest mesh is returned for a plot:
+# points. The error of the unknown, the first of the solution, is measured in
+# the $L^2$ norm over the whole square, and over the region upstream of the
+# layer, below a horizontal line on facets of every mesh. The errors and their
+# rates are printed, and the solution on the coarsest mesh is returned for a
+# plot:
 
 # +
 kappa_of_halves = ufl.conditional(ufl.lt(x[0], 0.5), kappa_left, kappa_right)
-known = {kappa: kappa_of_halves, centroids: x}
+known = {kappa: kappa_of_halves}
 upstream_top = 0.75
 
 

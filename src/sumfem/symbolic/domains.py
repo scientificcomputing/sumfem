@@ -147,6 +147,9 @@ class Domain(ufl.Mesh):
     _indicators: dict[tuple[str, ...], Indicator]
     """Indicator of each set of cell markers, created on first use."""
 
+    _centroids: ufl.core.expr.Expr | None
+    """The centroids of the cells, created on first use."""
+
     _one_sided: dict[str, tuple[Subdomain, str | None]]
     """Facet markers seen from one side: the subdomain of cells on that side,
     and its own facet marker, or ``None`` for its whole boundary."""
@@ -183,6 +186,7 @@ class Domain(ufl.Mesh):
         self._markers = {dim: {} for dim in range(self.tdim + 1)}
         self._measures = {}
         self._indicators = {}
+        self._centroids = None
         self._one_sided = {}
         self._interfaces = {}
         self._length_scale = float(length_scale)
@@ -365,6 +369,41 @@ class Domain(ufl.Mesh):
         if markers not in self._indicators:
             self._indicators[markers] = Indicator(self, markers)
         return self._indicators[markers]
+
+    @property
+    def centroids(self) -> ufl.core.expr.Expr:
+        r"""The centroids of the cells, the mean of their vertices.
+
+        For a cell :math:`K` with the vertices
+        :math:`\mathbf{x}_0, \dots, \mathbf{x}_{n-1}`,
+
+        .. math::
+           :label: cell-centroid
+
+           \begin{aligned}
+             \mathbf{c}_K &= \frac{1}{n} \sum_{i=0}^{n-1} \mathbf{x}_i,
+           \end{aligned}
+
+        in pure UFL, from the vertices of the cell, which the form compiler
+        evaluates, :class:`ufl.classes.CellVertices`: it needs no data, so
+        it holds on every mesh the domain is discretized on. On an affine
+        simplex, it is the centroid. On a quadrilateral or a hexahedron of
+        a degree-one geometry, it is the image of the centre of the
+        reference cell, which is the centroid only on a parallelogram or a
+        parallelepiped. Only the vertices enter, not the other nodes of a
+        higher-degree geometry. It is cached.
+
+        Returns:
+            The vector of the coordinates.
+        """
+        if self._centroids is None:
+            vertices = ufl.classes.CellVertices(self)
+            count = self.ufl_cell().num_vertices
+            total = vertices[0, :]
+            for vertex in range(1, count):
+                total = total + vertices[vertex, :]
+            self._centroids = total / count
+        return self._centroids
 
     def piecewise(
         self,
