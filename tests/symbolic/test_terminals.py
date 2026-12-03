@@ -6,7 +6,9 @@ import ufl
 from ufl.domain import extract_unique_domain
 
 from sumfem.symbolic import (
+    CellCentroid,
     ComponentError,
+    Domain,
     Field,
     KnownCoefficient,
     Parameter,
@@ -217,6 +219,22 @@ def test_an_indicator_is_one_per_set_of_markers(domain):
     assert extract_unique_domain(indicator) is domain
     with pytest.raises(ComponentError, match="at least one cell marker"):
         domain.indicator()
+
+
+def test_the_centroids_are_one_scalar_coordinate_per_axis():
+    """A scalar coordinate per axis, in metres with the length scale of the
+    domain, and none beyond the geometric dimension."""
+    domain = Domain("box", "tetrahedron", length_scale=1e-3)
+    for axis in range(3):
+        coordinate = CellCentroid(domain, axis)
+        assert isinstance(coordinate, CellCentroid)
+        assert coordinate.axis == axis
+        assert coordinate.ufl_shape == ()
+        assert coordinate.element == as_element(("DG", 0), domain)
+        assert coordinate.scale == pytest.approx(1e-3)
+        assert coordinate.unit == syu.meter
+    with pytest.raises(ComponentError, match="axes 0 to 2"):
+        CellCentroid(domain, 3)
 
 
 def test_a_piecewise_expression_is_built_from_the_indicators(domain):

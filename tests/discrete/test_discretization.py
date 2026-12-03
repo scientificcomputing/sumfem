@@ -15,6 +15,7 @@ from sumfem.models import Source
 from sumfem.post_processing import error, norm
 from sumfem.solvers import Solver
 from sumfem.symbolic import (
+    CellCentroid,
     DirichletBC,
     Domain,
     Field,
@@ -24,7 +25,9 @@ from sumfem.symbolic import (
     SystemBuildError,
     UnitError,
     build_system,
+    domains,
 )
+from sumfem.symbolic.domains import interpolation_in_forms
 
 
 def quadratic(x):
@@ -605,6 +608,107 @@ def test_a_piecewise_expression_keeps_a_value_that_is_infinite_outside_its_regio
     assert totals["piecewise"] == pytest.approx(
         2.0 * split * height + 3.0 * (length - split) * height
     )
+
+
+def check_centroids(domain, marked):
+    """Check the centroids of a domain on its mesh, discretized.
+
+    On every owned cell, each coordinate is the mean of that coordinate of
+    the vertices; on every interior facet, ghosts included, the jump of the
+    centroids is that of the coordinates interpolated into piecewise
+    constants.
+
+    Args:
+        domain: The domain.
+        marked: Its mesh.
+
+    Returns:
+        The discretization.
+    """
+    mesh = marked.mesh
+    centroids = domain.centroids
+    u = Field("u", domain, ("DG", 0))
+    source = sum(centroids[axis] for axis in range(domain.gdim))
+    disc = discretize([Source("source", u, source)], DomainMaps({domain: marked}))
+    space = dolfinx.fem.functionspace(mesh, ("DG", 0))
+    v = ufl.TestFunction(space)
+    owned = mesh.topology.index_map(mesh.topology.dim).size_local
+    volumes = dolfinx.fem.assemble_vector(dolfinx.fem.form(v * ufl.dx)).array
+    nodes = mesh.geometry.dofmaps[0][:owned]
+    means = mesh.geometry.x[nodes].mean(axis=1)
+    cells = space.dofmap.list[:owned, 0]
+    for axis in range(domain.gdim):
+        form = dolfinx.fem.form(disc[centroids[axis]] * v * ufl.dx)
+        values = dolfinx.fem.assemble_vector(form).array[cells] / volumes[cells]
+        assert values == pytest.approx(means[:, axis], abs=1e-14)
+    exact = dolfinx.fem.Function(
+        dolfinx.fem.functionspace(mesh, ("DG", 0, (mesh.geometry.dim,)))
+    )
+    exact.interpolate(lambda x: x[: mesh.geometry.dim])
+    exact.x.scatter_forward()
+    jump = centroids("+") - centroids("-")
+    exact_jump = exact("+") - exact("-")
+    assert disc.assemble_scalar(ufl.dot(jump, jump) * domain.dS()) == pytest.approx(
+        integral_over_facets(ufl.dot(exact_jump, exact_jump), mesh)
+    )
+    return disc
+
+
+def integral_over_facets(integrand, mesh):
+    """The integral of an expression over the interior facets, over all processes.
+
+    Args:
+        integrand: The expression, of the mesh.
+        mesh: The mesh.
+
+    Returns:
+        The integral.
+    """
+    form = dolfinx.fem.form(integrand * ufl.dS(domain=mesh))
+    return mesh.comm.allreduce(dolfinx.fem.assemble_scalar(form), op=MPI.SUM)
+
+
+def create_distorted_box(box, cell):
+    """A unit box whose cells differ, as its x grows with x and y.
+
+    Args:
+        box: The factory of unit boxes.
+        cell: The cell type.
+
+    Returns:
+        The mesh.
+    """
+    marked = box(cell, n=3)
+    points = marked.mesh.geometry.x
+    points[:, 0] += 0.2 * points[:, 0] ** 2 * (1.0 + points[:, 1])
+    return marked
+
+
+@pytest.mark.parametrize("cell", ["interval", "triangle", "tetrahedron"])
+def test_the_centroids_are_the_means_of_the_vertices(cell, box):
+    """The centroids of the domain, by interpolation in the forms where UFL
+    and FFCx have it, else by the terminals of the discretization, and
+    cached."""
+    domain = Domain("box", cell)
+    assert domain.centroids is domain.centroids
+    expected = ufl.Interpolate if interpolation_in_forms() else ufl.classes.ListTensor
+    assert isinstance(domain.centroids, expected)
+    check_centroids(domain, create_distorted_box(box, cell))
+
+
+@pytest.mark.parametrize("cell", ["interval", "triangle", "tetrahedron"])
+def test_the_terminals_of_the_centroids_are_filled_and_not_settable(
+    cell, box, monkeypatch
+):
+    """Without interpolation in forms, the centroids are the terminals that
+    the discretization fills, and that cannot be set."""
+    monkeypatch.setattr(domains, "interpolation_in_forms", lambda: False)
+    domain = Domain("box", cell)
+    disc = check_centroids(domain, create_distorted_box(box, cell))
+    for coordinate in domain.centroids.ufl_operands:
+        assert isinstance(coordinate, CellCentroid)
+        with pytest.raises(TypeError, match="cannot be set"):
+            disc.set({coordinate: 0.0})
 
 
 def test_an_indicator_needs_its_markers_on_the_mesh(square):

@@ -27,6 +27,7 @@ __all__ = [
     "Domain",
     "Subdomain",
     "domain_of",
+    "interpolation_in_forms",
     "place_subdomain_integrals",
 ]
 
@@ -95,6 +96,28 @@ def create_coordinate_element(
     )
 
 
+@functools.cache
+def interpolation_in_forms() -> bool:
+    """Whether UFL and FFCx compile :class:`ufl.Interpolate` inside forms.
+
+    Both need it: UFL to balance the modifiers of its terms, and FFCx to
+    tabulate it as a terminal. Their releases up to the start of 2026 do not.
+
+    Returns:
+        Whether forms may hold interpolations, e.g.
+        :attr:`Domain.centroids`.
+    """
+    import ufl.algorithms.balancing
+
+    try:
+        import ffcx.ir.analysis.modified_terminals as terminals
+    except ImportError:
+        return False
+    return "Interpolate" in vars(ufl.algorithms.balancing) and "Interpolate" in vars(
+        terminals
+    )
+
+
 class Domain(ufl.Mesh):
     """A symbolic description of a type of mesh.
 
@@ -147,6 +170,9 @@ class Domain(ufl.Mesh):
     _indicators: dict[tuple[str, ...], Indicator]
     """Indicator of each set of cell markers, created on first use."""
 
+    _centroids: ufl.core.expr.Expr | None
+    """The centroids of the cells, created on first use."""
+
     _one_sided: dict[str, tuple[Subdomain, str | None]]
     """Facet markers seen from one side: the subdomain of cells on that side,
     and its own facet marker, or ``None`` for its whole boundary."""
@@ -183,6 +209,7 @@ class Domain(ufl.Mesh):
         self._markers = {dim: {} for dim in range(self.tdim + 1)}
         self._measures = {}
         self._indicators = {}
+        self._centroids = None
         self._one_sided = {}
         self._interfaces = {}
         self._length_scale = float(length_scale)
@@ -365,6 +392,37 @@ class Domain(ufl.Mesh):
         if markers not in self._indicators:
             self._indicators[markers] = Indicator(self, markers)
         return self._indicators[markers]
+
+    @property
+    def centroids(self) -> ufl.core.expr.Expr:
+        """The centroids of the cells, the vector of their coordinates.
+
+        Where UFL and FFCx compile interpolation in forms,
+        :func:`~sumfem.symbolic.domains.interpolation_in_forms`, this is the
+        interpolation of the spatial coordinate into piecewise constant
+        vectors, which the forms evaluate themselves. Otherwise, each coordinate is a
+        :class:`~sumfem.symbolic.terminals.CellCentroid`, which the
+        discretization fills from the mesh. Both are :eq:`cell-centroid` on
+        affine cells. The centroids are cached, so a discretization handles
+        them once.
+
+        Returns:
+            The vector of the coordinates.
+        """
+        from .elements import as_element
+        from .terminals import CellCentroid
+
+        if self._centroids is None:
+            if interpolation_in_forms():
+                space = ufl.FunctionSpace(
+                    self, as_element(("DG", 0, (self.gdim,)), self)
+                )
+                self._centroids = ufl.Interpolate(ufl.SpatialCoordinate(self), space)
+            else:
+                self._centroids = ufl.as_vector(
+                    [CellCentroid(self, axis) for axis in range(self.gdim)]
+                )
+        return self._centroids
 
     def piecewise(
         self,
