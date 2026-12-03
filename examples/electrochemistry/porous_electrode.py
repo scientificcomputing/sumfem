@@ -529,7 +529,7 @@ assert np.isclose(reacted_1d, parameters["j"].default_si, rtol=1e-8)
 #
 # We mesh a box with hexahedra, finely across the electrode and coarsely along
 # it, where the solution is constant. Again, the reaction carries the applied
-# current, which enters through the current collector of area $H^2$:
+# current, which passes through the current collector of area $H^2$:
 
 # +
 box = dolfinx.mesh.create_box(
@@ -803,11 +803,11 @@ for p_degree in (1, 2, 3):
 #
 # Because the electrolyte conducts less than the solid, most of the reaction in
 # a thicker electrode takes place in a layer at the membrane. A weaker layer
-# forms at the current collector, where the solid carries the current in.
-# Between the layers, the overpotential is nearly uniform. The coefficients and
-# the kinetics, not the electrode, set the thickness of the layers, the
-# penetration depth of the reaction. The thicker the electrode, the smaller the
-# part of it they take.
+# forms at the current collector, where the current passes between the solid
+# and the collector. Between the layers, the overpotential is nearly uniform.
+# The coefficients and the kinetics, not the electrode, set the thickness of
+# the layers, the penetration depth of the reaction. The thicker the electrode,
+# the smaller the part of it they take.
 #
 # We solve the problem on a thicker electrode with the same components, from
 # the same initial guess. With the same number of cells across, few cells would
