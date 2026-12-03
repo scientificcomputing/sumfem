@@ -240,24 +240,34 @@ def _compile(
 
 
 def _bound_quadrature_degree(form: ufl.Form, max_degree: int | None) -> ufl.Form:
-    """Bound the estimated quadrature degree of the integrals of a form.
+    """Set and bound the quadrature degrees of the integrals of a form.
 
-    Integrals with an explicit quadrature degree keep it, since FFCx rejects
-    a bound together with a degree. The integrals keep their order and
-    subdomains, so the compiled form matches the original one.
+    An integral tagged with :data:`~sumfem.symbolic.system.RESIDUAL_DEGREE`,
+    of a residual or of the Jacobian derived from it, gets the tagged degree,
+    bounded, as its explicit degree. Other integrals with an explicit degree
+    keep it, since FFCx rejects a bound together with a degree. The rest get
+    the bound as FFCx's ``max_quadrature_degree``. The integrals keep their
+    order and subdomains, so the compiled form matches the original one.
+
+    Args:
+        form: The form.
+        max_degree: The bound, or ``None`` for none.
+
+    Returns:
+        The form with the degrees of its integrals set.
     """
-    if max_degree is None:
-        return form
-    return ufl.Form(
-        [
-            integral
-            if "quadrature_degree" in integral.metadata()
-            else integral.reconstruct(
-                metadata={**integral.metadata(), "max_quadrature_degree": max_degree}
-            )
-            for integral in form.integrals()
-        ]
-    )
+    integrals = []
+    for integral in form.integrals():
+        metadata = dict(integral.metadata())
+        degree = metadata.pop(symbolic.RESIDUAL_DEGREE, None)
+        if "quadrature_degree" not in metadata:
+            if degree is not None:
+                bounded = degree if max_degree is None else min(degree, max_degree)
+                metadata["quadrature_degree"] = bounded
+            elif max_degree is not None:
+                metadata["max_quadrature_degree"] = max_degree
+        integrals.append(integral.reconstruct(metadata=metadata))
+    return ufl.Form(integrals)
 
 
 def _create_form(

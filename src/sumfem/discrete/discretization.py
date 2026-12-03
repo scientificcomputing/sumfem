@@ -81,9 +81,11 @@ class Discretization:
     Args:
         maps: The meshes of the domains.
         max_quadrature_degree: Upper bound on the quadrature degree UFL
-            estimates for each integral without an explicit degree, through
-            FFCx's ``max_quadrature_degree`` metadata. Use it to keep
-            nonlinear integrands cheap. ``None`` for no bound.
+            estimates for each integral without an explicit degree. Use it
+            to keep nonlinear integrands cheap. ``None`` for no bound. A
+            residual and the Jacobian derived from it are integrated with
+            the same degree, the one estimated for the residual, bounded;
+            see :func:`~sumfem.symbolic.system.with_residual_degrees`.
         form_compiler_options: Options for FFCx.
         jit_options: Options for the JIT compilation of the generated code.
 
