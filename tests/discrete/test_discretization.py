@@ -358,6 +358,68 @@ def test_max_quadrature_degree_bounds_estimated_degrees(square):
         discretize([], DomainMaps({domain: square()}), max_quadrature_degree=-1)
 
 
+@pytest.mark.parametrize("bound", [None, 3])
+def test_the_jacobian_is_the_derivative_of_the_integrated_residual(square, bound):
+    """``(exp(u), v)`` is not integrated exactly, and UFL estimates a lower
+    degree for it than for its Jacobian ``(exp(u) du, v)``. Both get the
+    residual's degree, bounded, so the Jacobian's action matches central
+    differences of the assembled residual. Without a bound, the residual is
+    assembled as DOLFINx assembles it."""
+    domain = Domain("cell", "triangle")
+    u = Field("u", domain, ("Lagrange", 1))
+
+    class Exponential(Residual):
+        """``(exp(u), v)``."""
+
+        def residual(self):
+            return ufl.exp(u) * u.v * domain.dx()
+
+    model = Exponential("e")
+    disc = discretize(
+        [model], DomainMaps({domain: square()}), max_quadrature_degree=bound
+    )
+    function = disc.function(u)
+    function.interpolate(lambda x: 3 * (x[0] + 2 * x[1]))
+    problem = disc[model]
+    owned = function.function_space.dofmap.index_map.size_local
+
+    def assemble_residual():
+        """The residual on the owned degrees of freedom."""
+        b = dolfinx.fem.assemble_vector(problem.residual)
+        b.scatter_reverse(dolfinx.la.InsertMode.add)
+        return b.array[:owned].copy()
+
+    direction = dolfinx.fem.Function(function.function_space)
+    rng = np.random.default_rng(seed=5 + 100 * disc.comm.rank)
+    direction.x.array[:owned] = rng.uniform(-1.0, 1.0, owned)
+    direction.x.scatter_forward()
+    J = dolfinx.fem.assemble_matrix(problem.jacobian)
+    J.scatter_reverse()
+    # The columns have the ghosts of the sparsity pattern, not of the space
+    x = dolfinx.la.vector(J.index_map(1))
+    x.array[:owned] = direction.x.array[:owned]
+    x.scatter_forward()
+    product = dolfinx.la.vector(J.index_map(0))
+    J.mult(x, product)
+    action = product.array[:owned].copy()
+    state, eps = function.x.array.copy(), 1e-6
+    differences = []
+    for sign in (1.0, -1.0):
+        function.x.array[:] = state + sign * eps * direction.x.array
+        differences.append(assemble_residual())
+    function.x.array[:] = state
+    centred = (differences[0] - differences[1]) / (2 * eps)
+    error = disc.comm.allreduce(np.sum((action - centred) ** 2))
+    norm = disc.comm.allreduce(np.sum(action**2))
+    assert np.sqrt(error / norm) < 1e-8
+    if bound is None:
+        v = ufl.TestFunction(function.function_space)
+        plain = dolfinx.fem.form(ufl.exp(function) * v * ufl.dx)
+        b = dolfinx.fem.assemble_vector(plain)
+        b.scatter_reverse(dolfinx.la.InsertMode.add)
+        np.testing.assert_allclose(assemble_residual(), b.array[:owned], rtol=1e-14)
+
+
 def test_meshes_are_given_by_domain_or_name(square):
     domain = Domain("cell", "triangle")
     marked = square()

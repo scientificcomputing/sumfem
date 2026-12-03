@@ -100,6 +100,10 @@
 
 .. autofunction:: build_system
 
+.. autofunction:: sumfem.symbolic.system.with_residual_degrees
+
+.. autodata:: sumfem.symbolic.system.RESIDUAL_DEGREE
+
 .. autoclass:: Sequential
    :members:
 ```
