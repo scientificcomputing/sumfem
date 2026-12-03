@@ -1,13 +1,22 @@
-"""Boundary terms: fluxes, outflow, and conditions with Lagrange multipliers."""
+"""Boundary terms: fluxes, outflow, conditions with Lagrange multipliers, and
+conditions by least squares."""
 
 from __future__ import annotations
 
 import numpy.typing as npt
 import ufl
+from ufl.domain import extract_unique_domain
 
-from sumfem.symbolic import Field, Residual, as_expr
+from sumfem.error_handling import ComponentError
+from sumfem.symbolic import Domain, Field, Functional, Residual, as_expr
 
-__all__ = ["BoundaryConstraint", "BoundaryFlux", "DirichletMultiplier", "Outflow"]
+__all__ = [
+    "BoundaryConstraint",
+    "BoundaryFlux",
+    "BoundaryMisfit",
+    "DirichletMultiplier",
+    "Outflow",
+]
 
 
 class BoundaryFlux(Residual):
@@ -238,3 +247,70 @@ class DirichletMultiplier(BoundaryConstraint):
     def constraint(self) -> ufl.core.expr.Expr:
         """The constraint ``u - g``."""
         return self._field - self._value
+
+
+class BoundaryMisfit(Functional):
+    r"""The weighted square of the misfit of a condition on marked facets.
+
+    A condition :math:`e = 0` on the boundary, which holds in the sense of
+    least squares where the functional, :eq:`boundary-misfit`, is minimized,
+    e.g. in the variation of some fields alone, see
+    :meth:`~sumfem.symbolic.Functional.to_residual`.
+
+    Args:
+        name: Name of the functional.
+        misfit: The misfit ``e`` of the condition, an expression on one
+            domain.
+        weight: The weight ``theta`` of its square.
+        markers: Facet markers of the boundary ``Gamma``. Empty for the whole
+            boundary.
+
+    Raises:
+        ComponentError: If the misfit is not an expression on one domain.
+    """
+
+    _misfit: ufl.core.expr.Expr
+    """The misfit of the condition."""
+    _weight: ufl.core.expr.Expr
+    """The weight of its square."""
+    _domain: Domain
+    """The domain of the misfit."""
+    _markers: tuple[str, ...]
+    """Facet markers of the boundary."""
+
+    def __init__(
+        self,
+        name: str,
+        misfit: ufl.core.expr.Expr,
+        weight: ufl.core.expr.Expr | float = 1.0,
+        markers: tuple[str, ...] = (),
+    ):
+        super().__init__(name)
+        self._misfit = as_expr(misfit)
+        self._weight = as_expr(weight)
+        domain = extract_unique_domain(self._misfit)
+        if not isinstance(domain, Domain):
+            raise ComponentError(
+                f"The misfit of {name!r} must be an expression on one domain."
+            )
+        self._domain = domain
+        self._markers = tuple(markers)
+
+    def functional(self) -> ufl.Form:
+        r"""The weighted square of the misfit on the boundary.
+
+        With the misfit :math:`e` and the weight :math:`\theta`,
+
+        .. math::
+           :label: boundary-misfit
+
+           \begin{aligned}
+             J &= \frac{1}{2} \int_\Gamma \theta\, e \cdot e \,\mathrm{d}s.
+           \end{aligned}
+
+        Returns:
+            The form over the boundary.
+        """
+        e = self._misfit
+        squared = 0.5 * self._weight * ufl.inner(e, e)
+        return squared * self._domain.ds(*self._markers)

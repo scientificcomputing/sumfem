@@ -4,16 +4,23 @@
   :class:`Diffusion`, :class:`ConvectiveAdvection` and
   :class:`ConservativeAdvection`, :class:`Source` and :class:`Poisson`, and
   Ohmic :class:`Conduction`.
-- Boundaries: :class:`BoundaryFlux`, :class:`Outflow`, and constraints
-  with Lagrange multipliers, :class:`BoundaryConstraint` and
-  :class:`DirichletMultiplier`.
+- Boundaries: :class:`BoundaryFlux`, :class:`Outflow`, constraints with
+  Lagrange multipliers, :class:`BoundaryConstraint` and
+  :class:`DirichletMultiplier`, and conditions by least squares,
+  :class:`BoundaryMisfit`.
 - Facets of discontinuous fields: the weighted interior penalty of
   diffusion, :class:`WeightedInteriorPenalty`, with :class:`NitscheDirichlet`
   on the boundary; upwinding of advection in convective form,
   :class:`InteriorUpwinding` with :class:`InflowBoundary`, or conservative
-  form, :class:`UpwindFlux`; and for piecewise constants,
-  :class:`TwoPointFlux` with :class:`NonOrthogonalCorrection` and the
-  gradient of :class:`LeastSquaresMisfit`.
+  form, :class:`UpwindFlux`, with :class:`DivergenceCorrection` for a
+  discrete flow that is not free of divergence; the fluxes through the
+  interior facets are each an :class:`InteriorFlux`.
+- Finite volumes of piecewise constants: :class:`TwoPointFlux` and
+  :class:`TwoPointDirichlet`, with :func:`centroid_to_facet_distance` and
+  :func:`transmissibility`, corrected by :class:`NonOrthogonalCorrection`
+  and :class:`NonOrthogonalDirichletCorrection` with the gradient of
+  :class:`LeastSquaresMisfit`, :class:`LeastSquaresDirichletMisfit` and
+  :class:`LeastSquaresNeumannMisfit`.
 - Interfaces between subdomains: :class:`InterfaceLagrangeMultiplier`, a condition
   across an interface with a Lagrange multiplier for the flux, or penalized,
   by an exchange flux, :class:`InterfacePenalty`, or by an energy,
@@ -34,19 +41,36 @@ Models of electrochemistry are in :mod:`sumfem.electrochemistry`.
 """
 
 from .advection import Advection, ConservativeAdvection, ConvectiveAdvection
-from .boundary import BoundaryConstraint, BoundaryFlux, DirichletMultiplier, Outflow
+from .boundary import (
+    BoundaryConstraint,
+    BoundaryFlux,
+    BoundaryMisfit,
+    DirichletMultiplier,
+    Outflow,
+)
 from .charge import Conduction
 from .dg import (
+    DivergenceCorrection,
     InflowBoundary,
+    InteriorFlux,
     InteriorUpwinding,
-    LeastSquaresMisfit,
     NitscheDirichlet,
-    NonOrthogonalCorrection,
-    TwoPointFlux,
+    NormalVelocityJump,
     UpwindFlux,
     WeightedInteriorPenalty,
 )
 from .diffusion import Accumulation, Diffusion, Poisson, Source
+from .finite_volume import (
+    LeastSquaresDirichletMisfit,
+    LeastSquaresMisfit,
+    LeastSquaresNeumannMisfit,
+    NonOrthogonalCorrection,
+    NonOrthogonalDirichletCorrection,
+    TwoPointDirichlet,
+    TwoPointFlux,
+    centroid_to_facet_distance,
+    transmissibility,
+)
 from .flow import (
     Brinkman,
     BrinkmanForchheimer,
@@ -84,6 +108,7 @@ __all__ = [
     "ConvectiveAdvection",
     "BoundaryConstraint",
     "BoundaryFlux",
+    "BoundaryMisfit",
     "Conduction",
     "Diffusion",
     "InterfaceLagrangeMultiplier",
@@ -100,14 +125,23 @@ __all__ = [
     "GradDiv",
     "DirichletMultiplier",
     "Outflow",
+    "DivergenceCorrection",
     "InflowBoundary",
+    "InteriorFlux",
     "InteriorUpwinding",
+    "LeastSquaresDirichletMisfit",
     "LeastSquaresMisfit",
+    "LeastSquaresNeumannMisfit",
     "NitscheDirichlet",
     "NonOrthogonalCorrection",
+    "NonOrthogonalDirichletCorrection",
+    "NormalVelocityJump",
+    "TwoPointDirichlet",
     "TwoPointFlux",
     "UpwindFlux",
     "WeightedInteriorPenalty",
+    "centroid_to_facet_distance",
+    "transmissibility",
     "Poisson",
     "Source",
     "apply_coefficient",

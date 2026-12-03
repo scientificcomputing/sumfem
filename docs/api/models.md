@@ -46,6 +46,9 @@
 
 .. autoclass:: DirichletMultiplier
    :members:
+
+.. autoclass:: BoundaryMisfit
+   :members:
 ```
 
 ## Facets of discontinuous fields
@@ -63,16 +66,45 @@
 .. autoclass:: InflowBoundary
    :members:
 
+.. autoclass:: InteriorFlux
+   :members:
+
 .. autoclass:: UpwindFlux
    :members:
 
+.. autoclass:: NormalVelocityJump
+   :members:
+
+.. autoclass:: DivergenceCorrection
+   :members:
+```
+
+## Finite volumes of piecewise constants
+
+```{eval-rst}
+.. autofunction:: centroid_to_facet_distance
+
+.. autofunction:: transmissibility
+
 .. autoclass:: TwoPointFlux
+   :members:
+
+.. autoclass:: TwoPointDirichlet
    :members:
 
 .. autoclass:: NonOrthogonalCorrection
    :members:
 
+.. autoclass:: NonOrthogonalDirichletCorrection
+   :members:
+
 .. autoclass:: LeastSquaresMisfit
+   :members:
+
+.. autoclass:: LeastSquaresDirichletMisfit
+   :members:
+
+.. autoclass:: LeastSquaresNeumannMisfit
    :members:
 ```
 

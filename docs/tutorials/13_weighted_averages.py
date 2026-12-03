@@ -198,30 +198,38 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # {py:class}`WeightedInteriorPenalty <sumfem.models.WeightedInteriorPenalty>`
 # holds the terms, a {py:class}`Residual <sumfem.symbolic.Residual>` as in
 # {doc}`../getting_started/02_components`. Its constructor keeps the
-# arguments, as UFL expressions by {py:func}`as_expr <sumfem.symbolic.as_expr>`,
-# and its residual builds the terms from them:
+# arguments, as UFL expressions by {py:func}`as_expr <sumfem.symbolic.as_expr>`:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: WeightedInteriorPenalty
 # :start-at: def __init__
+# :end-before: def residual
 # :prepend: class WeightedInteriorPenalty(Residual):
+# ```
+#
+# Its residual builds the terms of {eq}`weighted-diffusion` from them:
+#
+# ```{literalinclude} ../../src/sumfem/models/dg.py
+# :language: python
+# :pyobject: WeightedInteriorPenalty.residual
+# :start-at: u, w, domain
+# :prepend: "    def residual(self):"
 # ```
 
 # Where $\kappa^+ = \kappa^-$, $a_I$ is the symmetric interior penalty
-# method; where $\kappa$ jumps, it takes the diffusivity of each side.
-# Swapping the names of the sides flips $\mathbf{n}$ and both jumps and
-# leaves $\{\cdot\}_\omega$, $\gamma$ and $h_F$ unchanged, so $a_I$ is
-# unchanged: it needs the diffusivity of each side, and no orientation of the
-# facets.
+# method; where $\kappa$ jumps, it takes the diffusivity of each side. As is
+# common for DG methods, the terms do not depend on the orientation of the
+# facet normal.
 #
 # ### The upwinding
 #
-# The flow is not integrated by parts in {eq}`weighted-by-parts`, so it has
-# no terms on the facets, and nothing carries it across them. As in Section
-# 2.3 of {footcite}`DiPietro2012`, the method adds a centered
-# term and penalizes the jumps in a least-squares sense with the flow through
-# the facet, both zero for the continuous solution, with the averages
+# The cell terms of the flow couple no cells, so the flow needs terms on the
+# facets that carry $u$ across them. A centered term alone is not stable when
+# the flow dominates the diffusion, as it controls no jumps. As in Section 2.3
+# of {footcite}`DiPietro2012`, the method therefore adds a centered term and
+# penalizes the jumps in a least-squares sense with the flow through the
+# facet, both zero for the continuous solution, with the averages
 # $\{w\} = \frac{1}{2} (w^+ + w^-)$ and $\{\boldsymbol{\beta}\}$, the flow
 # itself where it is continuous:
 #
@@ -243,12 +251,12 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
-# :pyobject: InteriorUpwinding
-# :start-at: def __init__
-# :prepend: class InteriorUpwinding(Residual):
+# :pyobject: InteriorUpwinding.residual
+# :start-at: u, w, domain
+# :prepend: "class InteriorUpwinding(Residual):\n    def residual(self):"
 # ```
 
-# Swapping the names of the sides leaves $b_I$ unchanged too.
+# Neither does $b_I$ depend on the orientation of the facet normal.
 #
 # ### The boundary
 #
@@ -272,9 +280,9 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
-# :pyobject: NitscheDirichlet
-# :start-at: def __init__
-# :prepend: class NitscheDirichlet(Residual):
+# :pyobject: NitscheDirichlet.residual
+# :start-at: u, w, domain
+# :prepend: "class NitscheDirichlet(Residual):\n    def residual(self):"
 # ```
 
 # Nitsche's method imposes the boundary value on the diffusion. The flow takes
@@ -291,13 +299,15 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-inflow)
 #
-# {py:class}`InflowBoundary <sumfem.models.InflowBoundary>` holds it:
+# {py:class}`InflowBoundary <sumfem.models.InflowBoundary>` holds it, as the
+# inflow $q$ of a {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`, whose
+# residual is $-\int_{\Gamma} q\, w \,\mathrm{d}s$:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
 # :pyobject: InflowBoundary
 # :start-at: def __init__
-# :prepend: class InflowBoundary(Residual):
+# :prepend: class InflowBoundary(BoundaryFlux):
 # ```
 
 # With the upwinding and the inflow term, and $\mu_0 > 0$ in
@@ -311,15 +321,16 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # {eq}`weighted-by-parts`, which keeps only the reaction and the source, and
 # on the facets, so the diffusion would act only through the penalties of
 # $a_I$ and $a_B$, and the flow only through $b_I$ and $b_B$. The method takes
-# the two-point
-# fluxes of finite volumes instead, with harmonic weights where the
-# diffusivity jumps (Section 7.1 of {footcite}`EYMARD2000713`). On a simplex,
-# the centroid of a cell $K$ lies at the distance $\delta_K$ from its facet
-# $F$:
+# the two-point fluxes of finite volumes instead, with harmonic weights where
+# the diffusivity jumps (Section 7.1 of {footcite}`EYMARD2000713`). On a
+# simplex $K$ of dimension $d$, the centroid lies at $1 / (d + 1)$ of the
+# height $h$ of $K$ over its facet $F$, and $|K| = h\, |F| / d$, so its
+# distance to $F$ is $\delta_K$. The diffusivities of the two cells of a facet
+# act in series over these distances, with the transmissibility $T$:
 #
 # $$
 # \begin{aligned}
-#   \delta_K &= \frac{d}{d + 1}\, \frac{|K|}{|F|}, \\
+#   \delta_K &= \frac{h}{d + 1} = \frac{d}{d + 1}\, \frac{|K|}{|F|}, \\
 #   T &= \frac{1}{\delta_{K^+} / \kappa^+ + \delta_{K^-} / \kappa^-}, \\
 #   a_I^0(u, w) &= \sum_{F \in \mathcal{F}_I} \int_F
 #     T\, [\![u]\!]\, [\![w]\!] \,\mathrm{d}s, \\
@@ -328,13 +339,43 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-two-point)
 #
-# {py:class}`TwoPointFlux <sumfem.models.TwoPointFlux>` holds them:
+# {py:func}`~sumfem.models.centroid_to_facet_distance` computes $\delta_K$:
 #
-# ```{literalinclude} ../../src/sumfem/models/dg.py
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
+# :language: python
+# :pyobject: centroid_to_facet_distance
+# :start-at: d = domain
+# :prepend: def centroid_to_facet_distance(domain):
+# ```
+#
+# {py:func}`~sumfem.models.transmissibility` computes $T$ from it:
+#
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
+# :language: python
+# :pyobject: transmissibility
+# :start-at: delta, kappa
+# :prepend: def transmissibility(domain, diffusivity):
+# ```
+#
+# {py:class}`TwoPointFlux <sumfem.models.TwoPointFlux>` holds $a_I^0$, as the
+# flux $\hat{F}$ of an {py:class}`InteriorFlux <sumfem.models.InteriorFlux>`,
+# whose residual is $\sum_F \int_F \hat{F}\, [\![w]\!] \,\mathrm{d}s$:
+#
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
 # :language: python
 # :pyobject: TwoPointFlux
 # :start-at: def __init__
-# :prepend: class TwoPointFlux(Residual):
+# :prepend: class TwoPointFlux(InteriorFlux):
+# ```
+#
+# {py:class}`TwoPointDirichlet <sumfem.models.TwoPointDirichlet>` holds $a_B^0$,
+# as the inflow of a {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`:
+#
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
+# :language: python
+# :pyobject: TwoPointDirichlet
+# :start-at: def __init__
+# :prepend: class TwoPointDirichlet(BoundaryFlux):
 # ```
 
 # The two-point flux is consistent only where the segment between the
@@ -366,18 +407,30 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # The centroids are a known coefficient, the coordinates interpolated into
 # piecewise constants.
 # {py:class}`NonOrthogonalCorrection <sumfem.models.NonOrthogonalCorrection>`
-# holds the correction:
+# holds the correction on the interior facets, the first sum of
+# {eq}`weighted-correction`, as the flux of an
+# {py:class}`InteriorFlux <sumfem.models.InteriorFlux>`:
 #
-# ```{literalinclude} ../../src/sumfem/models/dg.py
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
 # :language: python
 # :pyobject: NonOrthogonalCorrection
 # :start-at: def __init__
-# :prepend: class NonOrthogonalCorrection(Residual):
+# :prepend: class NonOrthogonalCorrection(InteriorFlux):
+# ```
+#
+# {py:class}`~sumfem.models.NonOrthogonalDirichletCorrection` holds the
+# second sum, on the boundary, as an inflow:
+#
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
+# :language: python
+# :pyobject: NonOrthogonalDirichletCorrection
+# :start-at: def __init__
+# :prepend: class NonOrthogonalDirichletCorrection(BoundaryFlux):
 # ```
 
 # The gradient is a second unknown, fitted in each cell by least squares to
 # the values in the neighbouring cells, and to the boundary value on its
-# boundary facets, which makes it exact for linear functions on any mesh:
+# boundary facets, which makes it exact for linear functions:
 #
 # $$
 # \begin{aligned}
@@ -392,14 +445,29 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # unknown, as in {doc}`../getting_started/04_energy_functionals`. Its
 # variation in the gradient alone, with the unknown held, gives the equations
 # of the gradient, the normal equations of the fit.
-# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` is that
-# functional:
+# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` holds the
+# terms of the neighbouring cells:
 #
-# ```{literalinclude} ../../src/sumfem/models/dg.py
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
 # :language: python
-# :pyobject: LeastSquaresMisfit
+# :pyobject: LeastSquaresMisfit.functional
+# :start-at: G, u, domain
+# :prepend: "class LeastSquaresMisfit(Functional):\n    def functional(self):"
+# ```
+#
+# On a boundary facet, the boundary value takes the place of the neighbour, in
+# a {py:class}`BoundaryMisfit <sumfem.models.BoundaryMisfit>`, the weighted
+# square $\frac{1}{2} \int_\Gamma \theta\, e^2 \,\mathrm{d}s$ of a misfit
+# $e$. {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives the misfit
+# and weight of a boundary facet, and summed with
+# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` it
+# completes the fit:
+#
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
+# :language: python
+# :pyobject: LeastSquaresDirichletMisfit
 # :start-at: def __init__
-# :prepend: class LeastSquaresMisfit(Functional):
+# :prepend: class LeastSquaresDirichletMisfit(BoundaryMisfit):
 # ```
 
 # ### The weighted-average method
@@ -456,16 +524,22 @@ def create_weighted_average_residual(
     model = (
         models.Reaction("reaction", {u: 1}, {}, forward_rate=mu)
         + models.Source("source", u, f)
-        + models.TwoPointFlux("two_point", u, kappa, g)
+        + models.TwoPointFlux("two_point", u, kappa)
+        + models.TwoPointDirichlet("two_point_boundary", u, kappa, g)
         + flow
     )
     if correct:
         shape = (u.domain.geometric_dimension,)
         G = symbolic.Field("G", u.domain, ("DG", 0, shape))
-        misfit = models.LeastSquaresMisfit("gradient", G, u, centroids, g)
+        misfit = models.LeastSquaresMisfit(
+            "gradient", G, u, centroids
+        ) + models.LeastSquaresDirichletMisfit("gradient_boundary", G, u, centroids, g)
         model = (
             model
             + models.NonOrthogonalCorrection("correction", u, G, kappa, centroids)
+            + models.NonOrthogonalDirichletCorrection(
+                "correction_boundary", u, G, kappa, centroids
+            )
             + misfit.to_residual([G])
         )
     return model
@@ -583,7 +657,7 @@ if MPI.COMM_WORLD.rank == 0:
 # layer at the outflow $y = 1$ solves
 # $-\kappa\, \partial_y^2 v + b\, \partial_y v = 0$, so its width
 # $\delta = \kappa / b$ is smaller on the right half, where the diffusivity
-# is, and shrinks as the flow speeds up. Right: $u$ is continuous across the
+# is smaller, and shrinks as the flow speeds up. Right: $u$ is continuous across the
 # jump, dashed, where its slope changes by the ratio of the diffusivities, so
 # that the flux $\kappa\, \partial_x u$ is continuous too, as for the
 # solution of {eq}`weighted-problem`: $\cos^2(\pi x)$ vanishes with its
