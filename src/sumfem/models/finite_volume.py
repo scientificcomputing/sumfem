@@ -4,9 +4,6 @@ For a field of piecewise constants on simplices, the gradients in the cells
 vanish, so the diffusion acts through the facets alone: the two-point fluxes
 between the centroids of the cells, corrected on non-orthogonal meshes with
 a gradient of each cell that fits the neighbouring values by least squares.
-The advection takes the upwinding of :mod:`sumfem.models.dg`, which holds for
-any degree. The tutorial on discretizing advection-dominated problems with
-discontinuous coefficients derives them.
 """
 
 from __future__ import annotations
@@ -160,15 +157,13 @@ class NonOrthogonalCorrection(InteriorFlux):
     r"""The flux along the facets that two-point fluxes miss on non-orthogonal meshes.
 
     The over-relaxed correction of Jasak (PhD thesis, Imperial College
-    London, 1996) splits the normal into the direction between the centroids
-    :math:`\mathbf{c}^\pm` of the two cells of a facet, which
-    :class:`TwoPointFlux` takes, and a remainder along the facet, whose flux
-    it takes with a cell gradient :math:`\mathbf{G}` of the field, e.g. of
-    :class:`LeastSquaresMisfit` (Eqs. (3)-(4) of `Darwish, Mangani and
-    Moukalled (2017) <https://doi.org/10.1080/10407790.2017.1330060>`_). Both
-    parts take the diffusivity of the two-point flux, :math:`\kappa_T`, with
-    :math:`T` of :eq:`fv-transmissibility` and :math:`\delta` of
-    :eq:`fv-centroid-to-facet-distance`, so the flux of
+    London, 1996), Eqs. (3)-(4) of `Darwish, Mangani and Moukalled (2017)
+    <https://doi.org/10.1080/10407790.2017.1330060>`_. :class:`TwoPointFlux`
+    takes the flux along the segment between the centroids
+    :math:`\mathbf{c}^\pm`; this model adds the remainder along the facet,
+    with a cell gradient :math:`\mathbf{G}`, e.g. of
+    :class:`LeastSquaresMisfit`. With :math:`T` of :eq:`fv-transmissibility`
+    and :math:`\delta` of :eq:`fv-centroid-to-facet-distance`, the flux of
     :eq:`dg-interior-flux` is
 
     .. math::
@@ -182,8 +177,8 @@ class NonOrthogonalCorrection(InteriorFlux):
          \hat{F} &= -\kappa_T\, \mathbf{k} \cdot \{\mathbf{G}\}.
        \end{aligned}
 
-    On meshes whose facets are orthogonal to the segments between the
-    centroids, e.g. crossed meshes of squares, it vanishes.
+    It vanishes where the facets are orthogonal to the segments between the
+    centroids.
 
     Args:
         name: Name of the model.
@@ -263,14 +258,16 @@ class NonOrthogonalDirichletCorrection(BoundaryFlux):
 class LeastSquaresMisfit(Functional):
     r"""The misfit of a gradient of piecewise constants to the neighbouring values.
 
-    The gradient of each cell fits the differences of the field to the cells
-    across its facets by least squares, :eq:`fv-least-squares-misfit`, so it
-    is exact for linear functions on any mesh. Its variation in the gradient
-    alone, ``to_residual([gradient])``, gives the equations of the gradient,
-    the normal equations of the fit, with the field held. Each cell needs
-    neighbours in as many independent directions as the dimension; on the
-    boundary, :class:`~sumfem.models.BoundaryMisfit` adds them, e.g.
-    :class:`LeastSquaresDirichletMisfit` and :class:`LeastSquaresNeumannMisfit`.
+    The gradient of each cell fits the differences of the field to its
+    neighbours by least squares, :eq:`fv-least-squares-misfit`, and is exact
+    for linear functions.
+
+    - ``to_residual([gradient])`` gives the equations of the gradient, the
+      normal equations of the fit, with the field held.
+    - Each cell needs neighbours in as many independent directions as the
+      dimension. On the boundary, add them with
+      :class:`LeastSquaresDirichletMisfit` or
+      :class:`LeastSquaresNeumannMisfit`.
 
     Args:
         name: Name of the functional.

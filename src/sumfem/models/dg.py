@@ -5,10 +5,7 @@ field of a discontinuous element, which the cell terms of
 :class:`~sumfem.models.Diffusion` and the advection models need: weighted
 interior penalties and Nitsche's terms for the diffusion, upwinding for the
 advection, and the correction of advection by a discrete flow that is not
-divergence free. For piecewise constants, the diffusion takes the two-point
-fluxes of :mod:`sumfem.models.finite_volume` instead. The tutorial on
-discretizing advection-dominated problems with discontinuous coefficients
-derives them and compares them.
+divergence free.
 """
 
 from __future__ import annotations
@@ -459,15 +456,10 @@ class DivergenceCorrection(ResidualSum):
     r"""The source of a discrete flow that is not free of divergence, removed.
 
     A discrete velocity :math:`\boldsymbol{\beta}`, e.g. of Taylor-Hood
-    elements or the gradient of a Darcy pressure, has divergence in the cells
-    and, if discontinuous, jumps of its normal component across the facets.
-    With them, the conservative form of advection, the cells' term of
-    :class:`~sumfem.models.ConservativeAdvection` with :class:`UpwindFlux`,
-    :class:`~sumfem.models.Outflow` and the inflow
-    :math:`-\boldsymbol{\beta} \cdot \mathbf{n}\, g`, has a source: by
-    summation by parts over the cells, it is the convective form of
-    :class:`~sumfem.models.ConvectiveAdvection`, :class:`InteriorUpwinding`
-    and :class:`InflowBoundary` plus
+    elements or a Darcy pressure, has divergence in the cells and jumps of
+    its normal component across the facets. In the conservative form of
+    advection, :class:`~sumfem.models.ConservativeAdvection` with
+    :class:`UpwindFlux`, they act as the source
 
     .. math::
        :label: dg-divergence-correction
@@ -477,23 +469,18 @@ class DivergenceCorrection(ResidualSum):
            \,\mathrm{d}x - j(u, w),
        \end{aligned}
 
-    with :math:`j` of :eq:`dg-normal-velocity-jump`, where the boundary
-    without these terms has :math:`\boldsymbol{\beta} \cdot \mathbf{n} = 0`.
-    By this source, a uniform field is not a solution of the conservative
-    form, and piles up where the discrete flow converges. The sum removes it,
-    so that the conservative form becomes the convective one, which keeps a
-    uniform field uniform for any velocity and degree; the field is then
-    conserved up to the divergence of the discrete flow, which vanishes as it
-    converges. It is the sum of:
+    with :math:`j` of :eq:`dg-normal-velocity-jump`, so a uniform field piles
+    up where the flow converges. Removing :math:`s` gives the convective
+    form, which keeps a uniform field uniform. Boundaries without inflow or
+    outflow terms need :math:`\boldsymbol{\beta} \cdot \mathbf{n} = 0`. It is
+    the sum of:
 
-    - ``"<name>_cells"``: the divergence in the cells, a
-      :class:`~sumfem.models.Source` of :math:`u \nabla \cdot \boldsymbol{\beta}`,
-      unless it vanishes, e.g. for a piecewise constant velocity;
+    - ``"<name>_cells"``: a :class:`~sumfem.models.Source` of
+      :math:`u \nabla \cdot \boldsymbol{\beta}`, left out where it vanishes;
     - ``"<name>_facets"``: the jumps, :class:`NormalVelocityJump`.
 
-    Of a drift that also has a physical divergence, e.g. by migration, the
-    conservative form of the whole drift keeps that divergence, and this sum
-    removes the flow's alone.
+    Of a drift with a physical divergence, e.g. by migration, it removes the
+    flow's divergence only.
 
     Args:
         name: Name of the sum, and prefix of its summands' names.
