@@ -57,7 +57,25 @@
 .. autoclass:: WeightedInteriorPenalty
    :members:
 
+.. autoclass:: InteriorPenalty
+   :members:
+
+.. autoclass:: InteriorConsistency
+   :members:
+
+.. autoclass:: InteriorSymmetry
+   :members:
+
 .. autoclass:: NitscheDirichlet
+   :members:
+
+.. autoclass:: NitschePenalty
+   :members:
+
+.. autoclass:: NitscheConsistency
+   :members:
+
+.. autoclass:: NitscheSymmetry
    :members:
 
 .. autoclass:: InteriorUpwinding
@@ -185,7 +203,13 @@
 ```{eval-rst}
 .. autofunction:: apply_coefficient
 
+.. autofunction:: facet_size
+
 .. autofunction:: normal_projection
 
 .. autofunction:: tangential_projection
+
+.. autofunction:: upwind_weight
+
+.. autofunction:: weighted_average
 ```

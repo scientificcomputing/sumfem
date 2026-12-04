@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ufl
 
+from sumfem.symbolic import as_expr
+
 __all__ = [
     "apply_coefficient",
     "facet_size",
@@ -11,6 +13,8 @@ __all__ = [
     "normal_projection",
     "restricted",
     "tangential_projection",
+    "upwind_weight",
+    "weighted_average",
 ]
 
 
@@ -39,12 +43,29 @@ def apply_coefficient(
 
 
 def facet_size(domain: ufl.Mesh) -> ufl.core.expr.Expr:
-    """The volume of a cell over the area of its facet, a size normal to it.
+    r"""The volume of a cell over the area of its facet, a size normal to it.
 
-    From the Jacobians, as UFL lowers ``CellVolume`` and ``FacetArea`` on
-    affine cells, so it is exact there and the local value on other cells,
-    e.g. quadrilaterals, where FFCx has neither. On intervals a facet is a
-    point, of area one.
+    With the Jacobian :math:`J` of the cell :math:`K`, the Jacobian
+    :math:`J_F` of its facet :math:`F` and the reference cell :math:`\hat K`
+    and facet :math:`\hat F`,
+
+    .. math::
+       :label: facet-size
+
+       \begin{aligned}
+         h_F &= \frac{|K|}{|F|}
+           = \frac{|\det J|\, |\hat K|}{|\det J_F|\, |\hat F|}.
+       \end{aligned}
+
+    The ratio is exact on affine cells. On other cells, e.g. quadrilaterals,
+    where FFCx evaluates neither ``CellVolume`` nor ``FacetArea``, it is the
+    local ratio at each point. On intervals a facet is a point, of area one.
+
+    Args:
+        domain: The mesh.
+
+    Returns:
+        The size, an expression of the facets.
     """
     volume = abs(
         ufl.JacobianDeterminant(domain) * ufl.geometry.ReferenceCellVolume(domain)
@@ -85,3 +106,63 @@ def restricted(expr: ufl.core.expr.Expr, side: str) -> ufl.core.expr.Expr:
     if ufl.domain.extract_domains(expr):
         return expr(side)
     return expr
+
+
+def weighted_average(
+    quantity: ufl.core.expr.Expr, weight: ufl.core.expr.Expr | float = 0.5
+) -> ufl.core.expr.Expr:
+    r"""The weighted average of a quantity on an interior facet.
+
+    With the weight :math:`\omega` of the ``"+"`` side :math:`K^+` of a facet,
+
+    .. math::
+       :label: dg-weighted-average
+
+       \begin{aligned}
+         \{q\}_\omega &= \omega\, q^+ + (1 - \omega)\, q^-,
+       \end{aligned}
+
+    the ordinary average for :math:`\omega = 1/2`. The weights of the two
+    sides sum to one, so that the average of a continuous quantity is the
+    quantity itself.
+
+    Args:
+        quantity: The quantity :math:`q`, an expression of the cells.
+        weight: The weight :math:`\omega` of the ``"+"`` side, an expression
+            of the interior facets.
+
+    Returns:
+        The weighted average, an expression of the interior facets.
+    """
+    omega = as_expr(weight)
+    return omega * restricted(quantity, "+") + (1 - omega) * restricted(quantity, "-")
+
+
+def upwind_weight(normal_velocity: ufl.core.expr.Expr) -> ufl.core.expr.Expr:
+    r"""The weight of the side of a facet that the flow comes from.
+
+    With the normal velocity :math:`b = \boldsymbol{\beta} \cdot \mathbf{n}`
+    along the normal out of a side,
+
+    .. math::
+       :label: upwind-weight
+
+       \begin{aligned}
+         \omega_\uparrow &= \frac{1 + \operatorname{sign} b}{2}.
+       \end{aligned}
+
+    The weight is one where the flow leaves that side, which is then
+    upstream, zero where the flow enters it, and one half where the flow is
+    tangential. In :eq:`dg-weighted-average`, :math:`\{u\}_{\omega_\uparrow}`
+    is the upstream value of :math:`u`, and
+    :math:`\{w\}_{1 - \omega_\uparrow}` the downstream value of :math:`w`.
+
+    Args:
+        normal_velocity: The normal velocity :math:`b`, along the normal out
+            of the ``"+"`` side on interior facets, or out of the domain on
+            the boundary.
+
+    Returns:
+        The weight of that side.
+    """
+    return (1 + ufl.sign(normal_velocity)) / 2
