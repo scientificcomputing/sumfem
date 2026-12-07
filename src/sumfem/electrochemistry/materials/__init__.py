@@ -5,8 +5,9 @@ expressions of them that the models share, and hold no equations of their
 own.
 
 - Electrolytes: :class:`Electrolyte`, a dilute solution of :class:`Ion`,
-  with :func:`check_balance` and :func:`complete_by_electroneutrality` for
-  the ion without a field.
+  with :func:`check_transported` for the ions with a field, and
+  :func:`check_balance` and :func:`complete_by_electroneutrality` for the
+  ion without one.
 - Redox couples: :class:`RedoxCouple`, the reaction of a half-cell.
 - Porous electrodes: :class:`PorousElectrode`, and the :class:`Region` of
   a cell filled with electrolyte.
@@ -20,6 +21,7 @@ from .electrolyte import (
     Electrolyte,
     Ion,
     check_balance,
+    check_transported,
     complete_by_electroneutrality,
 )
 
@@ -30,5 +32,6 @@ __all__ = [
     "RedoxCouple",
     "Region",
     "check_balance",
+    "check_transported",
     "complete_by_electroneutrality",
 ]
