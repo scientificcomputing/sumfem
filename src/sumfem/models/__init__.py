@@ -98,8 +98,10 @@ from .interface import (
 )
 from .operators import (
     apply_coefficient,
+    diffusivity_weight,
     facet_size,
     normal_projection,
+    restricted,
     tangential_projection,
     upwind_weight,
     weighted_average,
@@ -162,6 +164,7 @@ __all__ = [
     "InteriorPenalty",
     "InteriorConsistency",
     "InteriorSymmetry",
+    "diffusivity_weight",
     "upwind_weight",
     "weighted_average",
     "centroid_to_facet_distance",
@@ -171,6 +174,7 @@ __all__ = [
     "apply_coefficient",
     "facet_size",
     "normal_projection",
+    "restricted",
     "tangential_projection",
     "bruggeman",
     "ergun_coefficient",

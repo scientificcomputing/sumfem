@@ -18,7 +18,13 @@ from sumfem.symbolic import Field, Residual, ResidualSum, as_expr
 
 from .boundary import BoundaryFlux
 from .diffusion import Source
-from .operators import facet_size, restricted, upwind_weight, weighted_average
+from .operators import (
+    diffusivity_weight,
+    facet_size,
+    restricted,
+    upwind_weight,
+    weighted_average,
+)
 
 __all__ = [
     "DivergenceCorrection",
@@ -223,15 +229,15 @@ class WeightedInteriorPenalty(ResidualSum):
     of the other, as in `Burman and Zunino (2006)
     <https://doi.org/10.1137/050634736>`_ and `Ern, Stephansen and Zunino
     (2009) <https://doi.org/10.1093/imanum/drm050>`_. The weight of the
-    ``"+"`` side and the coefficient of the penalty, half the harmonic mean of
-    the diffusivities, are
+    ``"+"`` side is :eq:`diffusivity-weight`, from :func:`diffusivity_weight`,
+    and the coefficient of the penalty is half the harmonic mean of the
+    diffusivities,
 
     .. math::
-       :label: dg-diffusivity-weights
+       :label: dg-penalty-coefficient
 
        \begin{aligned}
-         \omega &= \frac{\kappa^-}{\kappa^+ + \kappa^-}, \\
-         \gamma &= \frac{\kappa^+ \kappa^-}{\kappa^+ + \kappa^-}.
+         \gamma &= \kappa^+ \omega = \frac{\kappa^+ \kappa^-}{\kappa^+ + \kappa^-}.
        \end{aligned}
 
     Where the diffusivity is continuous, the terms are the symmetric interior
@@ -270,9 +276,8 @@ class WeightedInteriorPenalty(ResidualSum):
         penalty: ufl.core.expr.Expr | float,
     ):
         kappa = as_expr(diffusivity)
-        kappa_p, kappa_m = restricted(kappa, "+"), restricted(kappa, "-")
-        weight = kappa_m / (kappa_p + kappa_m)
-        coefficient = kappa_p * kappa_m / (kappa_p + kappa_m)
+        weight = diffusivity_weight(kappa)
+        coefficient = restricted(kappa, "+") * weight
         super().__init__(
             [
                 InteriorPenalty(f"{name}_penalty", field, coefficient, penalty),

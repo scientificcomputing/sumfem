@@ -8,6 +8,7 @@ from sumfem.symbolic import as_expr
 
 __all__ = [
     "apply_coefficient",
+    "diffusivity_weight",
     "facet_size",
     "normal_outer",
     "normal_projection",
@@ -101,7 +102,15 @@ def tangential_projection(
 def restricted(expr: ufl.core.expr.Expr, side: str) -> ufl.core.expr.Expr:
     """An expression restricted to a side of interior facets.
 
-    Constants, which UFL does not restrict, are returned as they are.
+    UFL restricts only expressions of the mesh, so a constant is returned as
+    it is.
+
+    Args:
+        expr: The expression, of the cells.
+        side: The side, ``"+"`` or ``"-"``.
+
+    Returns:
+        The value of the expression on that side.
     """
     if ufl.domain.extract_domains(expr):
         return expr(side)
@@ -136,6 +145,36 @@ def weighted_average(
     """
     omega = as_expr(weight)
     return omega * restricted(quantity, "+") + (1 - omega) * restricted(quantity, "-")
+
+
+def diffusivity_weight(diffusivity: ufl.core.expr.Expr | float) -> ufl.core.expr.Expr:
+    r"""The weight of the ``"+"`` side of a facet, from the other side's diffusivity.
+
+    With the diffusivities :math:`\kappa^\pm` of the two sides of an interior
+    facet, the weight of `Burman and Zunino (2006)
+    <https://doi.org/10.1137/050634736>`_ is
+
+    .. math::
+       :label: diffusivity-weight
+
+       \begin{aligned}
+         \omega &= \frac{\kappa^-}{\kappa^+ + \kappa^-}.
+       \end{aligned}
+
+    With this weight, the average :eq:`dg-weighted-average` leans to the side
+    of the smaller diffusivity. Where the diffusivity is continuous, the
+    weight is one half, and the average is the ordinary one.
+
+    Args:
+        diffusivity: The scalar diffusivity :math:`\kappa`, an expression of
+            the cells.
+
+    Returns:
+        The weight of the ``"+"`` side, an expression of the interior facets.
+    """
+    kappa = as_expr(diffusivity)
+    kappa_p, kappa_m = restricted(kappa, "+"), restricted(kappa, "-")
+    return kappa_m / (kappa_p + kappa_m)
 
 
 def upwind_weight(normal_velocity: ufl.core.expr.Expr) -> ufl.core.expr.Expr:
