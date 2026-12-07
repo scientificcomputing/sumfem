@@ -248,6 +248,20 @@ def test_a_piecewise_expression_is_built_from_the_indicators(domain):
     assert K == expected
 
 
+def test_a_region_without_markers_is_the_whole_domain(domain):
+    """The empty tuple of markers is the whole domain, as for a measure.
+
+    - The expression is the region's value itself, with no indicator.
+    - The region covers the domain, so the discretization has nothing to check.
+    - The whole domain cannot share the cells with other regions.
+    """
+    k = Parameter("k", domain)
+    assert domain.piecewise({(): k}, cover=True) == k
+    assert domain.coverings == ()
+    with pytest.raises(ComponentError, match="whole domain"):
+        domain.piecewise({(): k, "Left": 1.0})
+
+
 def test_a_piecewise_expression_needs_regions_of_one_shape(domain):
     with pytest.raises(ComponentError, match="at least one region"):
         domain.piecewise({})
