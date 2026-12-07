@@ -7,7 +7,9 @@ The package has three layers, each importing only from those before it:
   :class:`PorousElectrode` and :class:`Region`.
 - :mod:`~sumfem.electrochemistry.models`, the equations: charge and
   transport, :class:`ElectrolyteConduction`, :class:`NernstPlanck` and
-  :class:`TransientNernstPlanck`; kinetics, :class:`ButlerVolmer` and its
+  :class:`TransientNernstPlanck`, with the transport of discontinuous
+  concentrations, :class:`FiniteVolumeNernstPlanck` and
+  :class:`DiscontinuousNernstPlanck`; kinetics, :class:`ButlerVolmer` and its
   variants on :class:`ElectrodeReaction`; membranes,
   :class:`ProtonExchangeMembrane`, :class:`SchloeglFlow` and
   :class:`MembraneProtonFlux`; and the flow through the electrodes,
@@ -23,15 +25,27 @@ way around.
 """
 
 from .cells import FlowSpec, FullCell, HalfCellSpec, MembraneSpec, RedoxHalfCell
-from .materials import Electrolyte, Ion, PorousElectrode, RedoxCouple, Region
+from .materials import (
+    Electrolyte,
+    Ion,
+    PorousElectrode,
+    RedoxCouple,
+    Region,
+    check_balance,
+    check_transported,
+    complete_by_electroneutrality,
+)
 from .models import (
     ButlerVolmer,
     DarcyFlow,
+    DiscontinuousNernstPlanck,
     ElectrodeFlow,
     ElectrodeReaction,
     ElectrolyteConduction,
     ExchangeCurrentButlerVolmer,
+    FiniteVolumeNernstPlanck,
     FlowSetup,
+    IonTransport,
     MassTransferButlerVolmer,
     MembraneProtonFlux,
     NernstPlanck,
@@ -44,10 +58,16 @@ from .models import (
 __all__ = [
     "Electrolyte",
     "Ion",
+    "check_balance",
+    "check_transported",
+    "complete_by_electroneutrality",
     "PorousElectrode",
     "Region",
     "ElectrolyteConduction",
     "NernstPlanck",
+    "DiscontinuousNernstPlanck",
+    "FiniteVolumeNernstPlanck",
+    "IonTransport",
     "TransientNernstPlanck",
     "ProtonExchangeMembrane",
     "SchloeglFlow",

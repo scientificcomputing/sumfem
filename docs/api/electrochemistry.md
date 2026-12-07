@@ -64,15 +64,17 @@
 
 .. autoclass:: TransientNernstPlanck
    :members:
+
+.. autodata:: IonTransport
 ```
 
 ### Discontinuous concentrations
 
 ```{eval-rst}
-.. autoclass:: NernstPlanckTwoPointFluxes
+.. autoclass:: FiniteVolumeNernstPlanck
    :members:
 
-.. autoclass:: NernstPlanckFacets
+.. autoclass:: DiscontinuousNernstPlanck
    :members:
 ```
 

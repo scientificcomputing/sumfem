@@ -63,6 +63,13 @@ def check_discontinuous(
     two-point flux needs degree zero, and an interior penalty degree one or
     higher, whose consistency terms need a gradient in each cell.
 
+    The degree is the highest polynomial degree of the element's functions,
+    e.g. one for the lowest-order Raviart-Thomas element. An element is
+    discontinuous only if Basix marks it so, e.g. ``("DG", 1)`` or
+    ``basix.ufl.element("RT", cell, 1, discontinuous=True)``. Elements with
+    continuous normal or tangential components, e.g. Raviart-Thomas and
+    Nédélec, fail the check.
+
     Args:
         coefficient: The coefficient, e.g. a field given to a model.
         what: What the coefficient is, for the error message.

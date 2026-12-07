@@ -2,9 +2,9 @@ r"""The equations of electrochemistry: residuals of the materials' fields.
 
 - Charge and transport in the electrolyte: :class:`ElectrolyteConduction`
   and :class:`NernstPlanck`, with storage :class:`TransientNernstPlanck`,
-  and for discontinuous concentrations the terms of the facets,
-  :class:`NernstPlanckTwoPointFluxes` of piecewise constants and
-  :class:`NernstPlanckFacets` of higher degrees.
+  and the transport of discontinuous concentrations,
+  :class:`FiniteVolumeNernstPlanck` of piecewise constants and
+  :class:`DiscontinuousNernstPlanck` of higher degrees.
 - Kinetics: :class:`ExchangeCurrentButlerVolmer`, :class:`ButlerVolmer`,
   :class:`MassTransferButlerVolmer` and :class:`PistonVelocityButlerVolmer`,
   on :class:`ElectrodeReaction`, with the Butler-Volmer equation
@@ -30,9 +30,10 @@ from .kinetics import (
 )
 from .membrane import MembraneProtonFlux, ProtonExchangeMembrane, SchloeglFlow
 from .transport import (
+    DiscontinuousNernstPlanck,
+    FiniteVolumeNernstPlanck,
+    IonTransport,
     NernstPlanck,
-    NernstPlanckFacets,
-    NernstPlanckTwoPointFluxes,
     TransientNernstPlanck,
 )
 
@@ -47,10 +48,11 @@ __all__ = [
     "MassTransferButlerVolmer",
     "MembraneProtonFlux",
     "NernstPlanck",
-    "NernstPlanckFacets",
-    "NernstPlanckTwoPointFluxes",
+    "DiscontinuousNernstPlanck",
+    "FiniteVolumeNernstPlanck",
     "PistonVelocityButlerVolmer",
     "ProtonExchangeMembrane",
     "SchloeglFlow",
+    "IonTransport",
     "TransientNernstPlanck",
 ]

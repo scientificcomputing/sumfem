@@ -19,7 +19,7 @@ class ElectrolyteConduction(Residual):
     The current density :math:`\mathbf{i}_l` is that of
     :eq:`electrolyte-current`, from
     :meth:`~sumfem.electrochemistry.Electrolyte.current_density`, with the
-    transport correction :math:`t` of the region. Sources, e.g. of an
+    correction factor :math:`f` of the region. Sources, e.g. of an
     :class:`~sumfem.electrochemistry.ElectrodeReaction`, are models of their
     own.
 

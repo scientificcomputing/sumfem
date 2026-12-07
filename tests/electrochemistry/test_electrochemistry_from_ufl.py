@@ -2,28 +2,39 @@
 
 Only the models that the demo ``examples/electrochemistry/porous_electrode.py``
 does not compare with plain UFL: the conduction and transport of an
-electrolyte of ions in a porous region, and the kinetics of a redox couple,
-with and without mass transfer. Each test writes the terms as the UFL file of
+electrolyte of ions in a porous region, the kinetics of a redox couple, with
+and without mass transfer, and the facets of discontinuous concentrations in
+a porous half and a free half. Each test writes the terms as the UFL file of
 a DOLFINx C++ demo would and compares the assembled residual, Jacobian and
 preconditioner with the model's, at the same random values of the fields.
 """
 
+import numpy as np
 import pytest
 import ufl
 from basix.ufl import element
 
+from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
     ButlerVolmer,
+    DiscontinuousNernstPlanck,
     Electrolyte,
     ElectrolyteConduction,
+    FiniteVolumeNernstPlanck,
     Ion,
     MassTransferButlerVolmer,
     NernstPlanck,
     PistonVelocityButlerVolmer,
     PorousElectrode,
+    Region,
 )
-from sumfem.models import Diffusion
-from sumfem.symbolic import Domain, Field, Residual, UFLResidual
+from sumfem.models import (
+    Diffusion,
+    InteriorSymmetry,
+    NitscheSymmetry,
+    diffusivity_weight,
+)
+from sumfem.symbolic import Domain, Field, KnownCoefficient, Residual, UFLResidual
 
 CELLS = ["interval", "triangle", "quadrilateral", "tetrahedron", "hexahedron"]
 """The cell types each comparison runs on."""
@@ -45,6 +56,69 @@ def positive_part(c, floor):
 def velocity(gdim):
     """A uniform velocity, the same expression in both formulations."""
     return ufl.as_vector([1e-3 * (1.0 + i) for i in range(gdim)])
+
+
+SIMPLICES = ["triangle", "tetrahedron"]
+"""The cell types of the facets of discontinuous concentrations, on which
+FFCx evaluates the cell volume of their sizes."""
+
+POROSITY = 0.8
+"""The porosity of the porous left half of the discontinuous comparisons."""
+
+INLET = 1.2
+"""The concentration at the inlet, the left side, of the comparisons."""
+
+SIDES = {1: "Left", 2: "Right", 3: "Bottom", 4: "Top"}
+"""The facet markers of the box's sides, by the ids of the plain forms."""
+
+
+def create_diverging_velocity(x):
+    """Create a velocity that varies in space, with divergence, and enters on the left.
+
+    Args:
+        x: The spatial coordinate.
+
+    Returns:
+        The velocity.
+    """
+    return ufl.as_vector([1e-3 * (1.0 + i + x[i]) for i in range(len(x))])
+
+
+def create_potential(x):
+    """Create a potential that varies in space, for migration.
+
+    Args:
+        x: The spatial coordinate.
+
+    Returns:
+        The potential.
+    """
+    return 0.01 * ufl.sin(ufl.pi * x[0]) + 0.02 * x[len(x) - 1]
+
+
+def create_correction(x):
+    """Create the correction of transport, Bruggeman's on the left half.
+
+    Args:
+        x: The spatial coordinate.
+
+    Returns:
+        The correction, one on the right half.
+    """
+    return ufl.conditional(ufl.lt(x[0], 0.5), POROSITY**1.5, 1.0)
+
+
+def create_model_regions(domain):
+    """Create the porous left half and the free right half of the box.
+
+    Args:
+        domain: The domain of the box.
+
+    Returns:
+        The two regions.
+    """
+    porous = PorousElectrode("el", domain, ("LeftHalf",), porosity=POROSITY)
+    return [porous.region, Region(("RightHalf",))]
 
 
 @pytest.mark.parametrize("cell", CELLS)
@@ -454,3 +528,481 @@ def test_mass_transfer_takes_the_properties_of_the_electrolyte():
     assert electrolyte.viscosity in coefficients
     names = {c.name for c in coefficients}
     assert not {"bv.density", "bv.viscosity"} & names
+
+
+@pytest.mark.parametrize("cell", SIMPLICES)
+def test_finite_volume_nernst_planck(cell, box, compare):
+    """The transport of piecewise constant V2+ matches its plain UFL.
+
+    V2+ fills a porous half and a free half. The terms are:
+
+    - the upwind flux of its drift, by a diverging flow and migration;
+    - the corrected two-point fluxes of its diffusion;
+    - its least-squares gradient, a second unknown, with the inlet value on
+      the left side and walls on the others;
+    - the upwind flux through the inlet;
+    - the correction of the divergence.
+    """
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh = ufl.Mesh(element("Lagrange", cell, 1, shape=(gdim,)))
+    V = ufl.FunctionSpace(mesh, element("DG", cell, 0))
+    Q = ufl.FunctionSpace(mesh, element("DG", cell, 0, shape=(gdim,)))
+    P = ufl.FunctionSpace(mesh, element("Lagrange", cell, 1))
+    c, G, t, centroids = (ufl.Coefficient(S) for S in (V, Q, V, Q))
+    phi = ufl.Coefficient(P)
+    w, v = ufl.TestFunctions(ufl.MixedFunctionSpace(V, Q))
+    F, R, T, D = (ufl.Constant(mesh) for _ in range(4))
+    x, n = ufl.SpatialCoordinate(mesh), ufl.FacetNormal(mesh)
+    area = ufl.FacetArea(mesh)
+    u = create_diverging_velocity(x)
+    De = t * D
+    beta = u - 2 * F / (R * T) * De * ufl.grad(phi)
+    normal = ufl.dot(ufl.avg(beta), n("+"))
+    upwind = normal * ufl.avg(c) + 0.5 * abs(normal) * ufl.jump(c)
+    delta = gdim / (gdim + 1) * ufl.CellVolume(mesh) / area
+    T_F = 1 / (delta("+") / De("+") + delta("-") / De("-"))
+    between = centroids("-") - centroids("+")
+    k = n("+") - between / ufl.dot(between, n("+"))
+    kappa_T = (delta("+") + delta("-")) * T_F
+    diffusion = T_F * ufl.jump(c) - kappa_T * ufl.dot(ufl.avg(G), k)
+    residual = (upwind + diffusion) * ufl.jump(w) * ufl.dS
+    to_b = x - centroids
+    k_b = n - to_b / ufl.dot(to_b, n)
+    bn = ufl.dot(beta, n)
+    inflow = ufl.min_value(bn, 0.0) * INLET + ufl.max_value(bn, 0.0) * c
+    inlet = De / delta * (c - INLET) - De * ufl.dot(G, k_b) + inflow
+    residual += inlet * w * ufl.ds(1) - c * ufl.div(u) * w * ufl.dx
+    difference = c("-") - c("+")
+    misfit = (
+        (
+            (ufl.dot(G("+"), between) - difference) ** 2
+            + (ufl.dot(G("-"), between) - difference) ** 2
+        )
+        / (2 * ufl.dot(between, between) * area("+"))
+        * ufl.dS
+    )
+    misfit += (
+        (ufl.dot(G, to_b) - (INLET - c)) ** 2
+        / (2 * ufl.dot(to_b, to_b) * area)
+        * ufl.ds(1)
+    )
+    walls = (2, 3, 4)
+    misfit += ufl.dot(G, n) ** 2 / (2 * area) * ufl.ds(walls)
+    residual += ufl.derivative(misfit, G, v)
+    names = dict(F=F, R=R, T=T, D=D, phi=phi, t=t, centroids=centroids)
+    plain = UFLResidual(
+        "plain",
+        residual,
+        [c, G],
+        names={DOMAIN: mesh, "c": c, "G": G, **names},
+        markers={"ds": SIDES},
+    )
+
+    domain = Domain(DOMAIN, cell)
+    concentration = Field("c", domain, ("DG", 0))
+    gradient = Field("G", domain, ("DG", 0, (gdim,)))
+    potential = Field("phi", domain, ("Lagrange", 1))
+    model_centroids = KnownCoefficient("centroids", domain, ("DG", 0, (gdim,)))
+    ions = [Ion("V2", 2, 2.4e-10, concentration), Ion("SO4", -2, 1.065e-9)]
+    electrolyte = Electrolyte("e", domain, ions)
+    y = ufl.SpatialCoordinate(domain)
+    model = FiniteVolumeNernstPlanck(
+        "V2",
+        ions[0],
+        electrolyte,
+        potential,
+        create_model_regions(domain),
+        gradient,
+        model_centroids,
+        velocity=create_diverging_velocity(y),
+        inlet=("Left",),
+        inlet_value=INLET,
+        walls=tuple(SIDES[i] for i in walls),
+    )
+    xh = ufl.SpatialCoordinate(plain.unknowns[0].domain)
+    values = {
+        "F": electrolyte.F.default_si,
+        "R": electrolyte.R.default_si,
+        "T": electrolyte.T.default_si,
+        "D": 2.4e-10,
+    }
+    plain_values = {
+        **constants(values),
+        "plain.phi": create_potential(xh),
+        "plain.t": create_correction(xh),
+        "plain.centroids": xh,
+    }
+    model_values = {potential: create_potential(y), model_centroids: y}
+    compare(
+        plain,
+        plain.unknowns,
+        model,
+        [concentration, gradient],
+        box(cell),
+        [(plain_values, model_values)],
+    )
+
+
+@pytest.mark.parametrize("cell", SIMPLICES)
+def test_discontinuous_nernst_planck(cell, box, compare):
+    """The transport of V2+ of degree one matches its plain UFL.
+
+    V2+ fills a porous half and a free half. The terms are:
+
+    - the Nernst-Planck flux in the cells;
+    - the upwind flux of its drift;
+    - the weighted interior penalty of its diffusion;
+    - Nitsche's terms and the upwind flux through the inlet on the left side;
+    - the correction of the divergence.
+    """
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh = ufl.Mesh(element("Lagrange", cell, 1, shape=(gdim,)))
+    V = ufl.FunctionSpace(mesh, element("DG", cell, 1))
+    P = ufl.FunctionSpace(mesh, element("Lagrange", cell, 1))
+    t = ufl.Coefficient(ufl.FunctionSpace(mesh, element("DG", cell, 0)))
+    c, phi, w = ufl.Coefficient(V), ufl.Coefficient(P), ufl.TestFunction(V)
+    F, R, T, D = (ufl.Constant(mesh) for _ in range(4))
+    x, n = ufl.SpatialCoordinate(mesh), ufl.FacetNormal(mesh)
+    u = create_diverging_velocity(x)
+    De = t * D
+    beta = u - 2 * F / (R * T) * De * ufl.grad(phi)
+    normal = ufl.dot(ufl.avg(beta), n("+"))
+    upwind = normal * ufl.avg(c) + 0.5 * abs(normal) * ufl.jump(c)
+    kp, km = De("+"), De("-")
+    gamma = kp * km / (kp + km)
+    h = ufl.avg(ufl.CellVolume(mesh) / ufl.FacetArea(mesh))
+    flux_c = (km * kp * ufl.grad(c)("+") + kp * km * ufl.grad(c)("-")) / (kp + km)
+    flux_w = (km * kp * ufl.grad(w)("+") + kp * km * ufl.grad(w)("-")) / (kp + km)
+    residual = (
+        (upwind + 10.0 * gamma / h * ufl.jump(c)) * ufl.jump(w)
+        - ufl.dot(flux_c, n("+")) * ufl.jump(w)
+        - ufl.dot(flux_w, n("+")) * ufl.jump(c)
+    ) * ufl.dS
+    h_b = ufl.CellVolume(mesh) / ufl.FacetArea(mesh)
+    nitsche = (
+        10.0 * De / h_b * (c - INLET) * w
+        - De * ufl.dot(ufl.grad(c), n) * w
+        - (c - INLET) * De * ufl.dot(ufl.grad(w), n)
+    )
+    bn = ufl.dot(beta, n)
+    inflow = ufl.min_value(bn, 0.0) * INLET + ufl.max_value(bn, 0.0) * c
+    residual += (nitsche + inflow * w) * ufl.ds(1)
+    residual -= c * ufl.div(u) * w * ufl.dx
+    residual -= ufl.inner(-De * ufl.grad(c) + beta * c, ufl.grad(w)) * ufl.dx
+    names = dict(F=F, R=R, T=T, D=D, phi=phi, t=t)
+    plain = UFLResidual(
+        "plain",
+        residual,
+        c,
+        names={DOMAIN: mesh, "c": c, **names},
+        markers={"ds": SIDES},
+    )
+
+    domain = Domain(DOMAIN, cell)
+    concentration = Field("c", domain, ("DG", 1))
+    potential = Field("phi", domain, ("Lagrange", 1))
+    ions = [Ion("V2", 2, 2.4e-10, concentration), Ion("SO4", -2, 1.065e-9)]
+    electrolyte = Electrolyte("e", domain, ions)
+    y = ufl.SpatialCoordinate(domain)
+    model = DiscontinuousNernstPlanck(
+        "V2",
+        ions[0],
+        electrolyte,
+        potential,
+        create_model_regions(domain),
+        penalty=10.0,
+        velocity=create_diverging_velocity(y),
+        inlet=("Left",),
+        inlet_value=INLET,
+    )
+    xh = ufl.SpatialCoordinate(plain.unknowns[0].domain)
+    values = {
+        "F": electrolyte.F.default_si,
+        "R": electrolyte.R.default_si,
+        "T": electrolyte.T.default_si,
+        "D": 2.4e-10,
+    }
+    plain_values = {
+        **constants(values),
+        "plain.phi": create_potential(xh),
+        "plain.t": create_correction(xh),
+    }
+    compare(
+        plain,
+        plain.unknowns,
+        model,
+        [concentration],
+        box(cell),
+        [(plain_values, {potential: create_potential(y)})],
+    )
+
+
+IONS = (("V2", 2, 2.4e-10), ("V3", 3, 1.65e-11), ("H", 1, 9.3e-9))
+"""Name, charge and diffusivity of the ions with fields of the comparisons of
+the charge, with SO4 2- by electroneutrality."""
+
+SULFATE = 1.065e-9
+"""The diffusivity of SO4 2-."""
+
+
+def create_ion_values(x):
+    """Create the concentrations of the ions with fields, varying in space.
+
+    Args:
+        x: The spatial coordinate.
+
+    Returns:
+        The concentrations, positive, as expressions.
+    """
+    return [1.0 + 0.1 * (k + 1) * ufl.sin((k + 1) * x[0] + x[1]) for k in range(3)]
+
+
+@pytest.mark.parametrize("cell", SIMPLICES)
+def test_electrolyte_conduction_with_least_squares_gradients(cell, box, compare):
+    """The current of diffusion of piecewise constants takes the given gradients.
+
+    - V2+, V3+ and H+ take their given gradients, as their cell gradients
+      vanish.
+    - SO4 2-, by electroneutrality, takes the combination of the three.
+    - The charge is that of a porous half.
+    """
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh = ufl.Mesh(element("Lagrange", cell, 1, shape=(gdim,)))
+    V = ufl.FunctionSpace(mesh, element("DG", cell, 0))
+    Q = ufl.FunctionSpace(mesh, element("DG", cell, 0, shape=(gdim,)))
+    P = ufl.FunctionSpace(mesh, element("Lagrange", cell, 1))
+    phi = ufl.Coefficient(P)
+    c = [ufl.Coefficient(V) for _ in IONS]
+    G = [ufl.Coefficient(Q) for _ in IONS]
+    F, R, T = (ufl.Constant(mesh) for _ in range(3))
+    sulfate = -sum(z * ck for (_, z, _), ck in zip(IONS, c, strict=True)) / -2
+    G_sulfate = -sum(z * Gk for (_, z, _), Gk in zip(IONS, G, strict=True)) / -2
+    t = POROSITY**1.5
+    conductivity = (
+        F**2
+        / (R * T)
+        * t
+        * (
+            sum(z**2 * D * ck for (_, z, D), ck in zip(IONS, c, strict=True))
+            + 4 * SULFATE * sulfate
+        )
+    )
+    diffusion = (
+        F
+        * t
+        * (
+            sum(z * D * Gk for (_, z, D), Gk in zip(IONS, G, strict=True))
+            - 2 * SULFATE * G_sulfate
+        )
+    )
+    current = -conductivity * ufl.grad(phi) - diffusion
+    dx = ufl.Measure("dx", mesh)(1)
+    residual = ufl.inner(-current, ufl.grad(ufl.TestFunction(P))) * dx
+    names = {f"c_{name}": ck for (name, _, _), ck in zip(IONS, c, strict=True)}
+    names |= {f"G_{name}": Gk for (name, _, _), Gk in zip(IONS, G, strict=True)}
+    plain = UFLResidual(
+        "plain",
+        residual,
+        phi,
+        names={DOMAIN: mesh, "phi": phi, "F": F, "R": R, "T": T, **names},
+        markers={"dx": {1: "LeftHalf"}},
+    )
+
+    domain = Domain(DOMAIN, cell)
+    potential = Field("phi", domain, ("Lagrange", 1))
+    fields = [Field(f"c_{name}", domain, ("DG", 0)) for name, _, _ in IONS]
+    gradients = [Field(f"G_{name}", domain, ("DG", 0, (gdim,))) for name, _, _ in IONS]
+    ions = [
+        Ion(name, z, D, field) for (name, z, D), field in zip(IONS, fields, strict=True)
+    ]
+    electrolyte = Electrolyte("e", domain, [*ions, Ion("SO4", -2, SULFATE)])
+    region = PorousElectrode("el", domain, ("LeftHalf",), porosity=POROSITY).region
+    model = ElectrolyteConduction(
+        "charge",
+        potential,
+        electrolyte,
+        region,
+        {name: G for (name, _, _), G in zip(IONS, gradients, strict=True)},
+    )
+    xh = ufl.SpatialCoordinate(plain.unknowns[0].domain)
+    y = ufl.SpatialCoordinate(domain)
+    plain_values = constants(
+        {
+            "F": electrolyte.F.default_si,
+            "R": electrolyte.R.default_si,
+            "T": electrolyte.T.default_si,
+        }
+    )
+    model_values = {}
+    for k, (name, _, _) in enumerate(IONS):
+        plain_values[f"plain.c_{name}"] = create_ion_values(xh)[k]
+        plain_values[f"plain.G_{name}"] = ufl.grad(create_ion_values(xh)[k])
+        model_values[fields[k]] = create_ion_values(y)[k]
+        model_values[gradients[k]] = ufl.grad(create_ion_values(y)[k])
+    compare(
+        plain,
+        plain.unknowns,
+        model,
+        [potential],
+        box(cell),
+        [(plain_values, model_values)],
+    )
+
+
+@pytest.mark.parametrize("cell", SIMPLICES)
+def test_symmetry_terms_of_the_diffusion_charge(cell, box, compare):
+    """The symmetry terms of the charge of diffusion match their plain UFL.
+
+    - V2+, V3+ and H+ are of degree one, with SO4 2- by electroneutrality.
+    - The interior term spans a porous half and a free half.
+    - The inlet term takes the ions' inlet values on the left side.
+    - Neither term depends on the potential, so a diffusion of it gives both
+      a Jacobian.
+    """
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh = ufl.Mesh(element("Lagrange", cell, 1, shape=(gdim,)))
+    V = ufl.FunctionSpace(mesh, element("DG", cell, 1))
+    P = ufl.FunctionSpace(mesh, element("Lagrange", cell, 1))
+    t = ufl.Coefficient(ufl.FunctionSpace(mesh, element("DG", cell, 0)))
+    phi, v = ufl.Coefficient(P), ufl.TestFunction(P)
+    c = [ufl.Coefficient(V) for _ in IONS]
+    F = ufl.Constant(mesh)
+    n = ufl.FacetNormal(mesh)
+    inlet = [1.0, 0.8, 1.5]
+    sulfate = -sum(z * ck for (_, z, _), ck in zip(IONS, c, strict=True)) / -2
+    inlet_sulfate = -sum(z * g for (_, z, _), g in zip(IONS, inlet, strict=True)) / -2
+
+    def charge(concentrations, balanced):
+        """The charge of diffusion, sum of z D c over the four ions."""
+        total = sum(
+            z * D * ck for (_, z, D), ck in zip(IONS, concentrations, strict=True)
+        )
+        return total - 2 * SULFATE * balanced
+
+    tp, tm = t("+"), t("-")
+    average = tp * tm * (ufl.grad(v)("+") + ufl.grad(v)("-")) / (tp + tm)
+    jump = charge(c, sulfate)("+") - charge(c, sulfate)("-")
+    residual = -F * jump * ufl.dot(average, n("+")) * ufl.dS
+    difference = charge(c, sulfate) - charge(inlet, inlet_sulfate)
+    residual -= F * t * difference * ufl.dot(ufl.grad(v), n) * ufl.ds(1)
+    residual += ufl.inner(ufl.grad(phi), ufl.grad(v)) * ufl.dx
+    names = {f"c_{name}": ck for (name, _, _), ck in zip(IONS, c, strict=True)}
+    plain = UFLResidual(
+        "plain",
+        residual,
+        phi,
+        names={DOMAIN: mesh, "phi": phi, "F": F, "t": t, **names},
+        markers={"ds": SIDES},
+    )
+
+    domain = Domain(DOMAIN, cell)
+    potential = Field("phi", domain, ("Lagrange", 1))
+    fields = [Field(f"c_{name}", domain, ("DG", 1)) for name, _, _ in IONS]
+    ions = [
+        Ion(name, z, D, field) for (name, z, D), field in zip(IONS, fields, strict=True)
+    ]
+    electrolyte = Electrolyte("e", domain, [*ions, Ion("SO4", -2, SULFATE)])
+    regions = create_model_regions(domain)
+    values = {name: g for (name, _, _), g in zip(IONS, inlet, strict=True)}
+    transport = domain.piecewise({r.markers: r.transport for r in regions}, cover=True)
+    charge = electrolyte.diffusion_charge()
+    model = (
+        InteriorSymmetry(
+            "charge_facets",
+            potential,
+            transport,
+            diffusivity_weight(transport),
+            quantity=charge,
+        )
+        + NitscheSymmetry(
+            "charge_inlet",
+            potential,
+            transport,
+            electrolyte.diffusion_charge(values),
+            ("Left",),
+            quantity=charge,
+        )
+        + Diffusion("anchor", potential, 1.0)
+    )
+    xh = ufl.SpatialCoordinate(plain.unknowns[0].domain)
+    y = ufl.SpatialCoordinate(domain)
+    plain_values = {
+        **constants({"F": electrolyte.F.default_si}),
+        "plain.t": create_correction(xh),
+    }
+    model_values = {}
+    for k, (name, _, _) in enumerate(IONS):
+        plain_values[f"plain.c_{name}"] = create_ion_values(xh)[k]
+        model_values[fields[k]] = create_ion_values(y)[k]
+    compare(
+        plain,
+        plain.unknowns,
+        model,
+        [potential],
+        box(cell),
+        [(plain_values, model_values)],
+    )
+
+
+@pytest.mark.parametrize("facets", [True, False])
+def test_charge_is_the_charge_weighted_sum_of_the_species(facets, box):
+    """The charge equation of ions of degree one is their equations times z F.
+
+    - With the symmetry terms of the charge of diffusion, the sum holds, as
+      for continuous ions.
+    - Without them, it does not.
+    - The test function is continuous, and there is no flow.
+    """
+    domain = Domain(DOMAIN, "triangle")
+    regions = create_model_regions(domain)
+    potential = Field("phi", domain, ("Lagrange", 1))
+    test = Field("test", domain, ("Lagrange", 1))
+    all_ions = (*IONS, ("SO4", -2, SULFATE))
+    fields = [Field(f"c_{name}", domain, ("DG", 1)) for name, _, _ in all_ions]
+    ions = [
+        Ion(name, z, D, field)
+        for (name, z, D), field in zip(all_ions, fields, strict=True)
+    ]
+    electrolyte = Electrolyte("e", domain, ions)
+    charge: Residual = ElectrolyteConduction(
+        "charge", potential, electrolyte, regions[0]
+    )
+    charge += ElectrolyteConduction("charge_free", potential, electrolyte, regions[1])
+    if facets:
+        transport = domain.piecewise(
+            {r.markers: r.transport for r in regions}, cover=True
+        )
+        charge += InteriorSymmetry(
+            "charge_facets",
+            potential,
+            transport,
+            diffusivity_weight(transport),
+            quantity=electrolyte.diffusion_charge(),
+        )
+    species = [
+        DiscontinuousNernstPlanck(ion.name, ion, electrolyte, potential, regions, 10.0)
+        for ion in ions
+    ]
+
+    def tested(model: Residual, field: Field) -> ufl.Form:
+        """The residual of a field's equation, with the test function replaced."""
+        return ufl.replace(model.residual(), {field.v: test})
+
+    weighted = sum(
+        ion.charge * electrolyte.F * tested(model, ion.field)
+        for model, ion in zip(species, ions, strict=True)
+    )
+    disc = discretize(
+        [charge, *species, test], DomainMaps({DOMAIN: box("triangle", n=2)})
+    )
+    rng = np.random.default_rng(seed=3 + 100 * disc.comm.rank)
+    for field in (potential, test, *fields):
+        function = disc.function(field)
+        function.x.array[:] = rng.uniform(0.5, 1.5, function.x.array.size)
+        function.x.scatter_forward()
+    expected = disc.assemble_scalar(tested(charge, potential))
+    difference = disc.assemble_scalar(tested(charge, potential) - weighted)
+    if facets:
+        assert abs(difference) < 1e-10 * abs(expected)
+    else:
+        assert abs(difference) > 1e-6 * abs(expected)

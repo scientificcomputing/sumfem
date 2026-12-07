@@ -101,13 +101,13 @@ class Electrolyte:
 
        \begin{aligned}
          \mathbf{i}_l &= F \sum_k z_k \mathbf{N}_k \\
-           &= -\kappa \nabla \phi - F \sum_k z_k t D_k \nabla c_k, \\
-         \kappa &= \frac{F^2}{R T} \sum_k z_k^2 t D_k c_k,
+           &= -\kappa \nabla \phi - F \sum_k z_k f D_k \nabla c_k, \\
+         \kappa &= \frac{F^2}{R T} \sum_k z_k^2 f D_k c_k,
        \end{aligned}
 
     with the electrolyte potential :math:`\phi`, the ionic
     :meth:`conductivity` :math:`\kappa`, the current of diffusion,
-    :meth:`diffusion_current`, and a correction :math:`t` of every
+    :meth:`diffusion_current`, and a correction factor :math:`f` of every
     diffusivity, e.g. Bruggeman's in a porous electrode. The first equality
     defines the current as the charge that the ions carry. Inserting the
     Nernst-Planck fluxes gives the second, as advection carries no charge by
@@ -371,7 +371,7 @@ class Electrolyte:
         r"""The ionic conductivity :math:`\kappa` of :eq:`electrolyte-current`.
 
         Args:
-            correction: The correction :math:`t` of every diffusivity, e.g.
+            correction: The correction factor :math:`f` of every diffusivity, e.g.
                 Bruggeman's in a porous electrode.
         """
         total = sum(
@@ -427,8 +427,8 @@ class Electrolyte:
     ) -> ufl.core.expr.Expr:
         r"""The charge of diffusion, :math:`q = F \sum_k z_k D_k c_k`.
 
-        Its gradient, times the correction :math:`t`, is the current of
-        diffusion where :math:`t` is constant, see :meth:`diffusion_current`.
+        Its gradient, times the correction factor :math:`f`, is the current of
+        diffusion where :math:`f` is constant, see :meth:`diffusion_current`.
 
         Args:
             values: Concentrations of the transported ions, by name, in place
@@ -467,7 +467,7 @@ class Electrolyte:
         correction: ufl.core.expr.Expr | float = 1.0,
         gradients: typing.Mapping[str, ufl.core.expr.Expr] | None = None,
     ) -> ufl.core.expr.Expr:
-        r"""The current of diffusion, :math:`F \sum_k z_k t D_k \nabla c_k`.
+        r"""The current of diffusion, :math:`F \sum_k z_k f D_k \nabla c_k`.
 
         It is the current of :eq:`electrolyte-current` without migration.
 
