@@ -1,12 +1,13 @@
 """Specification of finite elements for fields and known coefficients."""
 
 import basix.ufl
+import ufl
 from ufl.finiteelement import AbstractFiniteElement
 
 from ..error_handling import ComponentError
 from .domains import Domain
 
-__all__ = ["ElementSpec", "as_element"]
+__all__ = ["ElementSpec", "as_element", "check_discontinuous"]
 
 ElementSpec = AbstractFiniteElement | str | tuple
 """An element given either as a Basix/UFL element, or as a tuple
@@ -47,3 +48,48 @@ def as_element(spec: ElementSpec, domain: Domain) -> AbstractFiniteElement:
         raise TypeError(f"Element {spec!r} needs a degree.")
     # Without a shape, so that vector-valued families such as RT stay unblocked
     return basix.ufl.element(family, cell_type, degree, shape=shape or None)
+
+
+def check_discontinuous(
+    coefficient: ufl.Coefficient,
+    what: str,
+    min_degree: int = 0,
+    max_degree: int | None = None,
+) -> None:
+    """Check that a coefficient has a discontinuous element of a given degree.
+
+    The facet terms of discontinuous Galerkin and finite volume methods need
+    a field without continuity between the cells, and often a degree: a
+    two-point flux needs degree zero, and an interior penalty degree one or
+    higher, whose consistency terms need a gradient in each cell.
+
+    Args:
+        coefficient: The coefficient, e.g. a field given to a model.
+        what: What the coefficient is, for the error message.
+        min_degree: The lowest degree allowed.
+        max_degree: The highest degree allowed. ``None`` for no bound.
+
+    Raises:
+        ComponentError: If the element is continuous, or of another degree.
+
+    Example:
+        The concentration of a finite volume scheme, piecewise constant::
+
+            check_discontinuous(c, "The concentration", max_degree=0)
+    """
+    element = coefficient.ufl_element()
+    # Only Basix elements say whether they are discontinuous
+    discontinuous = getattr(element, "discontinuous", False)
+    degree = element.embedded_superdegree
+    too_high = max_degree is not None and degree > max_degree
+    if discontinuous and degree >= min_degree and not too_high:
+        return
+    if max_degree is None:
+        degrees = f"{min_degree} or higher"
+    elif max_degree == min_degree:
+        degrees = f"{min_degree}"
+    else:
+        degrees = f"{min_degree} to {max_degree}"
+    raise ComponentError(
+        f"{what} needs a discontinuous element of degree {degrees}, got {element}."
+    )

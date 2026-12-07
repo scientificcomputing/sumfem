@@ -49,6 +49,8 @@
 .. autofunction:: as_expr
 
 .. autofunction:: value_at_defaults
+
+.. autofunction:: check_discontinuous
 ```
 
 ## Components

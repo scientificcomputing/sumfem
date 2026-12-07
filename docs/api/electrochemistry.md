@@ -23,6 +23,8 @@
 
 .. autofunction:: check_balance
 
+.. autofunction:: check_transported
+
 .. autofunction:: complete_by_electroneutrality
 ```
 
