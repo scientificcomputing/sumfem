@@ -123,6 +123,9 @@ class Discretization:
     """Discrete counterparts by the id of their symbolic object, which is
     kept alive here."""
 
+    _checked_coverings: set[tuple[Domain, tuple[tuple[str, ...], ...]]]
+    """Regions that must cover their domain, checked on its mesh."""
+
     def __init__(
         self,
         maps: DomainMaps,
@@ -144,6 +147,7 @@ class Discretization:
         self._functions = {}
         self._unset = set()
         self._counterparts = {}
+        self._checked_coverings = set()
 
     def add(self, *components: Declarable) -> None:
         """Declare components, creating the submeshes and functions they need.
@@ -313,7 +317,53 @@ class Discretization:
         cells = np.concatenate([marked.entities(tdim, m) for m in indicator.markers])
         function.x.array[space.dofmap.list[cells, 0]] = 1.0
         function.x.scatter_forward()
+        for regions in domain.coverings:
+            if indicator.markers in regions:
+                self._check_covering(domain, regions)
         return function
+
+    def _check_covering(
+        self, domain: Domain, regions: tuple[tuple[str, ...], ...]
+    ) -> None:
+        """Check that regions cover every cell of the mesh of a domain once.
+
+        See the argument ``cover`` of
+        :meth:`~sumfem.symbolic.domains.Domain.piecewise`. Each set of
+        regions is checked once per discretization.
+
+        Args:
+            domain: The domain.
+            regions: The regions, each a tuple of cell markers.
+
+        Raises:
+            ValueError: For cells, on any process, in no region or in
+                several.
+            KeyError: If the mesh lacks one of the markers.
+        """
+        if (domain, regions) in self._checked_coverings:
+            return
+        marked = self.maps.mesh_data(domain)
+        tdim = marked.mesh.topology.dim
+        owned = marked.mesh.topology.index_map(tdim).size_local
+        count = np.zeros(owned, dtype=np.int64)
+        for markers in regions:
+            cells = np.unique(
+                np.concatenate([marked.entities(tdim, m) for m in markers])
+            )
+            count[cells[cells < owned]] += 1
+        comm = marked.mesh.comm
+        missing = comm.allreduce(int(np.count_nonzero(count == 0)), op=MPI.SUM)
+        repeated = comm.allreduce(int(np.count_nonzero(count > 1)), op=MPI.SUM)
+        if missing or repeated:
+            names = [
+                markers[0] if len(markers) == 1 else markers for markers in regions
+            ]
+            raise ValueError(
+                f"The regions {names} of {domain.name!r} must cover every cell "
+                f"once, but {missing} cells are in none of them and {repeated} "
+                "in several."
+            )
+        self._checked_coverings.add((domain, regions))
 
     def _by_name(
         self, kind: type[Field | Parameter | KnownCoefficient]

@@ -691,6 +691,44 @@ def test_the_centroids_are_the_means_of_the_vertices(cell, box):
     check_centroids(domain, create_distorted_box(box, cell))
 
 
+@pytest.mark.parametrize(
+    "regions, message",
+    [
+        ({"Electrode": 1.0, "Channel": 2.0}, None),
+        ({"Electrode": 1.0}, "[1-9][0-9]* cells are in none of them and 0 in several"),
+        (
+            {"Electrode": 1.0, ("Electrode", "Channel"): 2.0},
+            "0 cells are in none of them and [1-9][0-9]* in several",
+        ),
+    ],
+)
+def test_regions_that_must_cover_the_domain_are_checked_on_its_mesh(regions, message):
+    """The discretization accepts only regions that hold every cell once.
+
+    - The electrode and the channel cover the rectangle, so the check passes.
+    - The electrode alone leaves out the channel's cells.
+    - The electrode and the whole rectangle hold the electrode's cells twice.
+    - Without ``cover``, the discretization does not check the same regions.
+    """
+    domain = Domain("rectangle", "triangle")
+    u = Field("u", domain, ("DG", 0))
+    covering = Source("covering", u, domain.piecewise(regions, cover=True))
+    assert domain.coverings == (
+        tuple((k,) if isinstance(k, str) else k for k in regions),
+    )
+    maps = DomainMaps({domain: create_split_rectangle()})
+    if message is None:
+        discretize([covering], maps)
+        return
+    with pytest.raises(ValueError, match=message):
+        discretize([covering], maps)
+    other = Domain("rectangle", "triangle")
+    uncovered = Source(
+        "partial", Field("u", other, ("DG", 0)), other.piecewise(regions)
+    )
+    discretize([uncovered], DomainMaps({other: create_split_rectangle()}))
+
+
 def test_an_indicator_needs_its_markers_on_the_mesh(square):
     domain = Domain("square", "triangle")
     u = Field("u", domain, ("DG", 0))
