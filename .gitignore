@@ -258,3 +258,6 @@ _build/
 # Editors and OS
 .vscode/
 .DS_Store
+
+# Animations that the demos write when they run
+*.gif

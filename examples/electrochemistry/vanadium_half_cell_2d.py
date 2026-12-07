@@ -78,6 +78,8 @@
 # We import the relevant packages:
 
 # + tags=["hide-input"]
+from pathlib import Path
+
 from mpi4py import MPI
 
 import dolfinx.fem
@@ -91,9 +93,11 @@ import ufl
 from sumfem import discrete, solvers, symbolic
 from sumfem.electrochemistry import (
     FiniteVolumeHalfCell,
+    HalfCell,
     Ion,
     PorousElectrode,
     RedoxCouple,
+    RedoxHalfCell,
 )
 from sumfem.models import BoundaryFlux, Darcy
 from sumfem.plotting import gather_grid
@@ -333,21 +337,30 @@ assert reynolds < 1 and peclet > 1
 # the electrode faster than they diffuse.
 #
 # (vanadium-2d-piecewise-constants)=
-# ## Piecewise constants keep the concentrations free of oscillations
+# ## Piecewise constants keep the concentrations within their bounds
 #
-# Across a cell $K$ of diameter $h_K$, the mesh Péclet number
+# Continuous concentrations overshoot and undershoot at a front that the mesh
+# does not resolve. Such a front forms where electrolyte of one state of
+# charge meets another, e.g. where the reservoir's electrolyte flows into a
+# charged electrode. Two numbers tell whether a cell resolves a front of V²⁺.
+# The first is the mesh Péclet number of a cell $K$ of diameter $h_K$:
 #
 # $$
 # \begin{aligned}
-#   \mathrm{Pe}_K &= \frac{|\mathbf{u}| h_K}{2 D}
+#   \mathrm{Pe}_K &= \frac{|\mathbf{u}| h_K}{2 D}.
 # \end{aligned}
 # $$ (mesh-peclet)
 #
-# of V²⁺ compares the transport by the flow with diffusion. For steady
-# advection and diffusion in one dimension, continuous linear elements are
-# free of oscillations only where $\mathrm{Pe}_K \le 1$
-# {footcite}`BrooksHughes1982`. We evaluate {eq}`mesh-peclet` in each cell,
-# and take its largest value:
+# - The mesh Péclet number compares the transport by the flow across a cell
+#   with diffusion. For steady advection and diffusion in one dimension,
+#   continuous linear elements are free of oscillations only where
+#   $\mathrm{Pe}_K \le 1$ {footcite}`BrooksHughes1982`.
+# - The diffusion length $\sqrt{D \Delta t}$ of a time step $\Delta t$
+#   compares with the size of a cell. Where it is much shorter, a step leaves
+#   a front as a jump across one cell.
+#
+# We evaluate the largest mesh Péclet number of the cells, and the diffusion
+# length of the steps of the test below over the height of a cell:
 
 # +
 cell_space = dolfinx.fem.functionspace(rectangle, ("DG", 0))
@@ -360,17 +373,220 @@ mesh_peclet.interpolate(
     )
 )
 _, largest_peclet = function_range(mesh_peclet)
+flush_step = 10.0
+diffusion_length = np.sqrt(d_V2 * flush_step) / (height / cells[1])
 print(f"Largest mesh Peclet number of V2+: {largest_peclet:.3g}")
-assert 0.5 < largest_peclet < 1
+print(f"Diffusion length of a step over the cell height: {diffusion_length:.3g}")
+assert largest_peclet < 1 and diffusion_length < 0.5
 # -
 
-# The largest mesh Péclet number lies just below one. A faster flow or a
-# coarser mesh would exceed one, as the mesh of {doc}`vanadium_half_cell_3d`
-# does. A linear scheme of higher order cannot remove the oscillations.
-# Godunov's theorem {footcite}`Godunov1959` states why: a linear scheme for
-# advection that creates no new extrema is at most first-order accurate. We
-# therefore accept first order, and use the piecewise constant concentrations
-# of {py:class}`~sumfem.electrochemistry.FiniteVolumeHalfCell`:
+# The mesh Péclet number stays below one, so the flow alone does not steepen
+# a front beyond what a cell can represent. In one step, however, diffusion
+# spreads a front over only a fraction of a cell. After a step, the front is
+# therefore still a jump across one cell. We test both discretizations at
+# such a front. The helper `flush` starts a half-cell at a lower state of
+# charge than the reservoir, and lets the reservoir's electrolyte flow in at
+# rest. After each step, it records the extremes of the V²⁺ concentration and
+# gathers its values for an animation:
+
+
+# +
+def flush(
+    cls: type[HalfCell],
+    state_of_charge: float,
+    steps: int,
+    dt: float,
+    **options,
+) -> tuple[float, float, list[tuple[float, pyvista.UnstructuredGrid | None]]]:
+    """Let the reservoir's electrolyte flow into a half-cell at rest.
+
+    Args:
+        cls: The class of the half-cell.
+        state_of_charge: The uniform state of charge at the start.
+        steps: The number of time steps.
+        dt: The time step, in seconds.
+        options: More arguments of the half-cell.
+
+    Returns:
+        The smallest and the largest V2+ concentration over the steps, in
+        mol/m^3, and the time and the grid of the V2+ concentration after
+        each step, the grids on the first process only.
+    """
+    flushed = cls(
+        domain,
+        ions,
+        reservoir,
+        couple,
+        electrode,
+        velocity=darcy.superficial_velocity,
+        outlet=("Outlet",),
+        proton_flux=True,
+        density=density,
+        viscosity=viscosity,
+        **options,
+    )
+    conditions = flushed.inlet_conditions("Inlet") if cls is RedoxHalfCell else []
+    flushed_disc = discrete.discretize(
+        [flow_system, outlet, flushed.model, *conditions],
+        discrete.DomainMaps({domain: marked}),
+        max_quadrature_degree=4,
+    )
+    solvers.Solver(flushed_disc[flow_system], [outlet]).solve()
+    flushed.initialize(flushed_disc)
+    vanadium = sum(flushed.reservoir_concentration(ion) for ion in ("V2", "V3"))
+    c = {
+        ion: flushed_disc.function(flushed.concentrations[ion]) for ion in ("V2", "V3")
+    }
+    c["V2"].x.array[:] = state_of_charge * vanadium
+    c["V3"].x.array[:] = (1 - state_of_charge) * vanadium
+    flushed_disc.set({flushed.current: 0.0})
+    simulation = solvers.Simulation(
+        flushed_disc,
+        flushed.model,
+        conditions,
+        clock=symbolic.Clock(domain, dt=dt),
+        scheme=solvers.BDF(1),
+        petsc_options={"snes_linesearch_type": "bt", "snes_max_it": 100},
+        factorize_equations=True,
+        time_scale=dt,
+    )
+    ranges: list[tuple[float, float]] = []
+    frames: list[tuple[float, pyvista.UnstructuredGrid | None]] = []
+
+    def record(t: float, step: int) -> None:
+        """Record the extremes and the grid of V2+ after a step.
+
+        Args:
+            t: The time after the step, in seconds.
+            step: The number of the step.
+        """
+        ranges.append(function_range(c["V2"]))
+        frames.append((t, gather_grid(c["V2"], name="c_V2")))
+
+    simulation.run(num_steps=steps, callback=record)
+    lows, highs = zip(*ranges, strict=True)
+    return min(lows), max(highs), frames
+
+
+# -
+
+# The V²⁺ concentration must stay between its value at the start and the
+# reservoir's. We flush both half-cells, and measure how far each leaves these
+# bounds, relative to the jump between them:
+
+# +
+flush_charge = 0.25
+upper = cell.reservoir_concentration("V2")
+lower = flush_charge * (upper + cell.reservoir_concentration("V3"))
+flush_frames = {}
+excursion = {}
+for label, cls in (
+    ("continuous", RedoxHalfCell),
+    ("piecewise constant", FiniteVolumeHalfCell),
+):
+    options = {} if cls is RedoxHalfCell else {"inlet": ("Inlet",)}
+    low, high, flush_frames[label] = flush(
+        cls, flush_charge, steps=12, dt=flush_step, **options
+    )
+    excursion[label] = max(lower - low, high - upper) / (upper - lower)
+    print(f"Largest excursion of {label} V2+, over the jump: {excursion[label]:.3g}")
+assert excursion["continuous"] > 0.1 and excursion["piecewise constant"] < 0.01
+# -
+
+# The continuous concentrations undershoot by a large part of the jump, the
+# piecewise constants by a small fraction of it. We animate the V²⁺
+# concentration of both near the inlet, one frame per step. The concentration
+# barely varies across the width of the electrode, so we raise each surface by
+# its excess over the start, and view it from the side. A grey plane marks the
+# start. Values further below it than `tolerance` times the jump are red:
+
+
+# +
+def create_relief(
+    grid: pyvista.UnstructuredGrid,
+    bounds: tuple[float, float],
+    relief: float,
+    region: float,
+) -> pyvista.UnstructuredGrid:
+    """Create a surface of V2+ near the inlet, raised by its excess over the start.
+
+    Args:
+        grid: The V2+ concentration, as point or cell data, in metres.
+        bounds: The V2+ concentrations at the start and in the reservoir.
+        relief: The height of the jump from the start to the reservoir, in
+            millimetres.
+        region: The distance from the inlet that the surface covers, in
+            millimetres.
+
+    Returns:
+        The surface in millimetres, coloured by the concentration.
+    """
+    grid = grid.copy()
+    grid.points[:] *= 1e3
+    if "c_V2" in grid.cell_data:
+        # Each cell keeps its constant value, rather than the mean of its
+        # neighbours at shared points
+        grid = grid.separate_cells().cell_data_to_point_data()
+    grid = grid.clip(normal="y", origin=(0.0, region, 0.0))
+    start, reservoir = bounds
+    grid["height"] = relief * (grid["c_V2"] - start) / (reservoir - start)
+    return grid.warp_by_scalar("height", normal=(0.0, 0.0, 1.0))
+
+
+# -
+
+# + tags=["hide-input"]
+tolerance, relief, region = 0.01, 1.0, 1.0
+if MPI.COMM_WORLD.rank == 0:
+    plotter = pyvista.Plotter(shape=(1, 2), off_screen=True, window_size=[1000, 450])
+    plotter.open_gif(Path("vanadium_half_cell_2d.gif"), fps=3)
+    for step in range(len(flush_frames["continuous"])):
+        plotter.clear()
+        for column, (label, frames) in enumerate(flush_frames.items()):
+            t, grid = frames[step]
+            surface = create_relief(grid, (lower, upper), relief, region)
+            x0, x1, y0, y1, _, _ = surface.bounds
+            plotter.subplot(0, column)
+            plotter.add_text(f"{label}, t = {t:.0f} s", font_size=10)
+            plotter.add_mesh(
+                surface,
+                scalars="c_V2",
+                clim=[lower - tolerance * (upper - lower), upper],
+                below_color="red",
+                show_scalar_bar=column == 1,
+                scalar_bar_args={
+                    "title": "V2+ (mol/m3)",
+                    "vertical": True,
+                    "position_x": 0.8,
+                    "position_y": 0.1,
+                },
+            )
+            start = pyvista.Plane(
+                center=((x0 + x1) / 2, (y0 + y1) / 2, 0.0),
+                direction=(0.0, 0.0, 1.0),
+                i_size=x1 - x0,
+                j_size=y1 - y0,
+            )
+            plotter.add_mesh(start, color="grey", opacity=0.6)
+            # The same frame in both views, from below the start to the reservoir
+            frame = pyvista.Box((x0, x1, y0, y1, -0.5 * relief, relief))
+            plotter.add_mesh(frame.outline(), color="lightgrey")
+            plotter.view_yz()
+            plotter.camera.Elevation(20)
+            plotter.camera.Azimuth(-20)
+            plotter.enable_parallel_projection()
+            plotter.reset_camera()
+        plotter.write_frame()
+    plotter.close()
+# -
+
+# <img src="./vanadium_half_cell_2d.gif" alt="V2+ during the flush" width="800px">
+#
+# A linear scheme of higher order cannot keep the concentrations within their
+# bounds. Godunov's theorem {footcite}`Godunov1959` states why: a linear
+# scheme for advection that creates no new extrema is at most first-order
+# accurate. We therefore accept first order, and use the piecewise constant
+# concentrations of {py:class}`~sumfem.electrochemistry.FiniteVolumeHalfCell`:
 #
 # - The upwind flux of the drift creates no new extrema.
 # - Each ion is conserved in every cell.
