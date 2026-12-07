@@ -399,6 +399,8 @@ class FullCell:
             phi_l=self._phi_l,
             fields=fields,
             electrolyte_name=f"{side}_electrolyte",
+            potential_degree=element[1],
+            concentration_degree=element[1],
         )
 
     def _create_models(self) -> list[Residual]:

@@ -151,7 +151,7 @@ class Electrolyte:
        abundant ion of the supporting electrolyte, e.g. sulfate in a vanadium
        electrolyte, and never an ion of a reaction. Check its minimum, e.g.
        with
-       :meth:`~sumfem.electrochemistry.RedoxHalfCell.minimum_balanced_concentration`.
+       :meth:`~sumfem.electrochemistry.HalfCell.minimum_balanced_concentration`.
 
     Without ions, the electrolyte has a uniform composition, and only
     provides the constants, the temperature and the properties of the

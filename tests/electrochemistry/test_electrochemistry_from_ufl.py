@@ -195,9 +195,9 @@ def test_conduction_and_transport_in_a_porous_region(cell, box, compare):
     electrolyte = Electrolyte("e", domain, ions)
     region = PorousElectrode("el", domain, ("LeftHalf",), porosity=0.8).region
     model = ElectrolyteConduction("charge", potential, electrolyte, region)
-    model += NernstPlanck("V2", ions[0], electrolyte, potential, region, velocity=u)
+    model += NernstPlanck("V2", ions[0], electrolyte, potential, (region,), velocity=u)
     for ion in ions[1:3]:
-        model += NernstPlanck(ion.name, ion, electrolyte, potential, region)
+        model += NernstPlanck(ion.name, ion, electrolyte, potential, (region,))
 
     values = {
         "F": electrolyte.F.default_si,

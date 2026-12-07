@@ -1,14 +1,19 @@
 """Half-cells of a redox flow battery.
 
-:class:`RedoxHalfCell` is a half-cell of any redox couple of dissolved ions,
-negative or positive: a porous electrode, optionally beside free channels,
-filled with an electrolyte that flows from a reservoir, with charge
-conservation in the solid and the electrolyte, transport of every ion, and
-Butler-Volmer kinetics of the couple at the fibres.
+A half-cell is a porous electrode filled with an electrolyte that flows
+from a reservoir. The model conserves charge in the solid and the
+electrolyte, transports every ion, and reacts any redox couple of dissolved
+ions at the fibres by Butler-Volmer kinetics. The half-cell is negative or
+positive.
+
+- :class:`HalfCell`, an abstract class, holds the model.
+- :class:`RedoxHalfCell` discretizes the concentrations by continuous
+  Lagrange elements.
 """
 
 from __future__ import annotations
 
+import abc
 import dataclasses
 import math
 import types
@@ -34,27 +39,31 @@ from sumfem.symbolic import (
     ResidualSum,
     expression_or_parameter,
 )
+from sumfem.symbolic.elements import ElementSpec
 from sumfem.symbolic.si import CONCENTRATION
 
 from ..materials import Electrolyte, Ion, PorousElectrode, RedoxCouple, Region
 from ..models import (
     ButlerVolmer,
     ElectrolyteConduction,
+    IonTransport,
     MassTransferButlerVolmer,
     NernstPlanck,
     PistonVelocityButlerVolmer,
     TransientNernstPlanck,
 )
 
-__all__ = ["RedoxHalfCell"]
+__all__ = ["HalfCell", "RedoxHalfCell"]
 
 
-class RedoxHalfCell:
-    r"""A half-cell of a redox flow battery, of a couple of dissolved ions.
+class HalfCell(abc.ABC):
+    r"""The model that every half-cell of a redox flow battery shares.
 
-    The macro-homogeneous porous-electrode model of RFBniCS, `Aghabarari et
-    al., 2026 <https://arxiv.org/abs/2610.01840>`_, Section II, for any
-    couple, electrolyte and sign of the half-cell.
+    The model is the macro-homogeneous porous-electrode model of RFBniCS,
+    `Aghabarari et al., 2026 <https://arxiv.org/abs/2610.01840>`_, Section
+    II. The model holds for any couple of dissolved ions, any electrolyte
+    and either sign of the half-cell. The subclasses differ only in how they
+    discretize the concentrations.
 
     The unknowns are the potential :math:`\phi_s` of the solid and
     :math:`\phi_l` of the electrolyte, and the concentration :math:`c_k` of
@@ -139,16 +148,24 @@ class RedoxHalfCell:
       :eq:`redox-half-cell-boundary`, :class:`~sumfem.models.BoundaryFlux`;
     - for the electrode's pores and, with a suffix ``"_channels"``, the free
       channels: the charge in the electrolyte,
-      :class:`~sumfem.electrochemistry.ElectrolyteConduction`, and the
-      balance :eq:`nernst-planck-balance` of every ion,
-      :class:`~sumfem.electrochemistry.TransientNernstPlanck`, named
-      ``"<name>_<ion>"``, whose summands are ``"<name>_<ion>_storage"`` and
-      ``"<name>_<ion>_transport"``;
+      :class:`~sumfem.electrochemistry.ElectrolyteConduction`;
+    - the balance :eq:`nernst-planck-balance` of every ion,
+      :class:`~sumfem.electrochemistry.TransientNernstPlanck`, which adds
+      the storage to the transport of the subclass;
     - with an outlet, ``"<name>_outflow_<ion>"``: the outlet condition,
       :class:`~sumfem.models.Outflow`;
     - with a proton flux, ``"<name>_proton_flux"``: the proton condition at
       the membrane, a :class:`~sumfem.models.BoundaryFlux` of the ion
       ``"H"``.
+
+    The potentials are continuous Lagrange elements in every subclass. Each
+    subclass chooses two things:
+
+    - the element of the concentrations;
+    - the transport of each ion, an
+      :class:`~sumfem.electrochemistry.IonTransport`.
+
+    Every subclass takes the arguments below.
 
     Args:
         domain: The domain of the cell.
@@ -167,7 +184,8 @@ class RedoxHalfCell:
             ``"<name>.cathodic_transfer"`` :math:`\alpha_c`.
         electrode: The porous electrode: :math:`\varepsilon`, :math:`a` and
             :math:`\sigma`.
-        channels: Cell markers of free channels. Empty for none.
+        channels: Cell markers of free channels, open flow channels
+            without fibres. Empty for none.
         velocity: The superficial velocity :math:`\mathbf{u}`, or ``None``
             without flow.
         mass_transfer: Limit the kinetics by mass transfer to the fibres,
@@ -194,7 +212,7 @@ class RedoxHalfCell:
         temperature: The temperature of the electrolyte, an expression, e.g.
             the field of a heat equation, or the default of its parameter, in
             K, see :class:`~sumfem.electrochemistry.Electrolyte`.
-        degree: Degree of the Lagrange elements of the unknowns.
+        potential_degree: Degree of the Lagrange elements of the potentials.
         name: Prefix of the cell's own parameters, ``"<name>.<parameter>"``,
             and of the names of its models, ``"<name>_<model>"``. The
             current density :math:`j` is the parameter ``"<name>.current"``,
@@ -305,7 +323,7 @@ class RedoxHalfCell:
         density: ExpressionOrDefault = 1399.8,
         viscosity: ExpressionOrDefault = 6.963e-3,
         temperature: ExpressionOrDefault = 298.15,
-        degree: int = 1,
+        potential_degree: int = 1,
         name: str = "cell",
         phi_s: Field | None = None,
         phi_l: Field | None = None,
@@ -339,7 +357,7 @@ class RedoxHalfCell:
             regions.append(("_channels", Region(tuple(channels))))
         self._regions = tuple(regions)
 
-        self._create_fields(ions, reservoir, degree, phi_s, phi_l, fields)
+        self._create_fields(ions, reservoir, potential_degree, phi_s, phi_l, fields)
         self._electrolyte = self._create_electrolyte(
             ions, electrolyte_name, density, viscosity, temperature
         )
@@ -354,7 +372,7 @@ class RedoxHalfCell:
         self,
         ions: typing.Sequence[Ion],
         reservoir: typing.Mapping[str, float | sympy.Expr],
-        degree: int,
+        potential_degree: int,
         phi_s: Field | None,
         phi_l: Field | None,
         fields: typing.Mapping[str, Field] | None,
@@ -369,14 +387,17 @@ class RedoxHalfCell:
             reservoir: The reservoir concentrations. Their ions are the
                 transported ones, each with a field; the one ion without
                 follows from electroneutrality.
-            degree: Degree of the Lagrange elements of new fields.
+            potential_degree: Degree of the Lagrange elements of new
+                potentials. New concentrations take the element that
+                :meth:`_concentration_element` returns.
             phi_s: The potential of the solid, or ``None`` to create it.
             phi_l: The potential of the electrolyte, or ``None`` to create it.
             fields: Existing concentration fields, by ion name, used as
                 given.
         """
         domain = self._domain
-        element = ("Lagrange", degree)
+        element = ("Lagrange", potential_degree)
+        species = self._concentration_element()
         existing = dict(fields or {})
         self._phi_s = phi_s or Field("phi_s", domain, element, unit=syu.volt)
         self._phi_l = phi_l or Field("phi_l", domain, element, unit=syu.volt)
@@ -384,7 +405,7 @@ class RedoxHalfCell:
             {
                 ion.name: existing.get(ion.name)
                 or Field(
-                    f"c_{ion.name}", domain, element, unit=CONCENTRATION, scale=1e3
+                    f"c_{ion.name}", domain, species, unit=CONCENTRATION, scale=1e3
                 )
                 for ion in ions
                 if ion.name in reservoir
@@ -611,24 +632,17 @@ class RedoxHalfCell:
                     f"{name}_membrane_current", self._phi_l, -inflow, self._membrane
                 )
             )
-        # Every region filled with electrolyte conserves charge, and stores
-        # and transports every ion, with the porosity of the region
+        # Every region filled with electrolyte conserves charge
         for suffix, region in self._regions:
             models.append(
                 ElectrolyteConduction(
                     f"{name}_electrolyte{suffix}", self._phi_l, e, region
                 )
             )
-            for ion in self._concentrations:
-                transport = NernstPlanck(
-                    f"{name}_{ion}{suffix}_transport",
-                    e[ion],
-                    e,
-                    self._phi_l,
-                    region,
-                    velocity,
-                )
-                models.append(TransientNernstPlanck(f"{name}_{ion}{suffix}", transport))
+        # Every ion is stored, with the porosity of each region, and
+        # transported as the subclass discretizes it
+        for balance, transport in self._create_transports(velocity).items():
+            models.append(TransientNernstPlanck(balance, transport))
         # The ions that the flow carries out of the cell
         if outlet:
             assert velocity is not None
@@ -647,6 +661,31 @@ class RedoxHalfCell:
                 )
             )
         return models
+
+    @abc.abstractmethod
+    def _concentration_element(self) -> ElementSpec:
+        """Return the element of the concentrations that the cell creates.
+
+        Returns:
+            The element of every new concentration field.
+        """
+
+    @abc.abstractmethod
+    def _create_transports(
+        self, velocity: ufl.core.expr.Expr | None
+    ) -> dict[str, IonTransport]:
+        """Create the transport of every transported ion.
+
+        The cell wraps each transport in a
+        :class:`~sumfem.electrochemistry.TransientNernstPlanck`, which adds
+        the storage. The key of the transport names that balance.
+
+        Args:
+            velocity: The superficial velocity, or ``None`` without flow.
+
+        Returns:
+            The transport models, by the name of their balance.
+        """
 
     def _create_functionals(self) -> types.MappingProxyType[str, ufl.Form]:
         """Create the integrals of the voltage, the potentials and the state
@@ -749,13 +788,6 @@ class RedoxHalfCell:
     def area_ratio(self) -> Parameter:
         """Ratio of the membrane area to the current collector area."""
         return self._area_ratio
-
-    def inlet_conditions(self, markers: str | tuple[str, ...]) -> list[DirichletBC]:
-        """The reservoir concentration of every transported ion on some facets."""
-        return [
-            DirichletBC(c, markers, self._inlet[ion])
-            for ion, c in self._concentrations.items()
-        ]
 
     def reservoir_concentration(self, ion: str) -> float:
         """The reservoir concentration of a transported ion, as given.
@@ -894,6 +926,101 @@ class RedoxHalfCell:
         c_red = self._concentrations[self._couple.reduced]
         c_ox = self._concentrations[self._couple.oxidized]
         return c_red / (c_red + c_ox + self._electrolyte.floor)
+
+
+class RedoxHalfCell(HalfCell):
+    r"""A half-cell with continuous concentrations.
+
+    The concentrations are Lagrange elements of degree one or higher. One
+    :class:`~sumfem.electrochemistry.NernstPlanck` transports each ion
+    through the electrode and the free channels. The balance of an ion,
+    ``"<name>_<ion>"``, sums two kinds of models:
+
+    - ``"<name>_<ion>_transport"``: the transport;
+    - ``"<name>_<ion>_storage"``: the storage, or with free channels
+      ``"<name>_<ion>_storage_<markers>"`` in each region, see
+      :class:`~sumfem.electrochemistry.TransientNernstPlanck`.
+
+    At an inlet, Dirichlet conditions fix the concentrations at their
+    reservoir values, see :meth:`inlet_conditions`.
+
+    Args:
+        domain: The domain of the cell.
+        ions: The ions of the electrolyte, see :class:`HalfCell`.
+        reservoir: The reservoir concentrations, see :class:`HalfCell`.
+        couple: The redox couple, see :class:`HalfCell`.
+        electrode: The porous electrode, see :class:`HalfCell`.
+        concentration_degree: Degree of the Lagrange elements of the
+            concentrations, one or higher.
+        options: The other arguments of :class:`HalfCell`.
+
+    Raises:
+        ValueError: For a degree below one, or as :class:`HalfCell`.
+    """
+
+    _concentration_degree: int
+    """Degree of the Lagrange elements of the concentrations."""
+
+    def __init__(
+        self,
+        domain: Domain,
+        ions: typing.Sequence[Ion],
+        reservoir: typing.Mapping[str, float | sympy.Expr],
+        couple: RedoxCouple,
+        electrode: PorousElectrode,
+        *,
+        concentration_degree: int = 1,
+        **options: typing.Any,
+    ):
+        if concentration_degree < 1:
+            raise ValueError(
+                "Continuous concentrations need a degree of one or higher, "
+                f"got {concentration_degree}."
+            )
+        self._concentration_degree = concentration_degree
+        super().__init__(domain, ions, reservoir, couple, electrode, **options)
+
+    def _concentration_element(self) -> ElementSpec:
+        """Return the Lagrange element of the concentration degree.
+
+        Returns:
+            The element ``("Lagrange", concentration_degree)``.
+        """
+        return ("Lagrange", self._concentration_degree)
+
+    def _create_transports(
+        self, velocity: ufl.core.expr.Expr | None
+    ) -> dict[str, IonTransport]:
+        """Create a Nernst-Planck transport of every ion over all regions.
+
+        Args:
+            velocity: The superficial velocity, or ``None`` without flow.
+
+        Returns:
+            The transport models, by the name of their balance.
+        """
+        name, e = self._name, self._electrolyte
+        regions = tuple(region for _, region in self._regions)
+        return {
+            f"{name}_{ion}": NernstPlanck(
+                f"{name}_{ion}_transport", e[ion], e, self._phi_l, regions, velocity
+            )
+            for ion in self._concentrations
+        }
+
+    def inlet_conditions(self, markers: str | tuple[str, ...]) -> list[DirichletBC]:
+        """Fix every concentration at its reservoir value on an inlet.
+
+        Args:
+            markers: The facet markers of the inlet.
+
+        Returns:
+            A Dirichlet condition for each transported ion.
+        """
+        return [
+            DirichletBC(c, markers, self._inlet[ion])
+            for ion, c in self._concentrations.items()
+        ]
 
 
 def _check_reservoir(

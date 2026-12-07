@@ -12,6 +12,7 @@ import sympy.physics.units as syu
 
 from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
+    HalfCell,
     Ion,
     PistonVelocityButlerVolmer,
     PorousElectrode,
@@ -116,8 +117,9 @@ def test_half_cells_have_consistent_units(reference):
     )
     assert_consistent(cell.model)
     names = [m.name for m in cell.model.components]
-    assert "cell_V2_channels_transport" in names
-    assert "cell_H_channels_storage" in names
+    assert "cell_V2_transport" in names
+    assert "cell_H_storage_Electrode" in names
+    assert "cell_H_storage_InletChannel_OutletChannel" in names
     assert "cell_electrolyte_channels" in names
 
 
@@ -146,6 +148,24 @@ def test_half_cell_errors(reference):
         reference.half_cell(domain, mass_transfer=True)
     with pytest.raises(ValueError, match="need a velocity"):
         reference.half_cell(domain, outlet=("Outlet",))
+    with pytest.raises(ValueError, match="degree of one or higher"):
+        reference.half_cell(domain, concentration_degree=0)
+    with pytest.raises(TypeError, match="abstract"):
+        HalfCell(
+            domain,
+            reference.IONS,
+            reference.RESERVOIR,
+            reference.COUPLE,
+            reference.electrode(domain),
+        )
+
+
+def test_concentrations_take_their_own_degree(reference):
+    domain = Domain("cell", "interval")
+    cell = reference.half_cell(domain, potential_degree=1, concentration_degree=2)
+    assert cell.phi_l.ufl_element().embedded_superdegree == 1
+    for c in cell.concentrations.values():
+        assert c.ufl_element().embedded_superdegree == 2
 
 
 def test_the_couple_is_oxidized_or_reduced_on_discharge(reference):

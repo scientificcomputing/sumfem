@@ -52,7 +52,7 @@ class IonTransport(Residual, abc.ABC):
     discontinuous and piecewise constant concentrations are transient alike.
     The subclasses are
 
-    - :class:`NernstPlanck`, for a continuous concentration in one region;
+    - :class:`NernstPlanck`, for a continuous concentration;
     - :class:`DiscontinuousNernstPlanck`, for a discontinuous concentration of
       degree one or higher;
     - :class:`FiniteVolumeNernstPlanck`, for a piecewise constant
@@ -90,24 +90,41 @@ class NernstPlanck(IonTransport):
 
     with the electrolyte potential :math:`\phi`, the superficial velocity
     :math:`\mathbf{u}`, and the effective diffusivity :math:`D_\text{eff} =
-    f D`, the diffusivity :math:`D` times the correction factor :math:`f` of the
-    region, :attr:`~sumfem.electrochemistry.Region.transport`. For transient
-    transport, see :class:`TransientNernstPlanck`, and for discontinuous
-    concentrations, :class:`DiscontinuousNernstPlanck` and
-    :class:`FiniteVolumeNernstPlanck`.
+    f D`. The diffusivity :math:`D` is the ion's. The correction factor
+    :math:`f`, :attr:`~sumfem.electrochemistry.Region.transport`, takes the
+    value of each region in its cells, by
+    :meth:`~sumfem.symbolic.Domain.piecewise`. For transient transport, see
+    :class:`TransientNernstPlanck`, and for discontinuous concentrations,
+    :class:`DiscontinuousNernstPlanck` and :class:`FiniteVolumeNernstPlanck`.
 
     Args:
         name: Name of the model.
         ion: The ion, one of the electrolyte's with a field.
         electrolyte: The electrolyte of the ion.
         potential: The electrolyte potential :math:`\phi`.
-        region: The region filled with electrolyte.
+        regions: The regions filled with electrolyte, without overlap. The
+            model acts in their cells. Defaults to the whole domain.
         velocity: The superficial velocity :math:`\mathbf{u}`. Defaults to
             zero, without advection.
 
     Raises:
         ValueError: If the ion is not in the electrolyte.
         TypeError: If the ion follows from electroneutrality.
+        ComponentError: Without regions, or for the whole domain among
+            other regions.
+
+    Example:
+        The transport of an ion through the pores of an electrode and free
+        channels. Each :class:`~sumfem.electrochemistry.Region` holds the
+        cell markers and the porosity of its cells. A
+        :class:`~sumfem.electrochemistry.PorousElectrode` gives its pores as
+        :attr:`~sumfem.electrochemistry.PorousElectrode.region`::
+
+            pores = Region(("Electrode",), porosity=0.94)
+            channels = Region(("Channels",))
+            transport = NernstPlanck(
+                "V2_transport", ion, electrolyte, phi, (pores, channels)
+            )
     """
 
     _ion: Ion
@@ -119,8 +136,11 @@ class NernstPlanck(IonTransport):
     _potential: Field
     """The electrolyte potential."""
 
-    _region: Region
-    """The region filled with electrolyte."""
+    _regions: tuple[Region, ...]
+    """The regions filled with electrolyte."""
+
+    _diffusivity: ufl.core.expr.Expr
+    """The effective diffusivity, piecewise by region."""
 
     _velocity: ufl.core.expr.Expr
     """The superficial velocity, zero without advection."""
@@ -131,7 +151,7 @@ class NernstPlanck(IonTransport):
         ion: Ion,
         electrolyte: Electrolyte,
         potential: Field,
-        region: Region = Region(),
+        regions: typing.Sequence[Region] = (Region(),),
         velocity: ufl.core.expr.Expr | None = None,
     ):
         super().__init__(name)
@@ -139,7 +159,10 @@ class NernstPlanck(IonTransport):
         self._ion = ion
         self._electrolyte = electrolyte
         self._potential = potential
-        self._region = region
+        self._regions = tuple(regions)
+        self._diffusivity = _create_effective_diffusivity(
+            ion, electrolyte, self._regions, cover=False
+        )
         self._velocity = (
             ufl.zero(potential.domain.geometric_dimension)
             if velocity is None
@@ -153,14 +176,18 @@ class NernstPlanck(IonTransport):
 
     @property
     def regions(self) -> tuple[Region, ...]:
-        """The one region of the model."""
-        return (self._region,)
+        """The regions filled with electrolyte."""
+        return self._regions
+
+    def diffusivity(self) -> ufl.core.expr.Expr:
+        r"""The effective diffusivity :math:`D_\text{eff}`, piecewise by region."""
+        return self._diffusivity
 
     def flux(self) -> ufl.core.expr.Expr:
         r"""The molar flux :math:`\mathbf{N}` of :eq:`nernst-planck-flux`."""
         e, s = self._electrolyte, self._ion
         c = s.field
-        D = self._region.transport * e.diffusivity(s.name)
+        D = self._diffusivity
         migration = D * s.charge * e.F * c / (e.R * e.T) * ufl.grad(self._potential)
         return -D * ufl.grad(c) - migration + self._velocity * c
 
@@ -168,7 +195,7 @@ class NernstPlanck(IonTransport):
         r"""The weak form of the transport.
 
         With the test function :math:`w` of the concentration and the cells
-        :math:`\Omega_m` of the region,
+        :math:`\Omega_m` of the regions,
 
         .. math::
            :label: nernst-planck-weak
@@ -181,28 +208,37 @@ class NernstPlanck(IonTransport):
         conditions and models, e.g. an :class:`~sumfem.models.Outflow`.
 
         Returns:
-            The form over the cells of the region.
+            The form over the cells of the regions.
         """
         c = self._ion.field
-        dx = c.domain.dx(*self._region.markers)
+        # A region without markers is the whole domain, and then the only one
+        if any(not region.markers for region in self._regions):
+            dx = c.domain.dx()
+        else:
+            dx = c.domain.dx(*(m for region in self._regions for m in region.markers))
         return -ufl.inner(self.flux(), ufl.grad(c.v)) * dx
 
 
 def _create_effective_diffusivity(
-    ion: Ion, electrolyte: Electrolyte, regions: typing.Sequence[Region]
+    ion: Ion,
+    electrolyte: Electrolyte,
+    regions: typing.Sequence[Region],
+    cover: bool = True,
 ) -> ufl.core.expr.Expr:
     r"""Create the effective diffusivity of an ion, piecewise over the regions.
 
     Args:
         ion: The ion.
         electrolyte: The electrolyte of the ion.
-        regions: The regions filled with electrolyte, which cover the domain.
+        regions: The regions filled with electrolyte.
+        cover: Whether the regions must cover the domain, as facet terms
+            need the diffusivity in every cell.
 
     Returns:
         :math:`D_\text{eff} = f D`, with the correction factor :math:`f` of each region.
     """
     transport = ion.field.domain.piecewise(
-        {region.markers: region.transport for region in regions}, cover=True
+        {region.markers: region.transport for region in regions}, cover=cover
     )
     return as_expr(transport * electrolyte.diffusivity(ion.name))
 
@@ -334,9 +370,7 @@ class DiscontinuousNernstPlanck(ResidualSum, IonTransport):
     The model sums the terms of the method of `Ern, Stephansen and Zunino
     (2009) <https://doi.org/10.1093/imanum/drm050>`_:
 
-    - ``"<name>_cells_<markers>"``: the terms in the cells of each region, a
-      :class:`NernstPlanck`, named ``"<name>_cells"`` for a region without
-      markers;
+    - ``"<name>_cells"``: the terms in the cells, a :class:`NernstPlanck`;
     - ``"<name>_drift"``: the upwind flux of the drift,
       :class:`~sumfem.models.UpwindFlux`, in conservative form, as the drift of
       migration has divergence;
@@ -418,17 +452,9 @@ class DiscontinuousNernstPlanck(ResidualSum, IonTransport):
         diffusivity = _create_effective_diffusivity(ion, electrolyte, regions)
         drift = _create_drift(ion, electrolyte, potential, diffusivity, velocity)
         c = ion.field
-        cells = [
-            NernstPlanck(
-                "_".join((f"{name}_cells", *region.markers)),
-                ion,
-                electrolyte,
-                potential,
-                region,
-                velocity,
-            )
-            for region in regions
-        ]
+        cells = NernstPlanck(
+            f"{name}_cells", ion, electrolyte, potential, regions, velocity
+        )
         diffusion: list[Residual] = [
             WeightedInteriorPenalty(f"{name}_diffusion", c, diffusivity, penalty)
         ]
@@ -440,7 +466,7 @@ class DiscontinuousNernstPlanck(ResidualSum, IonTransport):
                 )
             )
         facets = _create_drift_models(name, ion, drift, velocity, inlet, value)
-        super().__init__([*cells, *diffusion, facets], name=name)
+        super().__init__([cells, *diffusion, facets], name=name)
         self._ion = ion
         self._regions = tuple(regions)
         self._diffusivity = diffusivity
