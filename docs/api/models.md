@@ -203,9 +203,13 @@
 ```{eval-rst}
 .. autofunction:: apply_coefficient
 
+.. autofunction:: diffusivity_weight
+
 .. autofunction:: facet_size
 
 .. autofunction:: normal_projection
+
+.. autofunction:: restricted
 
 .. autofunction:: tangential_projection
 
