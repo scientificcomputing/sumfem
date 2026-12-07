@@ -23,7 +23,13 @@ import sympy.physics.units as syu
 import ufl
 
 from sumfem.discrete import MeshData
-from sumfem.electrochemistry import Ion, PorousElectrode, RedoxCouple, RedoxHalfCell
+from sumfem.electrochemistry import (
+    HalfCell,
+    Ion,
+    PorousElectrode,
+    RedoxCouple,
+    RedoxHalfCell,
+)
 from sumfem.symbolic import Domain
 
 W = 2.5e-3
@@ -86,13 +92,14 @@ def interval(num_cells: int = 20) -> MeshData:
     )
 
 
-def rectangle(nx: int = 5, ny: int = 8) -> MeshData:
+def rectangle(
+    nx: int = 5,
+    ny: int = 8,
+    cell_type: dolfinx.mesh.CellType = dolfinx.mesh.CellType.quadrilateral,
+) -> MeshData:
     """The 2D example's electrode, with flow from the inlet at the bottom."""
     mesh = dolfinx.mesh.create_rectangle(
-        MPI.COMM_WORLD,
-        np.array([[0.0, 0.0], [W, H]]),
-        [nx, ny],
-        cell_type=dolfinx.mesh.CellType.quadrilateral,
+        MPI.COMM_WORLD, np.array([[0.0, 0.0], [W, H]]), [nx, ny], cell_type=cell_type
     )
     return MeshData.from_locators(
         mesh,
@@ -408,9 +415,11 @@ COUPLE = RedoxCouple(
 """V2+ <-> V3+ + e- of the examples, oxidized on discharge."""
 
 
-def half_cell(domain: Domain, porous=None, couple=None, **kwargs) -> RedoxHalfCell:
+def half_cell(
+    domain: Domain, porous=None, couple=None, cls=RedoxHalfCell, **kwargs
+) -> HalfCell:
     """The negative half-cell of the examples, by default with their couple."""
-    return RedoxHalfCell(
+    return cls(
         domain,
         IONS,
         RESERVOIR,

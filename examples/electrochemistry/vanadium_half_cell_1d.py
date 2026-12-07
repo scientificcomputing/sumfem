@@ -28,29 +28,51 @@
 #
 # ## The mathematical model
 #
-# The porous electrode holds the solid, of potential $\phi_s$, and in its pores
-# of porosity $\varepsilon$ the electrolyte, of potential $\phi_l$, with the
-# ions V²⁺, V³⁺, H⁺ and HSO₄⁻ of concentrations $c_k$, and sulfate SO₄²⁻ by
-# electroneutrality. At the fibres of specific area $a$, the reaction
+# We use the macro-homogeneous porous-electrode model of RFBniCS
+# {footcite}`Aghabarari2026` (Section II), after
+# {footcite}`NewmanTiedemann1975`. Its parameters are those of Table I
+# there, several from {footcite}`MunozPerales2022`.
+#
+# The porous electrode holds two phases:
+#
+# - the solid, a mat of carbon fibres, of potential $\phi_s$;
+# - the electrolyte, which fills the pores of porosity $\varepsilon$, of
+#   potential $\phi_l$.
+#
+# The electrolyte holds the ions V²⁺, V³⁺, H⁺ and HSO₄⁻, each of
+# concentration $c_k$ and charge number $z_k$. The concentration of sulfate,
+# SO₄²⁻, follows from the others by electroneutrality. At the fibres, of
+# specific area $a$, the reaction
 # $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$ carries the current
-# density $i$ from the electrolyte to the solid. Charge is conserved in both
-# phases, and each ion is stored, transported and produced:
+# density $i$ from the electrolyte to the solid.
+#
+# Charge is conserved in both phases, and each ion is stored, transported and
+# produced:
 #
 # $$
 # \begin{aligned}
 #   -\nabla \cdot (\sigma_{\text{eff}} \nabla \phi_s) + a i &= 0, \\
-#   \nabla \cdot i_l - a i &= 0, \\
-#   \varepsilon \frac{\partial c_k}{\partial t} + \nabla \cdot N_k &= s_k,
-#   \\
-#   \sum_k z_k c_k &= 0,
+#   \nabla \cdot \mathbf{i}_l - a i &= 0, \\
+#   \varepsilon \frac{\partial c_k}{\partial t}
+#     + \nabla \cdot \mathbf{N}_k &= s_k, \\
+#   \sum_k z_k c_k &= 0.
 # \end{aligned}
 # $$ (half-cell)
 #
-# with the effective conductivity of the solid $\sigma_{\text{eff}}$, the
-# current density of the electrolyte $i_l$ and the Nernst-Planck fluxes
-# $N_k$, whose diffusivities are corrected for the porosity. The reaction
-# consumes V²⁺ and produces V³⁺, $s_{\mathrm{V^{2+}}} = -a i / F$ and
-# $s_{\mathrm{V^{3+}}} = a i / F$, at the Butler-Volmer current density
+# The terms of {eq}`half-cell` are:
+#
+# - $\sigma_{\text{eff}}$, the effective conductivity of the solid;
+# - $\mathbf{i}_l$, the current density of the electrolyte,
+#   {eq}`electrolyte-current`, which depends on $\phi_l$ through the ionic
+#   conductivity and on the concentrations through their gradients;
+# - $\mathbf{N}_k$, the Nernst-Planck flux of ion $k$,
+#   {eq}`nernst-planck-flux`, whose diffusivity the porosity reduces by
+#   Bruggeman's correction;
+# - $s_k$, the production of ion $k$ by the reaction, with Faraday's
+#   constant $F$: $s_{\mathrm{V^{2+}}} = -a i / F$,
+#   $s_{\mathrm{V^{3+}}} = a i / F$, and zero for the other ions.
+#
+# The reaction proceeds at the Butler-Volmer current density
 #
 # $$
 # \begin{aligned}
@@ -61,15 +83,18 @@
 # \end{aligned}
 # $$ (half-cell-kinetics)
 #
-# with the formal potential $E_0$. The current density $j$ of the cell,
-# positive on discharge, enters the solid at the current collector and leaves
-# the electrolyte at the membrane, where the electrolyte has the
-# concentrations of the reservoir. The voltage of the half-cell is the mean
-# solid potential at the current collector less the mean electrolyte
-# potential at the membrane. The model is the macro-homogeneous
-# porous-electrode model of RFBniCS {footcite}`Aghabarari2026` (Section II),
-# after {footcite}`NewmanTiedemann1975`, and its parameters those of Table I
-# there, several from {footcite}`MunozPerales2022`.
+# with the overpotential $\eta$, the formal potential $E_0$, the standard
+# rate constant $k_0$, the anodic and cathodic transfer coefficients
+# $\alpha_a$ and $\alpha_c$, the gas constant $R$ and the temperature $T$.
+#
+# The current density $j$ of the cell is positive on discharge. It enters
+# the solid at the current collector and leaves the electrolyte at the
+# membrane. At the membrane, the electrolyte also has the concentrations of
+# the reservoir.
+#
+# The voltage of the half-cell is the mean potential of the solid at the
+# current collector less the mean potential of the electrolyte at the
+# membrane.
 #
 # We import the relevant packages:
 

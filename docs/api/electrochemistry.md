@@ -141,6 +141,15 @@
 .. autoclass:: RedoxHalfCell
    :members:
    :show-inheritance:
+
+.. autoclass:: FiniteVolumeHalfCell
+   :members:
+   :show-inheritance:
+
+.. autoclass:: DiscontinuousHalfCell
+   :members:
+   :private-members: _create_charge_facets
+   :show-inheritance:
 ```
 
 ### Full cells

@@ -9,12 +9,17 @@ positive.
 - :class:`HalfCell`, an abstract class, holds the model.
 - :class:`RedoxHalfCell` discretizes the concentrations by continuous
   Lagrange elements.
+- :class:`FiniteVolumeHalfCell` discretizes them by piecewise constants,
+  an upwind finite volume scheme.
+- :class:`DiscontinuousHalfCell` discretizes them by discontinuous
+  elements of degree one or higher, a discontinuous Galerkin method.
 """
 
 from __future__ import annotations
 
 import abc
 import dataclasses
+import functools
 import math
 import types
 import typing
@@ -28,7 +33,14 @@ import sympy.physics.units as syu
 import ufl
 
 from sumfem.discrete import Discretization
-from sumfem.models import BoundaryFlux, Conduction, Outflow
+from sumfem.models import (
+    BoundaryFlux,
+    Conduction,
+    InteriorSymmetry,
+    NitscheSymmetry,
+    Outflow,
+    diffusivity_weight,
+)
 from sumfem.symbolic import (
     DirichletBC,
     Domain,
@@ -45,7 +57,9 @@ from sumfem.symbolic.si import CONCENTRATION
 from ..materials import Electrolyte, Ion, PorousElectrode, RedoxCouple, Region
 from ..models import (
     ButlerVolmer,
+    DiscontinuousNernstPlanck,
     ElectrolyteConduction,
+    FiniteVolumeNernstPlanck,
     IonTransport,
     MassTransferButlerVolmer,
     NernstPlanck,
@@ -53,7 +67,7 @@ from ..models import (
     TransientNernstPlanck,
 )
 
-__all__ = ["HalfCell", "RedoxHalfCell"]
+__all__ = ["DiscontinuousHalfCell", "FiniteVolumeHalfCell", "HalfCell", "RedoxHalfCell"]
 
 
 class HalfCell(abc.ABC):
@@ -102,9 +116,33 @@ class HalfCell(abc.ABC):
       product and zero for an ion that takes no part, and the number of
       electrons, see :class:`~sumfem.electrochemistry.RedoxCouple`.
 
-    The one ion without a reservoir concentration follows from
-    electroneutrality, the last equation. In free channels,
-    :math:`\varepsilon = 1` and there is no reaction or solid.
+    The one ion without a reservoir concentration, the balanced ion
+    :math:`b`, follows from electroneutrality, the last equation. In free
+    channels, :math:`\varepsilon = 1` and there is no reaction or solid.
+
+    The charge equation of the electrolyte is not independent of the ion
+    balances. The current is the charge that the ions carry,
+    :math:`\mathbf{i}_l = F \sum_k z_k \mathbf{N}_k`, see
+    :eq:`electrolyte-current`. The storage drops out of the weighted sum by
+    electroneutrality, and the sources of the reaction sum to its current
+    :math:`a i`, as the reaction conserves charge. The balances of all ions,
+    weighted by :math:`z_k F`, therefore sum to the charge equation:
+
+    .. math::
+       :label: redox-half-cell-charge-sum
+
+       \begin{aligned}
+         \sum_k z_k F \left( \varepsilon \frac{\partial c_k}{\partial t}
+           + \nabla \cdot \mathbf{N}_k - \nu_k \frac{a i}{n F} \right)
+           &= \nabla \cdot \mathbf{i}_l - a i.
+       \end{aligned}
+
+    The PDEs that the cell solves have no balance of ion :math:`b`, as
+    electroneutrality gives its concentration. Its balance holds
+    nonetheless: the cell solves the charge equation and the balances of the
+    transported ions, and by :eq:`redox-half-cell-charge-sum` these imply
+    the balance of ion :math:`b`. Each subclass discretizes the balances,
+    and keeps :eq:`redox-half-cell-charge-sum` exactly or not.
 
     The cell is galvanostatic, with the current density :math:`j` of the
     cell through the membrane, positive on discharge. On discharge the
@@ -148,7 +186,8 @@ class HalfCell(abc.ABC):
       :eq:`redox-half-cell-boundary`, :class:`~sumfem.models.BoundaryFlux`;
     - for the electrode's pores and, with a suffix ``"_channels"``, the free
       channels: the charge in the electrolyte,
-      :class:`~sumfem.electrochemistry.ElectrolyteConduction`;
+      :class:`~sumfem.electrochemistry.ElectrolyteConduction`, and any facet
+      terms of the charge that the subclass creates;
     - the balance :eq:`nernst-planck-balance` of every ion,
       :class:`~sumfem.electrochemistry.TransientNernstPlanck`, which adds
       the storage to the transport of the subclass;
@@ -632,13 +671,21 @@ class HalfCell(abc.ABC):
                     f"{name}_membrane_current", self._phi_l, -inflow, self._membrane
                 )
             )
-        # Every region filled with electrolyte conserves charge
+        # Every region filled with electrolyte conserves charge, with the
+        # gradients of the concentrations and the facet terms that the
+        # subclass gives
+        current_gradients = self._electrolyte_gradients()
         for suffix, region in self._regions:
             models.append(
                 ElectrolyteConduction(
-                    f"{name}_electrolyte{suffix}", self._phi_l, e, region
+                    f"{name}_electrolyte{suffix}",
+                    self._phi_l,
+                    e,
+                    region,
+                    current_gradients,
                 )
             )
+        models += self._create_charge_facets()
         # Every ion is stored, with the porosity of each region, and
         # transported as the subclass discretizes it
         for balance, transport in self._create_transports(velocity).items():
@@ -686,6 +733,31 @@ class HalfCell(abc.ABC):
         Returns:
             The transport models, by the name of their balance.
         """
+
+    def _electrolyte_gradients(
+        self,
+    ) -> typing.Mapping[str, ufl.core.expr.Expr] | None:
+        """Return the gradients of the concentrations in the electrolyte's current.
+
+        A subclass whose concentrations have no gradient in the cells, e.g.
+        piecewise constants, gives gradients of its own.
+
+        Returns:
+            The gradient of each transported ion's concentration, by ion name.
+            The default, ``None``, takes the gradients in the cells.
+        """
+        return None
+
+    def _create_charge_facets(self) -> list[Residual]:
+        """Create the facet terms of the charge of the electrolyte.
+
+        A subclass whose concentrations jump across facets adds the terms
+        that keep the charge equation the sum of the ion equations.
+
+        Returns:
+            The models of the facet terms. The default creates none.
+        """
+        return []
 
     def _create_functionals(self) -> types.MappingProxyType[str, ufl.Form]:
         """Create the integrals of the voltage, the potentials and the state
@@ -826,12 +898,19 @@ class HalfCell(abc.ABC):
     def initialize(self, discretization: Discretization) -> None:
         """Set a state at rest, as RFBniCS starts.
 
-        The concentrations start at their reservoir values, the solid at zero
-        and the electrolyte at minus the formal potential, its mean over the
-        electrode if it is an expression.
+        The concentrations start at their reservoir values: those set in the
+        discretization, or those given, if no model uses them, e.g. in a
+        closed cell. The solid starts at zero and the electrolyte at minus
+        the formal potential, its mean over the electrode if it is an
+        expression.
+
+        Args:
+            discretization: The discretization of the cell.
         """
         values: dict[str | ufl.Coefficient, typing.Any] = {
             c: discretization.value(self._inlet[ion])
+            if self._inlet[ion] in discretization
+            else self.reservoir_concentration(ion)
             for ion, c in self._concentrations.items()
         }
         assemble = discretization.assemble_scalar
@@ -944,6 +1023,12 @@ class RedoxHalfCell(HalfCell):
     At an inlet, Dirichlet conditions fix the concentrations at their
     reservoir values, see :meth:`inlet_conditions`.
 
+    The discrete equations keep the sum :eq:`redox-half-cell-charge-sum`
+    exactly, for test functions of the potential that vanish on an inlet,
+    if the potential's degree does not exceed that of the concentrations.
+    The terms of the ions are all cell terms, and sum to those of the
+    charge.
+
     Args:
         domain: The domain of the cell.
         ions: The ions of the electrolyte, see :class:`HalfCell`.
@@ -1021,6 +1106,442 @@ class RedoxHalfCell(HalfCell):
             DirichletBC(c, markers, self._inlet[ion])
             for ion, c in self._concentrations.items()
         ]
+
+
+class FiniteVolumeHalfCell(HalfCell):
+    r"""A half-cell with piecewise constant concentrations.
+
+    The concentrations are piecewise constants on simplices, an upwind
+    finite volume scheme. The scheme conserves every ion in every cell.
+    Upwinding keeps the concentrations free of the oscillations that
+    continuous elements show at fronts the mesh does not resolve.
+
+    One :class:`~sumfem.electrochemistry.FiniteVolumeNernstPlanck`
+    transports each ion through all regions. The drift takes the upwind flux,
+    and the diffusion two-point fluxes with a correction on non-orthogonal
+    facets. The correction takes a least-squares gradient of each
+    concentration, a field of its own, :attr:`gradients`. The current of the
+    electrolyte takes these gradients in place of those in the cells, which
+    vanish.
+
+    The discrete equations do not keep the sum
+    :eq:`redox-half-cell-charge-sum`, unlike those of
+    :class:`DiscontinuousHalfCell`: the ions' test functions are piecewise
+    constants, and the potential's are continuous. Each ion is
+    conserved in every cell, its test functions being the indicators of the
+    cells. With a flow, the divergence correction adds a source in each
+    cell, which offsets the divergence of the discrete flow. Charge is
+    conserved over the whole cell, and weakly on the support of each test
+    function of the potential, see :eq:`electrolyte-conduction-jumps`.
+
+    The balance of an ion, ``"<name>_<ion>"``, sums the transport
+    ``"<name>_<ion>_transport"`` and the storage, as in
+    :class:`RedoxHalfCell`.
+
+    At the inlet, the reservoir concentrations are boundary values. They
+    enter through integrals over the inlet facets: the two-point flux of the
+    diffusion to them, and the upwind flux of the drift. No degree of
+    freedom is fixed, as piecewise constants belong to the cells, so the cell
+    has no ``inlet_conditions``.
+
+    On a wall, no ion has a flux of diffusion, so the fit gives the gradients no
+    normal component there. The walls are the current collector, an outlet,
+    and the facets marked ``walls``. The fit has no condition on other
+    boundary facets, so mark every closed wall. The membrane is not a wall,
+    as it carries current.
+
+    Args:
+        domain: The domain of the cell, of simplices.
+        ions: The ions of the electrolyte, see :class:`HalfCell`.
+        reservoir: The reservoir concentrations, see :class:`HalfCell`.
+        couple: The redox couple, see :class:`HalfCell`.
+        electrode: The porous electrode, see :class:`HalfCell`.
+        inlet: Facet markers of the inlet. Empty for none.
+        walls: Facet markers of closed walls, besides the current collector
+            and an outlet. Empty for none.
+        options: The other arguments of :class:`HalfCell`.
+
+    Raises:
+        ValueError: For walls on the inlet, an outlet without an inlet, an
+            inlet on the membrane with a proton flux, or as :class:`HalfCell`.
+        ComponentError: For cells other than simplices.
+    """
+
+    _inlet_markers: tuple[str, ...]
+    """Facet markers of the inlet."""
+
+    _walls: tuple[str, ...]
+    """Facet markers of closed walls, besides the collector and an outlet."""
+
+    _outlet: tuple[str, ...]
+    """Facet markers of the outlet."""
+
+    def __init__(
+        self,
+        domain: Domain,
+        ions: typing.Sequence[Ion],
+        reservoir: typing.Mapping[str, float | sympy.Expr],
+        couple: RedoxCouple,
+        electrode: PorousElectrode,
+        *,
+        inlet: tuple[str, ...] = (),
+        walls: tuple[str, ...] = (),
+        **options: typing.Any,
+    ):
+        inlet, walls = tuple(inlet), tuple(walls)
+        _check_facet_inlet(inlet, options)
+        if set(walls) & set(inlet):
+            raise ValueError(
+                f"The walls {sorted(set(walls) & set(inlet))} are on the inlet, "
+                "which has a value."
+            )
+        self._inlet_markers = inlet
+        self._walls = walls
+        self._outlet = tuple(options.get("outlet", ()))
+        super().__init__(domain, ions, reservoir, couple, electrode, **options)
+
+    def _concentration_element(self) -> ElementSpec:
+        """Return the element of piecewise constants.
+
+        Returns:
+            The element ``("DG", 0)``.
+        """
+        return ("DG", 0)
+
+    @functools.cached_property
+    def gradients(self) -> typing.Mapping[str, tuple[Field, ...]]:
+        """The least-squares gradient of each concentration, by ion name.
+
+        Each gradient is a tuple of piecewise constant fields, one per
+        component, as the check of units takes scalar quantities only. A
+        component is named ``"grad_<concentration>_<axis>"``, e.g.
+        ``"grad_c_V2_x"``.
+        """
+        domain = self._domain
+        return types.MappingProxyType(
+            {
+                ion: tuple(
+                    Field(
+                        f"grad_{c.name}_{axis}",
+                        domain,
+                        ("DG", 0),
+                        unit=CONCENTRATION / syu.m,
+                        scale=1e3 / domain.length_scale,
+                    )
+                    for axis in "xyz"[: domain.gdim]
+                )
+                for ion, c in self._concentrations.items()
+            }
+        )
+
+    def _create_transports(
+        self, velocity: ufl.core.expr.Expr | None
+    ) -> dict[str, IonTransport]:
+        """Create the finite volume transport of every ion over all regions.
+
+        Args:
+            velocity: The superficial velocity, or ``None`` without flow.
+
+        Returns:
+            The transport models, by the name of their balance.
+        """
+        name, e, inlet = self._name, self._electrolyte, self._inlet_markers
+        regions = tuple(region for _, region in self._regions)
+        walls = tuple(
+            marker
+            for marker in (*(self._collector or ()), *self._outlet, *self._walls)
+            if marker not in inlet
+        )
+        return {
+            f"{name}_{ion}": FiniteVolumeNernstPlanck(
+                f"{name}_{ion}_transport",
+                e[ion],
+                e,
+                self._phi_l,
+                regions,
+                gradient,
+                self._domain.centroids,
+                velocity,
+                inlet,
+                self._inlet[ion] if inlet else None,
+                walls,
+            )
+            for ion, gradient in self.gradients.items()
+        }
+
+    def _electrolyte_gradients(self) -> typing.Mapping[str, ufl.core.expr.Expr]:
+        """Return the least-squares gradients.
+
+        Returns:
+            The gradient of each concentration, by ion name.
+        """
+        return {ion: ufl.as_vector(G) for ion, G in self.gradients.items()}
+
+
+class DiscontinuousHalfCell(HalfCell):
+    r"""A half-cell with discontinuous concentrations of degree one or higher.
+
+    One :class:`~sumfem.electrochemistry.DiscontinuousNernstPlanck`
+    transports each ion through all regions, by the method of `Ern,
+    Stephansen and Zunino (2009) <https://doi.org/10.1093/imanum/drm050>`_.
+    The balance of an ion, ``"<name>_<ion>"``, sums the transport
+    ``"<name>_<ion>_transport"`` and the storage, as in
+    :class:`RedoxHalfCell`.
+
+    The discrete equations keep the sum
+    :eq:`redox-half-cell-charge-sum` of the continuous ones. The cell solves
+    the charge equation of the electrolyte,
+    :math:`R_\phi(v) = 0` for every test function :math:`v` of the
+    potential, and the balance of each transported ion,
+    :math:`R_k(w) = 0` for every test function :math:`w` of its
+    concentration. For any concentrations, not only a solution, the
+    residuals satisfy the identity
+
+    .. math::
+       :label: discontinuous-half-cell-charge
+
+       \begin{aligned}
+         R_\phi(v) &= \sum_k z_k F\, R_k(v)
+       \end{aligned}
+
+    for every :math:`v` that vanishes on the inlet. The sum runs over all
+    ions. The residual :math:`R_b` of the balanced ion :math:`b` is the
+    balance it would have with a transport of its own. A continuous :math:`v` is also a
+    test function of the ions, if the potential's degree does not exceed
+    theirs. Where the transported ions' balances hold, the charge equation
+    is therefore :math:`z_b F\, R_b(v) = 0`: it imposes the balance of ion
+    :math:`b`, tested with continuous functions.
+
+    The cell terms, the storage and the reaction sum as in
+    :eq:`redox-half-cell-charge-sum`. The facet terms come from the
+    discretization of the ions. With :math:`w` replaced by :math:`v`, the
+    terms of
+    :class:`~sumfem.electrochemistry.DiscontinuousNernstPlanck` fall into
+    three groups:
+
+    - The consistency and penalty terms of the diffusion and the upwind flux
+      of the drift multiply :math:`[\![w]\!]`. They vanish, as :math:`v` is
+      continuous. Nitsche's terms and the inflow at the inlet multiply
+      :math:`w`, and vanish where :math:`v` does.
+    - The advection and the divergence correction vanish in the weighted
+      sum, which holds :math:`\sum_k z_k c_k = 0` by electroneutrality.
+    - The symmetry terms multiply :math:`[\![c_k]\!]` and the gradient of the
+      test function, and remain.
+
+    The cell therefore adds the sum of the symmetry terms to the charge,
+    whose other terms are those of :eq:`electrolyte-conduction`, see
+    :meth:`_create_charge_facets`.
+
+    The test functions of each ion include the indicator of every cell, so
+    each ion is conserved in every cell. With a flow, the divergence
+    correction adds a source in each cell, which offsets the divergence of
+    the discrete flow. Charge is conserved over the whole cell, with
+    :math:`v = 1`, and weakly on the support of each test function, see
+    :eq:`electrolyte-conduction-jumps`.
+
+    At the inlet, the reservoir concentrations are boundary values. They
+    enter through integrals over the inlet facets: Nitsche's terms of the
+    diffusion, and the upwind flux of the drift. No degree of freedom is
+    fixed, as discontinuous elements belong to the cells, so the cell has no
+    ``inlet_conditions``.
+
+    At fronts that the mesh does not resolve, the concentrations over- and
+    undershoot.
+
+    Args:
+        domain: The domain of the cell.
+        ions: The ions of the electrolyte, see :class:`HalfCell`.
+        reservoir: The reservoir concentrations, see :class:`HalfCell`.
+        couple: The redox couple, see :class:`HalfCell`.
+        electrode: The porous electrode, see :class:`HalfCell`.
+        concentration_degree: Degree :math:`k` of the discontinuous elements
+            of the concentrations, one or higher.
+        inlet: Facet markers of the inlet. Empty for none.
+        penalty: The penalty constant of the facets, the default of the
+            parameter ``"<name>.penalty"``. Defaults to :math:`10 k^2`.
+        options: The other arguments of :class:`HalfCell`.
+
+    Raises:
+        ValueError: For a degree below one, an outlet without an inlet, an
+            inlet on the membrane with a proton flux, or as :class:`HalfCell`.
+    """
+
+    _concentration_degree: int
+    """Degree of the discontinuous elements of the concentrations."""
+
+    _inlet_markers: tuple[str, ...]
+    """Facet markers of the inlet."""
+
+    _penalty_default: ExpressionOrDefault
+    """The penalty constant as given, or ``None``."""
+
+    def __init__(
+        self,
+        domain: Domain,
+        ions: typing.Sequence[Ion],
+        reservoir: typing.Mapping[str, float | sympy.Expr],
+        couple: RedoxCouple,
+        electrode: PorousElectrode,
+        *,
+        concentration_degree: int = 1,
+        inlet: tuple[str, ...] = (),
+        penalty: ExpressionOrDefault = None,
+        **options: typing.Any,
+    ):
+        if concentration_degree < 1:
+            raise ValueError(
+                "Discontinuous concentrations need a degree of one or higher, "
+                f"got {concentration_degree}; FiniteVolumeHalfCell has "
+                "piecewise constants."
+            )
+        inlet = tuple(inlet)
+        _check_facet_inlet(inlet, options)
+        self._concentration_degree = concentration_degree
+        self._inlet_markers = inlet
+        self._penalty_default = penalty
+        super().__init__(domain, ions, reservoir, couple, electrode, **options)
+
+    def _concentration_element(self) -> ElementSpec:
+        """Return the discontinuous element of the concentration degree.
+
+        Returns:
+            The element ``("DG", concentration_degree)``.
+        """
+        return ("DG", self._concentration_degree)
+
+    @functools.cached_property
+    def penalty(self) -> ufl.core.expr.Expr:
+        """The penalty constant of the facets, ``"<name>.penalty"``."""
+        k, penalty = self._concentration_degree, self._penalty_default
+        return expression_or_parameter(
+            f"{self._name}.penalty",
+            10.0 * k**2 if penalty is None else penalty,
+            self._domain,
+            doc="Penalty constant of the facets of the concentrations",
+        )
+
+    def _create_transports(
+        self, velocity: ufl.core.expr.Expr | None
+    ) -> dict[str, IonTransport]:
+        """Create the discontinuous Galerkin transport of every ion.
+
+        Args:
+            velocity: The superficial velocity, or ``None`` without flow.
+
+        Returns:
+            The transport models, by the name of their balance.
+        """
+        name, e, inlet = self._name, self._electrolyte, self._inlet_markers
+        regions = tuple(region for _, region in self._regions)
+        return {
+            f"{name}_{ion}": DiscontinuousNernstPlanck(
+                f"{name}_{ion}_transport",
+                e[ion],
+                e,
+                self._phi_l,
+                regions,
+                self.penalty,
+                velocity,
+                inlet,
+                self._inlet[ion] if inlet else None,
+            )
+            for ion in self._concentrations
+        }
+
+    def _create_charge_facets(self) -> list[Residual]:
+        r"""Create the symmetry terms of the charge of diffusion.
+
+        The ions' symmetry terms remain in the weighted sum
+        :eq:`discontinuous-half-cell-charge`, so the charge adds their sum.
+        The symmetry term of ion :math:`k` takes the diffusivity
+        :math:`f D_k` and the weight :math:`\omega` of
+        :eq:`diffusivity-weight`. The diffusivity :math:`D_k` cancels from
+        the weight, which is then that of :math:`f`, and factors out of the
+        weighted average
+        :eq:`dg-weighted-average`. With the inlet :math:`\Gamma_\text{in}`
+        and the normal :math:`\mathbf{n}`, the sum is
+
+        .. math::
+           :label: discontinuous-half-cell-symmetry
+
+           \begin{aligned}
+             s(v) &= -\sum_F \int_F [\![q]\!]\,
+               \{f \nabla v\}_\omega \cdot \mathbf{n} \,\mathrm{d}s
+               - \int_{\Gamma_\text{in}} (q - q_\text{in})\,
+               f \nabla v \cdot \mathbf{n} \,\mathrm{d}s, \\
+             q &= F \sum_k z_k D_k c_k,
+           \end{aligned}
+
+        with the charge of diffusion :math:`q`,
+        :meth:`~sumfem.electrochemistry.Electrolyte.diffusion_charge`, and its
+        value :math:`q_\text{in}` at the reservoir concentrations. Both include
+        the balanced ion. The sum needs diffusivities :math:`D_k` that do not
+        jump across facets, e.g. constants, or expressions of a continuous
+        temperature. Its terms are two models of the quantity :math:`q`:
+
+        - ``"<name>_electrolyte_facets"``: the interior facets,
+          :class:`~sumfem.models.InteriorSymmetry`, :eq:`dg-interior-symmetry`;
+        - with an inlet, ``"<name>_electrolyte_inlet"``: the inlet,
+          :class:`~sumfem.models.NitscheSymmetry`, :eq:`dg-nitsche-symmetry`.
+
+        Returns:
+            The terms on the interior facets, and with an inlet those at the
+            inlet.
+        """
+        name, e, inlet = self._name, self._electrolyte, self._inlet_markers
+        transport = self._domain.piecewise(
+            {region.markers: region.transport for _, region in self._regions},
+            cover=True,
+        )
+        charge = e.diffusion_charge()
+        models: list[Residual] = [
+            InteriorSymmetry(
+                f"{name}_electrolyte_facets",
+                self._phi_l,
+                transport,
+                diffusivity_weight(transport),
+                quantity=charge,
+            )
+        ]
+        if inlet:
+            models.append(
+                NitscheSymmetry(
+                    f"{name}_electrolyte_inlet",
+                    self._phi_l,
+                    transport,
+                    e.diffusion_charge(self._inlet),
+                    inlet,
+                    quantity=charge,
+                )
+            )
+        return models
+
+
+def _check_facet_inlet(
+    inlet: tuple[str, ...], options: typing.Mapping[str, typing.Any]
+) -> None:
+    """Check the inlet of a cell whose inlet values enter on the facets.
+
+    Args:
+        inlet: Facet markers of the inlet.
+        options: The other arguments of :class:`HalfCell`.
+
+    Raises:
+        ValueError: For an outlet without an inlet, as the flow then brings
+            no ions in, or an inlet on the membrane with a proton flux
+            through it, which gives the protons two conditions there.
+    """
+    if options.get("outlet") and not inlet:
+        raise ValueError(
+            "Discontinuous concentrations with an outlet need an inlet, through "
+            "which the flow brings in the reservoir's electrolyte."
+        )
+    membrane = options.get("membrane", ("Membrane",)) or ()
+    if options.get("proton_flux") and set(membrane) & set(inlet):
+        raise ValueError(
+            "A proton flux through the membrane and an inlet on it give the "
+            "protons two conditions there."
+        )
 
 
 def _check_reservoir(
