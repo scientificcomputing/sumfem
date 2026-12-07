@@ -12,6 +12,7 @@ from sumfem.electrochemistry import (
     ElectrolyteConduction,
     FiniteVolumeNernstPlanck,
     Ion,
+    IonTransport,
     MassTransferButlerVolmer,
     NernstPlanck,
     PorousElectrode,
@@ -227,6 +228,7 @@ def test_transient_transport_is_storage_and_transport(domain):
     assert [m.name for m in balance.components] == ["V2_storage", "V2_transport"]
     assert isinstance(balance.components[0], Accumulation)
     assert balance.ion is ions[0] and balance.transport is transport
+    assert isinstance(transport, IonTransport)
 
 
 @pytest.mark.parametrize("degree", [0, 1])
@@ -248,6 +250,7 @@ def test_discontinuous_transport_stores_in_each_region(domain, degree):
         transport = DiscontinuousNernstPlanck(
             "V2_transport", ions[0], electrolyte, phi_l, regions, 10.0
         )
+    assert isinstance(transport, IonTransport)
     balance = TransientNernstPlanck("V2", transport)
     storage = balance.components[:2]
     assert [m.name for m in storage] == ["V2_storage_Electrode", "V2_storage_Channel"]

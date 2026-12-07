@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import abc
 import typing
 
 import ufl
@@ -42,7 +43,38 @@ __all__ = [
 ]
 
 
-class NernstPlanck(Residual):
+class IonTransport(Residual, abc.ABC):
+    r"""The transport of one ion, the parent of its discretizations.
+
+    A transport model writes the equation of one transported ion over regions
+    filled with electrolyte. :class:`TransientNernstPlanck` adds the storage
+    in each of these regions to any transport model, so that continuous,
+    discontinuous and piecewise constant concentrations are transient alike.
+    The subclasses are
+
+    - :class:`NernstPlanck`, for a continuous concentration in one region;
+    - :class:`DiscontinuousNernstPlanck`, for a discontinuous concentration of
+      degree one or higher;
+    - :class:`FiniteVolumeNernstPlanck`, for a piecewise constant
+      concentration.
+    """
+
+    @property
+    @abc.abstractmethod
+    def ion(self) -> Ion:
+        """The transported ion."""
+
+    @property
+    @abc.abstractmethod
+    def regions(self) -> tuple[Region, ...]:
+        """The regions filled with electrolyte that the model covers."""
+
+    @abc.abstractmethod
+    def flux(self) -> ufl.core.expr.Expr:
+        r"""The molar flux :math:`\mathbf{N}` of the ion."""
+
+
+class NernstPlanck(IonTransport):
     r"""Nernst-Planck transport of one ion, :math:`-(\mathbf{N}, \nabla w)`.
 
     The molar flux of the ion of charge :math:`z` and concentration
@@ -121,7 +153,7 @@ class NernstPlanck(Residual):
 
     @property
     def regions(self) -> tuple[Region, ...]:
-        """The region filled with electrolyte, as the one region of the model."""
+        """The one region of the model."""
         return (self._region,)
 
     def flux(self) -> ufl.core.expr.Expr:
@@ -259,7 +291,7 @@ def _check_inlet(
     return None if inlet_value is None else as_expr(inlet_value)
 
 
-class DiscontinuousNernstPlanck(ResidualSum):
+class DiscontinuousNernstPlanck(ResidualSum, IonTransport):
     r"""Nernst-Planck transport of one ion of discontinuous concentration.
 
     A discontinuous concentration :math:`c` needs terms on the facets besides
@@ -438,7 +470,7 @@ class DiscontinuousNernstPlanck(ResidualSum):
         return -self._diffusivity * ufl.grad(c) + self._drift * c
 
 
-class FiniteVolumeNernstPlanck(ResidualSum):
+class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
     r"""Nernst-Planck transport of one ion of piecewise constant concentration.
 
     Transport acts on the facets alone, as the terms of :class:`NernstPlanck`
@@ -601,13 +633,6 @@ class FiniteVolumeNernstPlanck(ResidualSum):
         return -self._diffusivity * self._gradient + self._drift * c
 
 
-IonTransport = NernstPlanck | DiscontinuousNernstPlanck | FiniteVolumeNernstPlanck
-"""A model of the transport of one ion: :class:`NernstPlanck` of continuous
-concentrations, :class:`DiscontinuousNernstPlanck` or
-:class:`FiniteVolumeNernstPlanck`. Each has the ion, the regions it covers,
-and the flux, which :class:`TransientNernstPlanck` builds on."""
-
-
 class TransientNernstPlanck(ResidualSum):
     r"""Storage and transport of one ion.
 
@@ -623,9 +648,7 @@ class TransientNernstPlanck(ResidualSum):
        \end{aligned}
 
     with the flux :math:`\mathbf{N}` of :eq:`nernst-planck-flux`. The model
-    adds the storage to a model of the transport, :data:`IonTransport`, so
-    that continuous, discontinuous and piecewise constant concentrations are
-    transient alike. It sums:
+    adds the storage to any :class:`IonTransport`. It sums:
 
     - ``"<name>_storage"``: the storage in each region of the transport, an
       :class:`~sumfem.models.Accumulation` weighted with the region's

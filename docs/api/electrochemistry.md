@@ -59,13 +59,14 @@
 .. autoclass:: ElectrolyteConduction
    :members:
 
+.. autoclass:: IonTransport
+   :members:
+
 .. autoclass:: NernstPlanck
    :members:
 
 .. autoclass:: TransientNernstPlanck
    :members:
-
-.. autodata:: IonTransport
 ```
 
 ### Discontinuous concentrations
