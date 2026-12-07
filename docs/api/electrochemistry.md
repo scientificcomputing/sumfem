@@ -135,8 +135,12 @@
 ### Half-cells
 
 ```{eval-rst}
+.. autoclass:: HalfCell
+   :members:
+
 .. autoclass:: RedoxHalfCell
    :members:
+   :show-inheritance:
 ```
 
 ### Full cells

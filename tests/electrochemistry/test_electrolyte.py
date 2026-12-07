@@ -126,7 +126,7 @@ def test_the_current_is_the_charge_the_ions_carry(domain, square):
     region = Region(porosity=0.6)
     velocity = ufl.as_vector((1e-3, 2e-3))
     transport = [
-        NernstPlanck(ion.name, ion, electrolyte, phi_l, region, velocity)
+        NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity)
         for ion in ions[:3]
     ]
     model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
@@ -223,7 +223,7 @@ def test_transient_transport_is_storage_and_transport(domain):
     electrolyte = Electrolyte("e", domain, ions)
     _, phi_l = potentials(domain)
     region = Region(("Electrode",), porosity=0.7)
-    transport = NernstPlanck("V2_transport", ions[0], electrolyte, phi_l, region)
+    transport = NernstPlanck("V2_transport", ions[0], electrolyte, phi_l, (region,))
     balance = TransientNernstPlanck("V2", transport)
     assert [m.name for m in balance.components] == ["V2_storage", "V2_transport"]
     assert isinstance(balance.components[0], Accumulation)
@@ -269,7 +269,7 @@ def test_a_vanadium_electrode_has_consistent_units(domain):
     region = electrode.region
     model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
     for ion in ions[:3]:
-        model += NernstPlanck(ion.name, ion, electrolyte, phi_l, region, velocity=u)
+        model += NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity=u)
     model += MassTransferButlerVolmer(
         "reaction",
         phi_s,
