@@ -713,16 +713,25 @@ def create_piecewise(
     Args:
         domain: The domain of the regions.
         values: The value of each region, by its key, a cell marker or a
-            tuple of cell markers.
+            tuple of cell markers. The empty tuple is the whole domain.
 
     Returns:
         The expression.
 
     Raises:
-        ComponentError: Without regions, or if the values differ in shape.
+        ComponentError: Without regions, if the values differ in shape, or for
+            the whole domain among other regions.
     """
     if not values:
         raise ComponentError("A piecewise expression needs at least one region.")
+    keys = [(key,) if isinstance(key, str) else tuple(key) for key in values]
+    if () in keys:
+        if len(keys) > 1:
+            raise ComponentError(
+                "A region without markers is the whole domain, so it cannot be "
+                "one of several regions."
+            )
+        return as_expr(next(iter(values.values())))
     regions = [
         (domain.indicator(*((key,) if isinstance(key, str) else key)), as_expr(v))
         for key, v in values.items()

@@ -446,6 +446,10 @@ class Domain(ufl.Mesh):
         across the boundaries between regions, so it is not continuous, but it
         is in :math:`L^2(\Omega)` if every :math:`K_i` is in :math:`L^2(D_i)`.
 
+        A region without markers, the key ``()``, is the whole domain, as for a
+        measure without markers. It is then the only region, and the
+        expression is its value :math:`K_1` itself.
+
         Note:
             A cell takes its region's value through nested conditionals on the
             indicators, so a value that is infinite or not a number outside its
@@ -469,8 +473,9 @@ class Domain(ufl.Mesh):
         Args:
             values: The value :math:`K_i` of each region :math:`D_i`. A key
                 is a cell marker, or a tuple of cell markers whose cells
-                together make the region. A value is an expression, e.g. a
-                parameter or an expression of a field, or a number.
+                together make the region, or ``()`` for the whole domain. A
+                value is an expression, e.g. a parameter or an expression of a
+                field, or a number.
             cover: Whether the regions must cover every cell exactly once,
                 e.g. a coefficient that is needed everywhere. The
                 discretization checks this from the cell markers of the mesh
@@ -481,12 +486,13 @@ class Domain(ufl.Mesh):
             The expression.
 
         Raises:
-            ComponentError: Without regions, or if the values differ in shape.
+            ComponentError: Without regions, if the values differ in shape, or
+                for the whole domain among other regions.
         """
         from .terminals import create_piecewise
 
         expression = create_piecewise(self, values)
-        if cover:
+        if cover and () not in values:
             regions = tuple(
                 (key,) if isinstance(key, str) else tuple(key) for key in values
             )
