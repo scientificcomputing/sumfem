@@ -1,16 +1,18 @@
 """What the cells are made of: ions, electrolytes, couples and electrodes.
 
-These describe materials and their properties, as parameters and the
-expressions of them that the models share, and hold no equations of their
-own.
+These describe materials and their properties, as parameters and the expressions of them
+that the models share, and hold no equations of their own.
 
-- Electrolytes: :class:`Electrolyte`, a dilute solution of :class:`Ion`,
-  with :func:`check_transported` for the ions with a field, and
-  :func:`check_balance` and :func:`complete_by_electroneutrality` for the
-  ion without one.
-- Redox couples: :class:`RedoxCouple`, the reaction of a half-cell.
-- Porous electrodes: :class:`PorousElectrode`, and the :class:`Region` of
-  a cell filled with electrolyte.
+- Electrolytes: :class:`~sumfem.electrochemistry.Electrolyte`, a dilute solution of
+  :class:`~sumfem.electrochemistry.Ion`, with
+  :func:`~sumfem.electrochemistry.check_transported` for the ions with a field, and
+  :func:`~sumfem.electrochemistry.check_balance` and
+  :func:`~sumfem.electrochemistry.complete_by_electroneutrality` for the ion without
+  one.
+- Redox couples: :class:`~sumfem.electrochemistry.RedoxCouple`, the reaction of a
+  half-cell.
+- Porous electrodes: :class:`~sumfem.electrochemistry.PorousElectrode`, and the
+  :class:`~sumfem.electrochemistry.Region` of a cell filled with electrolyte.
 
 The materials import nothing from the models or the cells.
 """

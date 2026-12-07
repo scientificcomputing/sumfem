@@ -7,6 +7,7 @@ import typing
 
 import ufl
 
+from sumfem.error_handling import ComponentError
 from sumfem.models import (
     Accumulation,
     BoundaryFlux,
@@ -332,8 +333,8 @@ class DiscontinuousNernstPlanck(ResidualSum, IonTransport):
 
     A discontinuous concentration :math:`c` needs terms on the facets besides
     the terms of :class:`NernstPlanck` in the cells, as :math:`c` jumps
-    across the interior facets. The inlet value enters the same way, weakly,
-    in an integral over the inlet facets: the degrees of freedom of :math:`c`
+    across the interior facets. The inlet value enters the same way, in an
+    integral over the inlet facets: the degrees of freedom of :math:`c`
     belong to the cells, so a value on them would act on the whole cell, not
     on its facet. The facet terms split the flux :eq:`nernst-planck-flux`
     into diffusion and drift:
@@ -562,7 +563,8 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
             value.
         TypeError: If the ion follows from electroneutrality.
         ComponentError: If the field of the ion is continuous, or of degree
-            one or higher, or there are no regions.
+            one or higher, on cells other than simplices, or without
+            regions.
     """
 
     _ion: Ion
@@ -598,6 +600,13 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
         check_discontinuous(
             ion.field, f"The concentration of {ion.name!r}", max_degree=0
         )
+        # The two-point fluxes need affine cells
+        cell = ion.field.domain.ufl_cell()
+        if not cell.is_simplex:
+            raise ComponentError(
+                f"The concentration of {ion.name!r} needs simplices, "
+                f"got {cell.cellname} cells."
+            )
         value = _check_inlet(name, ion, inlet, inlet_value)
         diffusivity = _create_effective_diffusivity(ion, electrolyte, regions)
         drift = _create_drift(ion, electrolyte, potential, diffusivity, velocity)

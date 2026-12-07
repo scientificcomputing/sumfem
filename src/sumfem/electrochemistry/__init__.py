@@ -15,8 +15,9 @@ The package has three layers, each importing only from those before it:
   :class:`MembraneProtonFlux`; and the flow through the electrodes,
   :class:`ElectrodeFlow` and :class:`DarcyFlow`.
 - :mod:`~sumfem.electrochemistry.cells`, assembled from them:
-  :class:`HalfCell`, :class:`RedoxHalfCell` and :class:`FullCell`, with
-  the specifications :class:`HalfCellSpec`, :class:`MembraneSpec` and
+  :class:`HalfCell`, :class:`RedoxHalfCell`, :class:`FiniteVolumeHalfCell`,
+  :class:`DiscontinuousHalfCell` and :class:`FullCell`, with the
+  specifications :class:`HalfCellSpec`, :class:`MembraneSpec` and
   :class:`FlowSpec`.
 
 Every name is also imported from here.
@@ -26,6 +27,8 @@ way around.
 """
 
 from .cells import (
+    DiscontinuousHalfCell,
+    FiniteVolumeHalfCell,
     FlowSpec,
     FullCell,
     HalfCell,
@@ -83,6 +86,8 @@ __all__ = [
     "RedoxCouple",
     "HalfCell",
     "RedoxHalfCell",
+    "FiniteVolumeHalfCell",
+    "DiscontinuousHalfCell",
     "FullCell",
     "HalfCellSpec",
     "MembraneSpec",

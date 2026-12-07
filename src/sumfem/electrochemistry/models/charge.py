@@ -70,7 +70,29 @@ class ElectrolyteConduction(Residual):
     def residual(self) -> ufl.Form:
         r"""The weak form of charge conservation.
 
-        With the test function :math:`v` of the potential and the cells
+        The concentrations may jump across facets, and with them the current
+        :math:`\mathbf{i}_l`, so the weak form is derived cell by cell. With
+        the test function :math:`v` of the potential, a cell :math:`K`
+        conserves charge, without sources, with the current
+        :math:`\hat{\mathbf{i}}` through its facets:
+
+        .. math::
+           :label: electrolyte-conduction-cell
+
+           \begin{aligned}
+             -\int_K \mathbf{i}_l \cdot \nabla v \,\mathrm{d}x
+               + \int_{\partial K} \hat{\mathbf{i}} \cdot \mathbf{n}_K\, v
+               \,\mathrm{d}s &= 0.
+           \end{aligned}
+
+        The current that leaves a cell through a facet enters its neighbour,
+        so :math:`\hat{\mathbf{i}}` is single-valued. Summed over the cells,
+        the terms of an interior facet :math:`F` pair up into
+        :math:`\int_F \hat{\mathbf{i}} \cdot \mathbf{n}\, [\![v]\!]
+        \,\mathrm{d}s`. The potential is continuous, so :math:`[\![v]\!] = 0`
+        and these terms vanish, whatever :math:`\hat{\mathbf{i}}` is. Boundary
+        conditions and models, e.g. a :class:`~sumfem.models.BoundaryFlux`,
+        give the terms of the boundary facets. With the cells
         :math:`\Omega_m` of the region,
 
         .. math::
@@ -80,9 +102,27 @@ class ElectrolyteConduction(Residual):
              R(v) &= -\int_{\Omega_m} \mathbf{i}_l \cdot \nabla v \,\mathrm{d}x.
            \end{aligned}
 
-        The potential is continuous, so :math:`v` has no jumps, and facet
-        fluxes of the ions cannot enter :math:`R`. Piecewise constant
-        concentrations therefore enter through given gradients.
+        Integrating by parts in each cell shows what :math:`R` imposes.
+        With the jump :math:`[\![\mathbf{i}_l]\!] \cdot \mathbf{n}` of the
+        normal current across an interior facet, and without the boundary
+        terms,
+
+        .. math::
+           :label: electrolyte-conduction-jumps
+
+           \begin{aligned}
+             R(v) &= \sum_K \int_K (\nabla \cdot \mathbf{i}_l)\, v \,\mathrm{d}x
+               - \sum_F \int_F [\![\mathbf{i}_l]\!] \cdot \mathbf{n}\, v
+               \,\mathrm{d}s.
+           \end{aligned}
+
+        :math:`R` therefore imposes two conditions together, both weakly:
+        charge conservation in the cells, and the continuity of the normal
+        current across the facets, a natural condition.
+
+        Piecewise constant concentrations have no gradient in the cells.
+        They enter the current through given gradients, the argument
+        ``gradients``.
 
         Returns:
             The form over the cells of the region.

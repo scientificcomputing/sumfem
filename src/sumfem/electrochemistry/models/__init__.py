@@ -1,20 +1,26 @@
 r"""The equations of electrochemistry: residuals of the materials' fields.
 
-- Charge and transport in the electrolyte: :class:`ElectrolyteConduction`
-  and :class:`NernstPlanck`, with storage :class:`TransientNernstPlanck`,
-  and the transport of discontinuous concentrations,
-  :class:`FiniteVolumeNernstPlanck` of piecewise constants and
-  :class:`DiscontinuousNernstPlanck` of higher degrees.
-- Kinetics: :class:`ExchangeCurrentButlerVolmer`, :class:`ButlerVolmer`,
-  :class:`MassTransferButlerVolmer` and :class:`PistonVelocityButlerVolmer`,
-  on :class:`ElectrodeReaction`, with the Butler-Volmer equation
+- Charge and transport in the electrolyte:
+  :class:`~sumfem.electrochemistry.ElectrolyteConduction` and
+  :class:`~sumfem.electrochemistry.NernstPlanck`, with storage
+  :class:`~sumfem.electrochemistry.TransientNernstPlanck`, and the transport of
+  discontinuous concentrations,
+  :class:`~sumfem.electrochemistry.FiniteVolumeNernstPlanck` of piecewise constants and
+  :class:`~sumfem.electrochemistry.DiscontinuousNernstPlanck` of higher degrees.
+- Kinetics: :class:`~sumfem.electrochemistry.ExchangeCurrentButlerVolmer`,
+  :class:`~sumfem.electrochemistry.ButlerVolmer`,
+  :class:`~sumfem.electrochemistry.MassTransferButlerVolmer` and
+  :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`, on
+  :class:`~sumfem.electrochemistry.ElectrodeReaction`, with the Butler-Volmer equation
   :func:`~sumfem.models.butler_volmer`.
-- Membranes: :class:`ProtonExchangeMembrane`, with the flow of water of
-  :class:`SchloeglFlow`, whose current the protons of an electrode carry
-  through its face, :class:`MembraneProtonFlux`.
+- Membranes: :class:`~sumfem.electrochemistry.ProtonExchangeMembrane`, with the flow of
+  water of :class:`~sumfem.electrochemistry.SchloeglFlow`, whose current the protons of
+  an electrode carry through its face,
+  :class:`~sumfem.electrochemistry.MembraneProtonFlux`.
 - The flow of the electrolyte through the electrodes: any
-  :class:`ElectrodeFlow`, e.g. :class:`DarcyFlow`, created from a
-  :class:`FlowSetup`.
+  :class:`~sumfem.electrochemistry.ElectrodeFlow`, e.g.
+  :class:`~sumfem.electrochemistry.DarcyFlow`, created from a
+  :class:`~sumfem.electrochemistry.FlowSetup`.
 
 The models import from the materials, and nothing from the cells.
 """

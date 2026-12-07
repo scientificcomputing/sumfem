@@ -944,19 +944,106 @@ def test_symmetry_terms_of_the_diffusion_charge(cell, box, compare):
     )
 
 
+def create_reduced_charge(potential, electrolyte, regions, inlet, reservoir, facets):
+    """Create the charge equation of the electrolyte as a half-cell builds it.
+
+    Args:
+        potential: The electrolyte potential.
+        electrolyte: The electrolyte, with a field for every ion.
+        regions: The regions filled with electrolyte.
+        inlet: Facet markers of the inlet.
+        reservoir: The concentration of every ion at the inlet.
+        facets: Whether to add the symmetry terms of the charge of diffusion.
+
+    Returns:
+        The conduction in each region, and with ``facets`` the symmetry terms
+        on the interior facets and at the inlet.
+    """
+    charge: Residual = ElectrolyteConduction(
+        "charge", potential, electrolyte, regions[0]
+    )
+    charge += ElectrolyteConduction("charge_free", potential, electrolyte, regions[1])
+    if not facets:
+        return charge
+    domain = potential.domain
+    transport = domain.piecewise({r.markers: r.transport for r in regions}, cover=True)
+    quantity = electrolyte.diffusion_charge()
+    charge += InteriorSymmetry(
+        "charge_facets",
+        potential,
+        transport,
+        diffusivity_weight(transport),
+        quantity=quantity,
+    )
+    charge += NitscheSymmetry(
+        "charge_inlet",
+        potential,
+        transport,
+        electrolyte.diffusion_charge(reservoir),
+        inlet,
+        quantity=quantity,
+    )
+    return charge
+
+
+def create_full_transports(ions, electrolyte, potential, regions, inlet, reservoir):
+    """Create the transport of every ion, with all its terms.
+
+    Args:
+        ions: The ions, each with a field of degree one.
+        electrolyte: The electrolyte of the ions.
+        potential: The electrolyte potential.
+        regions: The regions filled with electrolyte.
+        inlet: Facet markers of the inlet.
+        reservoir: The concentration of every ion at the inlet.
+
+    Returns:
+        A :class:`DiscontinuousNernstPlanck` of each ion, in a flow with
+        divergence that enters at the inlet.
+    """
+    velocity = create_diverging_velocity(ufl.SpatialCoordinate(potential.domain))
+    return [
+        DiscontinuousNernstPlanck(
+            ion.name,
+            ion,
+            electrolyte,
+            potential,
+            regions,
+            10.0,
+            velocity,
+            inlet,
+            reservoir[ion.name],
+        )
+        for ion in ions
+    ]
+
+
 @pytest.mark.parametrize("facets", [True, False])
 def test_charge_is_the_charge_weighted_sum_of_the_species(facets, box):
-    """The charge equation of ions of degree one is their equations times z F.
+    """The reduced charge equation is the full ion equations times z F.
 
-    - With the symmetry terms of the charge of diffusion, the sum holds, as
-      for continuous ions.
-    - Without them, it does not.
-    - The test function is continuous, and there is no flow.
+    A discontinuous half-cell solves a reduced charge equation: the
+    conduction in the cells, and the symmetry terms of the charge of
+    diffusion. The test assembles both sides of
+    :eq:`discontinuous-half-cell-charge` with one continuous test function v:
+
+    - the reduced charge equation, R_phi(v);
+    - every term of every ion's transport, times z_k F, sum_k z_k F R_k(v).
+
+    The two sides agree to round-off only if the terms that the reduced
+    equation leaves out vanish:
+
+    - the consistency, penalty and upwind terms, as v is continuous;
+    - Nitsche's terms and the inflow at the inlet, as v vanishes there;
+    - the advection and the divergence correction, as sulfate takes the
+      values of electroneutrality in every degree of freedom.
+
+    Without the symmetry terms, the two sides differ.
     """
     domain = Domain(DOMAIN, "triangle")
     regions = create_model_regions(domain)
     potential = Field("phi", domain, ("Lagrange", 1))
-    test = Field("test", domain, ("Lagrange", 1))
+    v = Field("v", domain, ("Lagrange", 1))
     all_ions = (*IONS, ("SO4", -2, SULFATE))
     fields = [Field(f"c_{name}", domain, ("DG", 1)) for name, _, _ in all_ions]
     ions = [
@@ -964,44 +1051,47 @@ def test_charge_is_the_charge_weighted_sum_of_the_species(facets, box):
         for (name, z, D), field in zip(all_ions, fields, strict=True)
     ]
     electrolyte = Electrolyte("e", domain, ions)
-    charge: Residual = ElectrolyteConduction(
-        "charge", potential, electrolyte, regions[0]
+    inlet = ("Left",)
+    reservoir = {"V2": 1.0, "V3": 2.0, "H": 3.0}
+    reservoir["SO4"] = sum(z * reservoir[name] for name, z, _ in IONS) / 2
+    charge = create_reduced_charge(
+        potential, electrolyte, regions, inlet, reservoir, facets
     )
-    charge += ElectrolyteConduction("charge_free", potential, electrolyte, regions[1])
-    if facets:
-        transport = domain.piecewise(
-            {r.markers: r.transport for r in regions}, cover=True
-        )
-        charge += InteriorSymmetry(
-            "charge_facets",
-            potential,
-            transport,
-            diffusivity_weight(transport),
-            quantity=electrolyte.diffusion_charge(),
-        )
-    species = [
-        DiscontinuousNernstPlanck(ion.name, ion, electrolyte, potential, regions, 10.0)
-        for ion in ions
-    ]
+    transports = create_full_transports(
+        ions, electrolyte, potential, regions, inlet, reservoir
+    )
 
     def tested(model: Residual, field: Field) -> ufl.Form:
-        """The residual of a field's equation, with the test function replaced."""
-        return ufl.replace(model.residual(), {field.v: test})
+        """The residual of a field's equation, tested with v."""
+        return ufl.replace(model.residual(), {field.v: v})
 
-    weighted = sum(
-        ion.charge * electrolyte.F * tested(model, ion.field)
-        for model, ion in zip(species, ions, strict=True)
+    reduced = tested(charge, potential)
+    full = sum(
+        ion.charge * electrolyte.F * tested(transport, ion.field)
+        for transport, ion in zip(transports, ions, strict=True)
     )
     disc = discretize(
-        [charge, *species, test], DomainMaps({DOMAIN: box("triangle", n=2)})
+        [charge, *transports, v], DomainMaps({DOMAIN: box("triangle", n=2)})
     )
     rng = np.random.default_rng(seed=3 + 100 * disc.comm.rank)
-    for field in (potential, test, *fields):
+    for field in (potential, *fields[:-1]):
         function = disc.function(field)
         function.x.array[:] = rng.uniform(0.5, 1.5, function.x.array.size)
         function.x.scatter_forward()
-    expected = disc.assemble_scalar(tested(charge, potential))
-    difference = disc.assemble_scalar(tested(charge, potential) - weighted)
+    # Sulfate balances the other ions in every degree of freedom, as all
+    # share the element
+    sulfate = disc.function(fields[-1])
+    sulfate.x.array[:] = (
+        sum(
+            z * disc.function(field).x.array
+            for (_, z, _), field in zip(IONS, fields[:-1], strict=True)
+        )
+        / 2
+    )
+    # v vanishes on the inlet, at x = 0
+    disc.function(v).interpolate(lambda x: x[0] * rng.uniform(0.5, 1.5, x.shape[1]))
+    expected = disc.assemble_scalar(reduced)
+    difference = disc.assemble_scalar(reduced - full)
     if facets:
         assert abs(difference) < 1e-10 * abs(expected)
     else:
