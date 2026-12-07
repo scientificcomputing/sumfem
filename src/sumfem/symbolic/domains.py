@@ -150,6 +150,10 @@ class Domain(ufl.Mesh):
     _centroids: ufl.core.expr.Expr | None
     """The centroids of the cells, created on first use."""
 
+    _coverings: list[tuple[tuple[str, ...], ...]]
+    """Regions of piecewise expressions that must cover every cell once, each
+    region a tuple of cell markers."""
+
     _one_sided: dict[str, tuple[Subdomain, str | None]]
     """Facet markers seen from one side: the subdomain of cells on that side,
     and its own facet marker, or ``None`` for its whole boundary."""
@@ -187,6 +191,7 @@ class Domain(ufl.Mesh):
         self._measures = {}
         self._indicators = {}
         self._centroids = None
+        self._coverings = []
         self._one_sided = {}
         self._interfaces = {}
         self._length_scale = float(length_scale)
@@ -405,9 +410,19 @@ class Domain(ufl.Mesh):
             self._centroids = total / count
         return self._centroids
 
+    @property
+    def coverings(self) -> tuple[tuple[tuple[str, ...], ...], ...]:
+        """The regions of piecewise expressions that must cover every cell once.
+
+        See the argument ``cover`` of :meth:`piecewise`. Each region is a
+        tuple of cell markers.
+        """
+        return tuple(self._coverings)
+
     def piecewise(
         self,
         values: Mapping[str | tuple[str, ...], ufl.core.expr.Expr | npt.ArrayLike],
+        cover: bool = False,
     ) -> ufl.core.expr.Expr:
         r"""One expression over the union of regions, each region's value on it.
 
@@ -425,6 +440,11 @@ class Domain(ufl.Mesh):
              \end{cases} \\
              D_i \cap D_j &= \emptyset \text{ for } i \neq j.
            \end{aligned}
+
+        A value :math:`K_i` may vary within its region, e.g. an expression of
+        a field, so :math:`K` is not piecewise constant in general. It jumps
+        across the boundaries between regions, so it is not continuous, but it
+        is in :math:`L^2(\Omega)` if every :math:`K_i` is in :math:`L^2(D_i)`.
 
         Note:
             A cell takes its region's value through nested conditionals on the
@@ -451,6 +471,11 @@ class Domain(ufl.Mesh):
                 is a cell marker, or a tuple of cell markers whose cells
                 together make the region. A value is an expression, e.g. a
                 parameter or an expression of a field, or a number.
+            cover: Whether the regions must cover every cell exactly once,
+                e.g. a coefficient that is needed everywhere. The
+                discretization checks this from the cell markers of the mesh
+                when it fills the indicators of the regions, and raises a
+                ``ValueError`` for cells in no region or in several.
 
         Returns:
             The expression.
@@ -460,7 +485,14 @@ class Domain(ufl.Mesh):
         """
         from .terminals import create_piecewise
 
-        return create_piecewise(self, values)
+        expression = create_piecewise(self, values)
+        if cover:
+            regions = tuple(
+                (key,) if isinstance(key, str) else tuple(key) for key in values
+            )
+            if regions not in self._coverings:
+                self._coverings.append(regions)
+        return expression
 
     # Shortcuts for measure() with the integral type bound. Each takes
     # (*markers, degree=None, metadata=None).

@@ -161,13 +161,26 @@ print_markers(from_gmsh)
 # \end{aligned}
 # $$ (mesh-data-piecewise)
 #
-# The regions must not overlap. The discretization finds the region of each
-# cell from the markers of the mesh. A value $K_i$ is a number or any UFL
-# expression, e.g. a {py:class}`Parameter <sumfem.symbolic.Parameter>`, set
-# after discretization, or an expression of a field. Here $K$ is a
-# diffusivity, of a liquid on the left half $D_L$ of the rectangle and of the
-# liquid in a porous medium of porosity $\varepsilon$ on the right half $D_R$,
-# corrected by {py:func}`bruggeman <sumfem.models.bruggeman>`:
+# The discretization finds the region of each cell from the markers of the
+# mesh.
+#
+# ```{admonition} Regions must not overlap, and must cover every cell where needed
+# :class: note
+#
+# - Two regions that share a cell would give that cell two values.
+# - A cell outside every region gets $K = 0$, which is wrong for a quantity
+#   such as a diffusivity.
+# - With `cover=True`, the discretization checks that the regions cover every
+#   cell exactly once. It raises a `ValueError` otherwise.
+# ```
+#
+# A value $K_i$ is a number or any UFL expression, e.g. a
+# {py:class}`Parameter <sumfem.symbolic.Parameter>` that we set after
+# discretization, or an expression of a field. Here, $K$ is the diffusivity
+# of a liquid on the left half $D_L$ of the rectangle, and of the liquid in a
+# porous medium of porosity $\varepsilon$ on the right half $D_R$. We correct
+# the right half's diffusivity with
+# {py:func}`bruggeman <sumfem.models.bruggeman>`:
 #
 # $$
 # \begin{aligned}
@@ -176,13 +189,14 @@ print_markers(from_gmsh)
 # \end{aligned}
 # $$ (mesh-data-bruggeman)
 #
-# The porosity is a parameter, so $K_R$ is an expression:
+# The porosity is a parameter, so $K_R$ is an expression. The diffusivity is
+# needed in every cell, so we pass `cover=True`:
 
 domain = symbolic.Domain("rectangle", "triangle")
 K_0 = 1.0
 porosity = symbolic.Parameter("porosity", domain, default=0.4)
 K_L, K_R = K_0, models.bruggeman(K_0, porosity)
-K = domain.piecewise({"LeftHalf": K_L, "RightHalf": K_R})
+K = domain.piecewise({"LeftHalf": K_L, "RightHalf": K_R}, cover=True)
 
 # In a model, it is an expression like any other. Unlike the hydrogen transport
 # of {doc}`../tutorials/11_lagrange_multipliers`, with a field in each material
