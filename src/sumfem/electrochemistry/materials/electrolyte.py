@@ -22,7 +22,13 @@ from sumfem.symbolic import (
 )
 from sumfem.symbolic.si import CONCENTRATION, DIFFUSIVITY, to_si
 
-__all__ = ["Electrolyte", "Ion", "check_balance", "complete_by_electroneutrality"]
+__all__ = [
+    "Electrolyte",
+    "Ion",
+    "check_balance",
+    "check_transported",
+    "complete_by_electroneutrality",
+]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -112,8 +118,12 @@ class Electrolyte:
     :class:`~sumfem.electrochemistry.ButlerVolmer`, build their terms from
     one electrolyte, so they agree on these quantities.
 
-    At most one ion :math:`b` may have no field, see :attr:`balanced`. Its
-    concentration follows from :eq:`electroneutrality`:
+    The transported ions have a field: their concentrations are unknowns,
+    each with a transport equation, e.g.
+    :class:`~sumfem.electrochemistry.NernstPlanck`, see
+    :func:`check_transported`. At most one ion :math:`b` has no field, see
+    :attr:`balanced`. Its concentration follows from
+    :eq:`electroneutrality`:
 
     .. math::
        :label: balanced-ion
@@ -547,6 +557,29 @@ def check_balance(ions: typing.Sequence[Ion]) -> Ion | None:
             f"{ion.name!r}."
         )
     return ion
+
+
+def check_transported(ion: Ion, electrolyte: Electrolyte) -> None:
+    """Check that an ion is a transported ion of an electrolyte.
+
+    A transported ion has a field, so it can have a transport equation. The
+    ion without one follows from :eq:`balanced-ion` instead.
+
+    Args:
+        ion: The ion.
+        electrolyte: The electrolyte.
+
+    Raises:
+        ValueError: If the ion is not in the electrolyte.
+        TypeError: If the ion follows from electroneutrality.
+    """
+    if electrolyte.ions.get(ion.name) is not ion:
+        raise ValueError(f"Ion {ion.name!r} is not in {electrolyte.name!r}.")
+    if ion.concentration is None:
+        raise TypeError(
+            f"Ion {ion.name!r} follows from electroneutrality, "
+            "so it has no transport equation."
+        )
 
 
 def complete_by_electroneutrality(
