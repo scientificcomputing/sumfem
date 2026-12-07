@@ -7,9 +7,12 @@ import ufl
 
 from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
+    DiscontinuousNernstPlanck,
     Electrolyte,
     ElectrolyteConduction,
+    FiniteVolumeNernstPlanck,
     Ion,
+    IonTransport,
     MassTransferButlerVolmer,
     NernstPlanck,
     PorousElectrode,
@@ -17,7 +20,14 @@ from sumfem.electrochemistry import (
     TransientNernstPlanck,
 )
 from sumfem.models import Accumulation, Diffusion
-from sumfem.symbolic import Domain, Field, Parameter, build_system
+from sumfem.symbolic import (
+    ComponentError,
+    Domain,
+    Field,
+    KnownCoefficient,
+    Parameter,
+    build_system,
+)
 
 CONCENTRATION = syu.mol / syu.m**3
 
@@ -180,20 +190,72 @@ def test_transport_needs_a_transported_ion_of_the_electrolyte(domain):
         NernstPlanck("V2", stranger, electrolyte, phi_l)
 
 
+@pytest.mark.parametrize("spec", [("Lagrange", 1), ("DG", 0), ("DG", 1)])
+def test_facet_models_need_a_discontinuous_concentration_of_their_degree(domain, spec):
+    """The two-point fluxes need degree zero; the interior penalty, one or higher."""
+    c = Field("c", domain, spec, unit=CONCENTRATION)
+    ions = [Ion("V2", 2, 2.4e-10, c), Ion("SO4", -2, 1.065e-9)]
+    electrolyte = Electrolyte("e", domain, ions)
+    _, phi_l = potentials(domain)
+    G = Field("G", domain, ("DG", 0, (2,)))
+    centroids = KnownCoefficient("centroids", domain, ("DG", 0, (2,)))
+    if spec != ("DG", 0):
+        with pytest.raises(ComponentError, match="degree 0,"):
+            FiniteVolumeNernstPlanck(
+                "V2", ions[0], electrolyte, phi_l, [Region()], G, centroids
+            )
+    if spec != ("DG", 1):
+        with pytest.raises(ComponentError, match="degree 1 or higher"):
+            DiscontinuousNernstPlanck(
+                "V2", ions[0], electrolyte, phi_l, [Region()], 10.0
+            )
+
+
+def test_diffusion_charge_needs_the_value_of_every_transported_ion(domain):
+    electrolyte = Electrolyte("e", domain, vanadium(domain))
+    with pytest.raises(ValueError, match="'H'"):
+        electrolyte.diffusion_charge({"V2": 1.0, "V3": 2.0})
+
+
 def test_transient_transport_is_storage_and_transport(domain):
-    """The balance of an ion is its storage, weighted with the porosity, and
-    its Nernst-Planck transport, and needs a transported ion."""
+    """The balance of an ion is its storage in the region and its transport."""
     ions = vanadium(domain)
     electrolyte = Electrolyte("e", domain, ions)
     _, phi_l = potentials(domain)
     region = Region(("Electrode",), porosity=0.7)
-    balance = TransientNernstPlanck("V2", ions[0], electrolyte, phi_l, region)
-    storage, transport = balance.components
+    transport = NernstPlanck("V2_transport", ions[0], electrolyte, phi_l, region)
+    balance = TransientNernstPlanck("V2", transport)
     assert [m.name for m in balance.components] == ["V2_storage", "V2_transport"]
-    assert isinstance(storage, Accumulation) and isinstance(transport, NernstPlanck)
-    assert balance.ion is ions[0]
-    with pytest.raises(TypeError, match="electroneutrality"):
-        TransientNernstPlanck("SO4", ions[3], electrolyte, phi_l)
+    assert isinstance(balance.components[0], Accumulation)
+    assert balance.ion is ions[0] and balance.transport is transport
+    assert isinstance(transport, IonTransport)
+
+
+@pytest.mark.parametrize("degree", [0, 1])
+def test_discontinuous_transport_stores_in_each_region(domain, degree):
+    """A discontinuous ion's balance stores in each region of its transport."""
+    c = Field("c", domain, ("DG", degree), unit=CONCENTRATION)
+    ions = [Ion("V2", 2, 2.4e-10, c), Ion("SO4", -2, 1.065e-9)]
+    electrolyte = Electrolyte("e", domain, ions)
+    _, phi_l = potentials(domain)
+    regions = [Region(("Electrode",), porosity=0.7), Region(("Channel",))]
+    transport: FiniteVolumeNernstPlanck | DiscontinuousNernstPlanck
+    if degree == 0:
+        G = Field("G", domain, ("DG", 0, (2,)))
+        centroids = KnownCoefficient("centroids", domain, ("DG", 0, (2,)))
+        transport = FiniteVolumeNernstPlanck(
+            "V2_transport", ions[0], electrolyte, phi_l, regions, G, centroids
+        )
+    else:
+        transport = DiscontinuousNernstPlanck(
+            "V2_transport", ions[0], electrolyte, phi_l, regions, 10.0
+        )
+    assert isinstance(transport, IonTransport)
+    balance = TransientNernstPlanck("V2", transport)
+    storage = balance.components[:2]
+    assert [m.name for m in storage] == ["V2_storage_Electrode", "V2_storage_Channel"]
+    assert all(isinstance(m, Accumulation) for m in storage)
+    assert balance.components[2:] == transport.components
 
 
 def test_a_vanadium_electrode_has_consistent_units(domain):

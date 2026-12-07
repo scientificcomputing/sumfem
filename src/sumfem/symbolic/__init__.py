@@ -8,7 +8,8 @@
 - :class:`Field`, :class:`Parameter`, :class:`KnownCoefficient`: the named
   objects residuals and functionals are written with, with units, and the
   :class:`Indicator` of marked cells, from :meth:`Domain.indicator`, which
-  :meth:`Domain.piecewise` builds expressions with a value per region from.
+  :meth:`Domain.piecewise` builds expressions with a value per region from,
+  and :func:`check_discontinuous` for the fields of facet terms.
 - :class:`Residual`: a reusable contribution to a residual, summed with
   ``+`` into a :class:`ResidualSum`.
 - :class:`Functional`: a reusable contribution to a scalar functional,
@@ -51,6 +52,7 @@ from .coordinates import (
 )
 from .coupling import Sequential
 from .domains import Domain, Subdomain
+from .elements import check_discontinuous
 from .expressions import as_expr
 from .system import System, build_system
 from .terminals import (
@@ -116,6 +118,7 @@ __all__ = [
     "as_expr",
     "boltzmann_constant",
     "build_system",
+    "check_discontinuous",
     "check_units",
     "equation_dimensions",
     "equation_scales",

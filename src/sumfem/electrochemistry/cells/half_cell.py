@@ -41,6 +41,7 @@ from ..models import (
     ButlerVolmer,
     ElectrolyteConduction,
     MassTransferButlerVolmer,
+    NernstPlanck,
     PistonVelocityButlerVolmer,
     TransientNernstPlanck,
 )
@@ -619,16 +620,15 @@ class RedoxHalfCell:
                 )
             )
             for ion in self._concentrations:
-                models.append(
-                    TransientNernstPlanck(
-                        f"{name}_{ion}{suffix}",
-                        e[ion],
-                        e,
-                        self._phi_l,
-                        region,
-                        velocity,
-                    )
+                transport = NernstPlanck(
+                    f"{name}_{ion}{suffix}_transport",
+                    e[ion],
+                    e,
+                    self._phi_l,
+                    region,
+                    velocity,
                 )
+                models.append(TransientNernstPlanck(f"{name}_{ion}{suffix}", transport))
         # The ions that the flow carries out of the cell
         if outlet:
             assert velocity is not None

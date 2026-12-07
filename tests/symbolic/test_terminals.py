@@ -13,7 +13,7 @@ from sumfem.symbolic import (
     as_expr,
     value_at_defaults,
 )
-from sumfem.symbolic.elements import as_element
+from sumfem.symbolic.elements import as_element, check_discontinuous
 from sumfem.symbolic.terminals import FieldRole, FieldTerminal, field_of
 
 
@@ -117,6 +117,22 @@ def test_element_objects_are_checked_against_the_domain(domain):
         as_element(("Lagrange",), domain)
     with pytest.raises(TypeError):
         as_element(3, domain)
+
+
+@pytest.mark.parametrize(
+    "spec, degrees, message",
+    [
+        (("Lagrange", 1), {}, "degree 0 or higher"),
+        (("DG", 1), {"max_degree": 0}, "degree 0,"),
+        (("DG", 0), {"min_degree": 1}, "degree 1 or higher"),
+        (("DG", 2), {"min_degree": 0, "max_degree": 1}, "degree 0 to 1"),
+    ],
+)
+def test_check_discontinuous(domain, spec, degrees, message):
+    """A continuous element, or one of another degree, fails the check."""
+    check_discontinuous(Field("c", domain, ("DG", 1)), "c", 1, 1)
+    with pytest.raises(ComponentError, match=message):
+        check_discontinuous(Field("c", domain, spec), "c", **degrees)
 
 
 def test_real_field(domain):

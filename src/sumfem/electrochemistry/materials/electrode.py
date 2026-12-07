@@ -44,9 +44,9 @@ class Region:
 
     @property
     def transport(self) -> ufl.core.expr.Expr | float:
-        r"""Correction of diffusivities, Bruggeman's :math:`\varepsilon^b`.
+        r"""Correction factor :math:`f` of the diffusivities, :math:`\varepsilon^b`.
 
-        It is one in free electrolyte, with porosity one.
+        Bruggeman's correction, one in free electrolyte, with porosity one.
         """
         return bruggeman(1.0, self.porosity, self.bruggeman_exponent)
 
