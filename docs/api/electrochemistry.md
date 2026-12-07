@@ -20,6 +20,10 @@
 
 .. autoclass:: Ion
    :members:
+
+.. autofunction:: check_balance
+
+.. autofunction:: complete_by_electroneutrality
 ```
 
 ### Redox couples
@@ -57,6 +61,16 @@
    :members:
 
 .. autoclass:: TransientNernstPlanck
+   :members:
+```
+
+### Discontinuous concentrations
+
+```{eval-rst}
+.. autoclass:: NernstPlanckTwoPointFluxes
+   :members:
+
+.. autoclass:: NernstPlanckFacets
    :members:
 ```
 

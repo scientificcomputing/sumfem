@@ -17,11 +17,12 @@ from sumfem.symbolic import (
     ExpressionOrDefault,
     Field,
     Parameter,
+    as_expr,
     expression_or_parameter,
 )
 from sumfem.symbolic.si import CONCENTRATION, DIFFUSIVITY, to_si
 
-__all__ = ["Electrolyte", "Ion"]
+__all__ = ["Electrolyte", "Ion", "check_balance", "complete_by_electroneutrality"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -93,28 +94,55 @@ class Electrolyte:
        :label: electrolyte-current
 
        \begin{aligned}
-         \mathbf{i}_l &= F \sum_k z_k \mathbf{N}_k, \\
-         \mathbf{i}_l &= -\kappa \nabla \phi
-           - F \sum_k z_k t D_k \nabla c_k, \\
+         \mathbf{i}_l &= F \sum_k z_k \mathbf{N}_k \\
+           &= -\kappa \nabla \phi - F \sum_k z_k t D_k \nabla c_k, \\
          \kappa &= \frac{F^2}{R T} \sum_k z_k^2 t D_k c_k,
        \end{aligned}
 
     with the electrolyte potential :math:`\phi`, the ionic
     :meth:`conductivity` :math:`\kappa`, the current of diffusion,
     :meth:`diffusion_current`, and a correction :math:`t` of every
-    diffusivity, e.g. Bruggeman's in a porous electrode. Advection carries
-    no charge, by :eq:`electroneutrality`. The transport, conduction and
-    reaction models, e.g. :class:`~sumfem.electrochemistry.NernstPlanck`,
+    diffusivity, e.g. Bruggeman's in a porous electrode. The first equality
+    defines the current as the charge that the ions carry. Inserting the
+    Nernst-Planck fluxes gives the second, as advection carries no charge by
+    :eq:`electroneutrality`. :meth:`current_density` computes the second
+    form. The transport, conduction and reaction models, e.g.
+    :class:`~sumfem.electrochemistry.NernstPlanck`,
     :class:`~sumfem.electrochemistry.ElectrolyteConduction` and
     :class:`~sumfem.electrochemistry.ButlerVolmer`, build their terms from
     one electrolyte, so they agree on these quantities.
 
-    At most one ion may have no field. Its concentration follows from
-    :eq:`electroneutrality`, see :attr:`balanced`. Nothing keeps that
-    concentration positive, so choose the most abundant ion of the
-    supporting electrolyte, e.g. sulfate in a vanadium electrolyte, never an
-    ion of a reaction, and check its minimum, e.g. with
-    :meth:`~sumfem.electrochemistry.RedoxHalfCell.minimum_balanced_concentration`.
+    At most one ion :math:`b` may have no field, see :attr:`balanced`. Its
+    concentration follows from :eq:`electroneutrality`:
+
+    .. math::
+       :label: balanced-ion
+
+       \begin{aligned}
+         c_b &= -\frac{1}{z_b} \sum_{k \neq b} z_k c_k.
+       \end{aligned}
+
+    Its gradient is the same combination of the other ions' gradients:
+
+    .. math::
+       :label: balanced-ion-gradient
+
+       \begin{aligned}
+         \nabla c_b &= -\frac{1}{z_b} \sum_{k \neq b} z_k \nabla c_k.
+       \end{aligned}
+
+    :meth:`diffusion_charge` and :meth:`concentration_gradient` also apply
+    these equations to given quantities of the transported ions, in place of
+    their fields, see :func:`complete_by_electroneutrality`.
+
+    .. note::
+
+       Nothing keeps :math:`c_b` positive. Choose as :math:`b` the most
+       abundant ion of the supporting electrolyte, e.g. sulfate in a vanadium
+       electrolyte, and never an ion of a reaction. Check its minimum, e.g.
+       with
+       :meth:`~sumfem.electrochemistry.RedoxHalfCell.minimum_balanced_concentration`.
+
     Without ions, the electrolyte has a uniform composition, and only
     provides the constants, the temperature and the properties of the
     solution.
@@ -190,7 +218,7 @@ class Electrolyte:
         names = [ion.name for ion in ions]
         if len(set(names)) != len(names):
             raise ValueError(f"Ion names must be unique, got {names}.")
-        balanced = _check_balance(ions)
+        check_balance(ions)
         self._name = name
         self._F = Parameter(
             f"{name}.F",
@@ -237,12 +265,10 @@ class Electrolyte:
             )
             for ion in ions
         }
-        self._concentrations: dict[str, ufl.core.expr.Expr] = {
+        fields = {
             ion.name: ion.concentration for ion in ions if ion.concentration is not None
         }
-        charge = sum(self._ions[n].charge * c for n, c in self._concentrations.items())
-        if balanced is not None:
-            self._concentrations[balanced.name] = -charge / balanced.charge
+        self._concentrations = complete_by_electroneutrality(ions, fields, "fields")
 
     @property
     def name(self) -> str:
@@ -344,8 +370,92 @@ class Electrolyte:
         )
         return self._F**2 / (self._R * self._T) * correction * total
 
+    def concentration_gradient(
+        self,
+        name: str,
+        gradients: typing.Mapping[str, ufl.core.expr.Expr] | None = None,
+    ) -> ufl.core.expr.Expr:
+        r"""The gradient of the concentration of an ion.
+
+        By default, this is the gradient of the ion's field, or
+        :eq:`balanced-ion-gradient` for the ion without one. Given gradients
+        replace those of the fields, e.g. reconstructed gradients of piecewise
+        constants, whose own gradients vanish in each cell.
+
+        Args:
+            name: Name of the ion.
+            gradients: Gradients :math:`\mathbf{G}_k` of the concentrations of
+                the transported ions, by name, in place of their own. The ion
+                without a field then takes :eq:`balanced-ion-gradient` with
+                :math:`\mathbf{G}_k` in place of :math:`\nabla c_k`.
+
+        Returns:
+            The gradient.
+
+        Raises:
+            ValueError: If a transported ion has no gradient.
+
+        Example:
+            Here the vanadium ions and protons have piecewise constant
+            fields, and sulfate has none. Each transported ion takes its cell
+            gradient ``G[name]``, and sulfate takes
+            :eq:`balanced-ion-gradient` of them::
+
+                G = {name: Field(f"G_{name}", domain, ("DG", 0, (2,)))
+                     for name in ("V2", "V3", "H")}
+                grad_sulfate = electrolyte.concentration_gradient("SO4", G)
+        """
+        if gradients is None:
+            return ufl.grad(self.concentration(name))
+        return complete_by_electroneutrality(
+            self._ions.values(), gradients, "gradients"
+        )[name]
+
+    def diffusion_charge(
+        self,
+        values: typing.Mapping[str, ufl.core.expr.Expr | float] | None = None,
+    ) -> ufl.core.expr.Expr:
+        r"""The charge of diffusion, :math:`q = F \sum_k z_k D_k c_k`.
+
+        Its gradient, times the correction :math:`t`, is the current of
+        diffusion where :math:`t` is constant, see :meth:`diffusion_current`.
+
+        Args:
+            values: Concentrations of the transported ions, by name, in place
+                of their own, e.g. the values at an inlet. The ion without a
+                field then takes its value from these by :eq:`balanced-ion`.
+
+        Returns:
+            The charge of diffusion.
+
+        Raises:
+            ValueError: If a transported ion has no value.
+
+        Example:
+            At an inlet, the values of the vanadium ions depend on the state
+            of charge ``soc``, a parameter, and sulfate takes
+            :eq:`balanced-ion` of the values::
+
+                soc = Parameter("soc", domain, default=0.5)
+                inlet = electrolyte.diffusion_charge(
+                    {"V2": 1000.0 * soc, "V3": 1000.0 * (1 - soc), "H": 4000.0}
+                )
+        """
+        concentrations = (
+            self._concentrations
+            if values is None
+            else complete_by_electroneutrality(self._ions.values(), values, "values")
+        )
+        total = sum(
+            self._ions[n].charge * self.diffusivity(n) * c
+            for n, c in concentrations.items()
+        )
+        return self._F * total
+
     def diffusion_current(
-        self, correction: ufl.core.expr.Expr | float = 1.0
+        self,
+        correction: ufl.core.expr.Expr | float = 1.0,
+        gradients: typing.Mapping[str, ufl.core.expr.Expr] | None = None,
     ) -> ufl.core.expr.Expr:
         r"""The current of diffusion, :math:`F \sum_k z_k t D_k \nabla c_k`.
 
@@ -353,9 +463,17 @@ class Electrolyte:
 
         Args:
             correction: See :meth:`conductivity`.
+            gradients: Gradients of the concentrations of the transported
+                ions, by name, in place of their own, see
+                :meth:`concentration_gradient`.
+
+        Returns:
+            The current density of diffusion.
         """
         total = sum(
-            s.charge * self.diffusivity(s.name) * ufl.grad(self.concentration(s.name))
+            s.charge
+            * self.diffusivity(s.name)
+            * self.concentration_gradient(s.name, gradients)
             for s in self._ions.values()
         )
         return self._F * correction * total
@@ -364,6 +482,7 @@ class Electrolyte:
         self,
         potential: ufl.core.expr.Expr,
         correction: ufl.core.expr.Expr | float = 1.0,
+        gradients: typing.Mapping[str, ufl.core.expr.Expr] | None = None,
     ) -> ufl.core.expr.Expr:
         r"""The current density :math:`\mathbf{i}_l` of :eq:`electrolyte-current`.
 
@@ -374,14 +493,28 @@ class Electrolyte:
         Args:
             potential: The electrolyte potential :math:`\phi`.
             correction: See :meth:`conductivity`.
+            gradients: Gradients of the concentrations of the transported
+                ions, by name, in place of their own, see
+                :meth:`concentration_gradient`.
+
+        Returns:
+            The current density.
         """
         return -self.conductivity(correction) * ufl.grad(
             potential
-        ) - self.diffusion_current(correction)
+        ) - self.diffusion_current(correction, gradients)
 
 
-def _check_balance(ions: typing.Sequence[Ion]) -> Ion | None:
+def check_balance(ions: typing.Sequence[Ion]) -> Ion | None:
     """Check that electroneutrality can give the ion without a field, if any.
+
+    :eq:`electroneutrality` is one equation, which :eq:`balanced-ion` solves
+    for the ion :math:`b` without a field. It can do so only if
+
+    - at most one ion has no field, as one equation gives one unknown;
+    - :math:`b` has a charge, as :eq:`balanced-ion` divides by :math:`z_b`;
+    - another ion has a field, as the sum in :eq:`balanced-ion` is empty
+      otherwise.
 
     Args:
         ions: The ions of an electrolyte.
@@ -414,3 +547,51 @@ def _check_balance(ions: typing.Sequence[Ion]) -> Ion | None:
             f"{ion.name!r}."
         )
     return ion
+
+
+def complete_by_electroneutrality(
+    ions: typing.Collection[Ion],
+    quantities: typing.Mapping[str, ufl.core.expr.Expr | float],
+    what: str = "quantities",
+) -> dict[str, ufl.core.expr.Expr]:
+    r"""The quantity of every ion, from the quantities of the transported ions.
+
+    The transported ions are those with a field, the unknowns of the system.
+    Each of them needs its quantity :math:`q_k` in ``quantities``, e.g. its
+    field, its concentration at an inlet or its gradient. The ion :math:`b`
+    without a field takes its quantity from :eq:`electroneutrality`, whose
+    charges weighted by the quantities sum to zero:
+
+    .. math::
+
+       \begin{aligned}
+         \sum_{k \neq b} z_k q_k + z_b q_b &= 0, \\
+         q_b &= -\frac{1}{z_b} \sum_{k \neq b} z_k q_k.
+       \end{aligned}
+
+    Electroneutrality is linear in the concentrations, so the first equation
+    holds for their gradients too.
+
+    Args:
+        ions: The ions of an electrolyte, checked by :func:`check_balance`.
+        quantities: The quantity of each transported ion, by name. Other
+            names are ignored.
+        what: What the quantities are, e.g. ``"values"``, for the error
+            message.
+
+    Returns:
+        The quantity of every ion, by name.
+
+    Raises:
+        ValueError: If a transported ion has no quantity.
+    """
+    transported = [ion for ion in ions if ion.concentration is not None]
+    missing = [ion.name for ion in transported if ion.name not in quantities]
+    if missing:
+        raise ValueError(f"No {what} of the concentrations of {missing}.")
+    complete = {ion.name: as_expr(quantities[ion.name]) for ion in transported}
+    for ion in ions:
+        if ion.concentration is None:
+            charge = sum(k.charge * complete[k.name] for k in transported)
+            complete[ion.name] = -charge / ion.charge
+    return complete
