@@ -172,6 +172,8 @@ print_markers(from_gmsh)
 #   such as a diffusivity.
 # - With `cover=True`, the discretization checks that the regions cover every
 #   cell exactly once. It raises a `ValueError` otherwise.
+# - The key `()`, a region without markers, is the whole domain, as for a
+#   measure without markers. It must then be the only region.
 # ```
 #
 # A value $K_i$ is a number or any UFL expression, e.g. a
