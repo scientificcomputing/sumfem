@@ -27,6 +27,9 @@
 # - Couple the half-cell to the flow in the electrode and the channels, with
 #   the current of the cell balanced between the membrane and the smaller
 #   current collector
+# - Discretize the concentrations with piecewise constants, as the mesh is too
+#   coarse for continuous ones, and correct for the discrete flow, which is
+#   not divergence free in each cell
 #
 # ## The model
 #
@@ -77,9 +80,15 @@ import sympy.physics.units as syu
 import ufl
 
 from sumfem import discrete, solvers, symbolic
-from sumfem.electrochemistry import Ion, PorousElectrode, RedoxCouple, RedoxHalfCell
+from sumfem.electrochemistry import (
+    FiniteVolumeHalfCell,
+    Ion,
+    PorousElectrode,
+    RedoxCouple,
+)
 from sumfem.models import Brinkman, BrinkmanForchheimer, GradDiv, NavierStokes, Stokes
 from sumfem.plotting import gather_grid
+from sumfem.post_processing import function_range
 
 # -
 
@@ -316,7 +325,14 @@ flow_bcs = [
 # {doc}`vanadium_half_cell_2d`. The electrolyte fills the `channels` too.
 # The membrane is larger than the current collector, which the channels
 # partly cover, so the cell's current density, given at the membrane, is
-# scaled at the collector by the ratio of their areas:
+# scaled at the collector by the ratio of their areas.
+#
+# As in {doc}`vanadium_half_cell_2d`, the concentrations are piecewise
+# constants, and the flow brings the reservoir's in at the `inlet`. The
+# velocity of Taylor-Hood elements is not divergence free in each cell. The
+# half-cell corrects for this, so that a uniform concentration stays uniform.
+# On the `walls`, as on the current collector and the outlet, the
+# least-squares gradients of the concentrations have no normal component:
 
 # +
 diffusivity = syu.m**2 / syu.second
@@ -341,7 +357,7 @@ couple = RedoxCouple(
     formal_potential=-0.36 * syu.volt,
     oxidation_on_discharge=True,
 )
-cell = RedoxHalfCell(
+cell = FiniteVolumeHalfCell(
     domain,
     ions,
     reservoir,
@@ -350,11 +366,12 @@ cell = RedoxHalfCell(
     channels=channels,
     velocity=u,
     outlet=("Outlet",),
+    inlet=("Inlet",),
+    walls=("Walls",),
     proton_flux=True,
     density=density,
     viscosity=viscosity,
 )
-inlet = cell.inlet_conditions("Inlet")
 # -
 
 # ## Solving the flow
@@ -364,7 +381,7 @@ inlet = cell.inlet_conditions("Inlet")
 
 # +
 disc = discrete.discretize(
-    [*flow_systems, *flow_bcs, cell.model, *inlet],
+    [*flow_systems, *flow_bcs, cell.model],
     discrete.DomainMaps({domain: marked}),
     max_quadrature_degree=4,
 )
@@ -390,6 +407,28 @@ print(f"Outflow over inflow: {outflow / inflow:.8f}")
 assert inflow > 0 and np.isclose(outflow, inflow, rtol=1e-8)
 # -
 
+# We evaluate the mesh Péclet number {eq}`mesh-peclet` of
+# {doc}`vanadium_half_cell_2d` at the centre of each cell, and take its
+# largest value:
+
+# +
+cell_space = dolfinx.fem.functionspace(data.mesh, ("DG", 0))
+mesh_peclet = dolfinx.fem.Function(cell_space)
+d_V2 = float(disc.value(cell.electrolyte.diffusivity("V2")))
+mesh_peclet.interpolate(
+    dolfinx.fem.Expression(
+        disc[ufl.sqrt(ufl.dot(u, u)) * ufl.CellDiameter(domain) / (2 * d_V2)],
+        cell_space.element.interpolation_points,
+    )
+)
+_, largest_peclet = function_range(mesh_peclet)
+print(f"Largest mesh Peclet number of V2+: {largest_peclet:.3g}")
+assert largest_peclet > 1
+# -
+
+# The largest mesh Péclet number exceeds one, so continuous concentrations
+# could oscillate where the flow is fastest.
+
 # ## Charge, rest and discharge
 #
 # The cell starts at rest, with the current balanced between the membrane
@@ -411,7 +450,7 @@ clock = symbolic.Clock(domain, dt=schedule[0][2][0][1])
 simulation = solvers.Simulation(
     disc,
     cell.model,
-    inlet,
+    [],
     clock=clock,
     scheme=solvers.BDF(1),
     petsc_options={"snes_linesearch_type": "bt", "snes_max_it": 100},
@@ -453,7 +492,7 @@ charge = np.array([r[3] for r in records])
 # voltage is lower on charge than on discharge. Sulfate, which follows from
 # electroneutrality, stays positive, see
 # {py:meth}`minimum_balanced_concentration
-# <sumfem.electrochemistry.RedoxHalfCell.minimum_balanced_concentration>`:
+# <sumfem.electrochemistry.HalfCell.minimum_balanced_concentration>`:
 
 # +
 steps = {mode: np.diff(charge[modes == mode]) for mode in ("charge", "discharge")}

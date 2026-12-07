@@ -25,6 +25,8 @@
 # - Couple the half-cell to the flow, which carries the ions in at the inlet
 #   and out at the outlet, and limits the kinetics by mass transfer to the
 #   fibres
+# - Discretize the concentrations with piecewise constants, the upwind finite
+#   volume scheme, which keeps fronts free of oscillations
 # - Name the dimensionless numbers of the flow from the expressions of the
 #   model
 # - Run the half-cell through a charging and discharging schedule, and plot
@@ -60,8 +62,8 @@
 #
 # The half-cell is that of {eq}`half-cell` in {doc}`vanadium_half_cell_1d`,
 # with three changes. The Nernst-Planck fluxes carry the ions with
-# $\mathbf{u}$. The concentrations of the reservoir hold at the inlet
-# instead of the membrane, the ions leave with the flow at the outlet, and
+# $\mathbf{u}$. The flow brings the concentrations of the reservoir in at the
+# inlet instead of the membrane, the ions leave with the flow at the outlet, and
 # the membrane passes the current of the cell as protons. The reaction takes
 # the concentrations at the surface of the fibres, which mass transfer from
 # the pores, at the rate $k_m (c - c_s)$, ties to the concentrations $c$ of
@@ -87,15 +89,22 @@ import sympy.physics.units as syu
 import ufl
 
 from sumfem import discrete, solvers, symbolic
-from sumfem.electrochemistry import Ion, PorousElectrode, RedoxCouple, RedoxHalfCell
+from sumfem.electrochemistry import (
+    FiniteVolumeHalfCell,
+    Ion,
+    PorousElectrode,
+    RedoxCouple,
+)
 from sumfem.models import BoundaryFlux, Darcy
 from sumfem.plotting import gather_grid
+from sumfem.post_processing import function_range
 
 # -
 
 # ## The electrode
 #
-# The cell is a rectangle of quadrilaterals, with its sides marked. They are
+# The cell is a rectangle of triangles, as the piecewise constant
+# concentrations below need simplices, with its sides marked. They are
 # located with a tolerance relative to the height, see
 # {ref}`units-length-scale`:
 
@@ -106,7 +115,7 @@ rectangle = dolfinx.mesh.create_rectangle(
     MPI.COMM_WORLD,
     np.array([[0.0, 0.0], [width, height]]),
     list(cells),
-    cell_type=dolfinx.mesh.CellType.quadrilateral,
+    cell_type=dolfinx.mesh.CellType.triangle,
     dtype=dtype,
 )
 tolerance = 100 * float(np.finfo(dtype).eps) * height
@@ -229,8 +238,16 @@ reservoir = {
 # The half-cell is the negative one of {doc}`vanadium_half_cell_1d`, with its
 # couple. The superficial velocity of the flow carries the ions and drives the mass
 # transfer to the fibres, which a velocity switches on. The flow carries the
-# ions out at the `outlet`, the membrane passes the current as protons with
-# `proton_flux`, and the reservoir concentrations hold at the inlet:
+# ions out at the `outlet`, and the membrane passes the current as protons with
+# `proton_flux`.
+#
+# The concentrations are piecewise constants, see
+# {ref}`vanadium-2d-piecewise-constants` for why. A
+# {py:class}`~sumfem.electrochemistry.FiniteVolumeHalfCell` transports each ion
+# by the upwind finite volume scheme of
+# {py:class}`~sumfem.electrochemistry.FiniteVolumeNernstPlanck`. The flow brings
+# the reservoir's concentrations in at the `inlet`, through integrals over the
+# inlet facets:
 
 # +
 couple = RedoxCouple(
@@ -240,7 +257,7 @@ couple = RedoxCouple(
     formal_potential=-0.36 * syu.volt,
     oxidation_on_discharge=True,
 )
-cell = RedoxHalfCell(
+cell = FiniteVolumeHalfCell(
     domain,
     ions,
     reservoir,
@@ -248,11 +265,11 @@ cell = RedoxHalfCell(
     electrode,
     velocity=darcy.superficial_velocity,
     outlet=("Outlet",),
+    inlet=("Inlet",),
     proton_flux=True,
     density=density,
     viscosity=viscosity,
 )
-inlet = cell.inlet_conditions("Inlet")
 # -
 
 # The flow and the half-cell are discretized together, so they share their
@@ -261,7 +278,7 @@ inlet = cell.inlet_conditions("Inlet")
 # solves the flow:
 
 disc = discrete.discretize(
-    [flow_system, outlet, cell.model, *inlet],
+    [flow_system, outlet, cell.model],
     discrete.DomainMaps({domain: marked}),
     max_quadrature_degree=4,
 )
@@ -315,6 +332,50 @@ assert reynolds < 1 and peclet > 1
 # The flow is creeping, so Darcy's law holds, yet it carries the ions along
 # the electrode faster than they diffuse.
 #
+# (vanadium-2d-piecewise-constants)=
+# ## Piecewise constants keep the concentrations free of oscillations
+#
+# Across a cell $K$ of diameter $h_K$, the mesh Péclet number
+#
+# $$
+# \begin{aligned}
+#   \mathrm{Pe}_K &= \frac{|\mathbf{u}| h_K}{2 D}
+# \end{aligned}
+# $$ (mesh-peclet)
+#
+# of V²⁺ compares the transport by the flow with diffusion. For steady
+# advection and diffusion in one dimension, continuous linear elements are
+# free of oscillations only where $\mathrm{Pe}_K \le 1$
+# {footcite}`BrooksHughes1982`. We evaluate {eq}`mesh-peclet` in each cell,
+# and take its largest value:
+
+# +
+cell_space = dolfinx.fem.functionspace(rectangle, ("DG", 0))
+mesh_peclet = dolfinx.fem.Function(cell_space)
+speed = ufl.sqrt(ufl.dot(darcy.superficial_velocity, darcy.superficial_velocity))
+mesh_peclet.interpolate(
+    dolfinx.fem.Expression(
+        disc[speed * ufl.CellDiameter(domain) / (2 * d_V2)],
+        cell_space.element.interpolation_points,
+    )
+)
+_, largest_peclet = function_range(mesh_peclet)
+print(f"Largest mesh Peclet number of V2+: {largest_peclet:.3g}")
+assert 0.5 < largest_peclet < 1
+# -
+
+# The largest mesh Péclet number lies just below one. A faster flow or a
+# coarser mesh would exceed one, as the mesh of {doc}`vanadium_half_cell_3d`
+# does. A linear scheme of higher order cannot remove the oscillations.
+# Godunov's theorem {footcite}`Godunov1959` states why: a linear scheme for
+# advection that creates no new extrema is at most first-order accurate. We
+# therefore accept first order, and use the piecewise constant concentrations
+# of {py:class}`~sumfem.electrochemistry.FiniteVolumeHalfCell`:
+#
+# - The upwind flux of the drift creates no new extrema.
+# - Each ion is conserved in every cell.
+# - The concentrations converge at first order.
+#
 # ## Charge, rest and discharge
 #
 # The schedule of {doc}`vanadium_half_cell_1d`, run by a
@@ -338,7 +399,7 @@ clock = symbolic.Clock(domain, dt=schedule[0][2][0][1])
 simulation = solvers.Simulation(
     disc,
     cell.model,
-    inlet,
+    [],
     clock=clock,
     scheme=solvers.BDF(1),
     petsc_options={"snes_linesearch_type": "bt", "snes_max_it": 100},
@@ -383,7 +444,7 @@ charge = np.array([r[3] for r in records])
 # that of the reservoir. Sulfate, which follows from electroneutrality, stays
 # positive, see
 # {py:meth}`minimum_balanced_concentration
-# <sumfem.electrochemistry.RedoxHalfCell.minimum_balanced_concentration>`:
+# <sumfem.electrochemistry.HalfCell.minimum_balanced_concentration>`:
 
 # +
 steps = {mode: np.diff(charge[modes == mode]) for mode in ("charge", "discharge")}
@@ -410,8 +471,9 @@ bottom.set_xlabel("Time (s)")
 top.legend()
 plt.show()
 
-# The local state of charge at the end of the charge, gathered from all
-# processes with {py:func}`gather_grid <sumfem.plotting.gather_grid>`. The
+# The local state of charge at the end of the charge, one value in each cell,
+# gathered from all processes with
+# {py:func}`gather_grid <sumfem.plotting.gather_grid>`. The
 # electrode is drawn in millimetres, widened to show its width:
 
 grid = gather_grid(charged)
