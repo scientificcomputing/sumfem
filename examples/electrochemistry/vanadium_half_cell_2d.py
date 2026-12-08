@@ -498,7 +498,7 @@ assert excursion["continuous"] > 0.1 and excursion["piecewise constant"] < 0.01
 # concentration of both near the inlet, one frame per step. The concentration
 # barely varies across the width of the electrode, so we raise each surface by
 # its excess over the start, and view it from the side. A grey plane marks the
-# start. Values further below it than `tolerance` times the jump are red:
+# start, so an undershoot dips below it:
 
 
 # +
@@ -536,7 +536,7 @@ def create_relief(
 # -
 
 # + tags=["hide-input"]
-tolerance, relief, region = 0.01, 1.0, 1.0
+relief, region = 1.0, 1.0
 if MPI.COMM_WORLD.rank == 0:
     plotter = pyvista.Plotter(shape=(1, 2), off_screen=True, window_size=[1000, 450])
     plotter.open_gif(Path("vanadium_half_cell_2d.gif"), fps=3)
@@ -551,8 +551,7 @@ if MPI.COMM_WORLD.rank == 0:
             plotter.add_mesh(
                 surface,
                 scalars="c_V2",
-                clim=[lower - tolerance * (upper - lower), upper],
-                below_color="red",
+                clim=[lower, upper],
                 show_scalar_bar=column == 1,
                 scalar_bar_args={
                     "title": "V2+ (mol/m3)",
