@@ -636,12 +636,14 @@ if MPI.COMM_WORLD.rank == 0:
 # :class: note
 #
 # The LU factorization of the Jacobian is the costliest part of a Newton
-# iteration on this mesh. Within each part of the schedule, the current is
-# constant, and the Jacobian changes little over a few iterations and steps.
-# We therefore reuse each factorization for several Newton iterations, also
-# across steps, as the preconditioner of GMRES. The helper above factorizes
-# anew in every Newton iteration instead, as its current changes at every
-# step of the ramp.
+# iteration on this mesh. Within a time step, the Jacobian changes little
+# from one Newton iteration to the next. We therefore factorize it at the
+# first iteration of each step, and reuse the factorization in the following
+# iterations as the preconditioner of GMRES. We do not reuse it across steps:
+# the step size changes by orders of magnitude between the parts of the
+# schedule, and a factorization from a step of another size is a poor
+# preconditioner. The helper above factorizes anew in every Newton iteration
+# instead, as its current changes at every step of the ramp.
 # ```
 
 # +
@@ -652,7 +654,7 @@ petsc_options = {
     "ksp_rtol": 1e-10,
     "ksp_max_it": 200,
     "snes_lag_preconditioner": 5,
-    "snes_lag_preconditioner_persists": True,
+    "snes_lag_preconditioner_persists": False,
 }
 cell.balance_currents(disc)
 cell.initialize(disc)
