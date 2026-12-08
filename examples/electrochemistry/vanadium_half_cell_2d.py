@@ -159,7 +159,9 @@ electrode = PorousElectrode(
 #
 # The density and the viscosity of the electrolyte are parameters that the
 # flow and the half-cell share, as are the inlet velocity and the outlet
-# pressure. The flow depends on the gradient of the pressure alone, so the
+# pressure. The inlet velocity is about that of the lowest flow rate of the
+# experiments of {footcite}`MunozPerales2022`, whose electrode is as thick as
+# this one. The flow depends on the gradient of the pressure alone, so the
 # pressure is the gauge pressure, zero at the outlet: an offset as large as
 # the atmospheric pressure would cost the small pressure drop its digits.
 
