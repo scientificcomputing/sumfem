@@ -181,7 +181,7 @@ density = symbolic.Parameter(
 inlet_velocity = symbolic.Parameter(
     "flow.inlet_velocity",
     domain,
-    default=1e-7 * syu.m / syu.second,
+    default=1e-3 * syu.m / syu.second,
     unit=syu.m / syu.second,
     doc="Superficial velocity at the inlet",
 )
