@@ -84,6 +84,9 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (weighted-space)
 #
+# We take $k \geq 1$. Of degree zero, the method is a finite volume scheme,
+# which {doc}`14_finite_volumes` derives.
+#
 # A solution $u$ of {eq}`weighted-problem` that is smooth in each part
 # $\Omega_i$ is multiplied by a test function $w \in V_h$ and integrated over
 # each cell, where the diffusion is integrated by parts, with the normal
@@ -378,7 +381,8 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # In terms of fluxes, the two terms are upwinding, and for degree zero they
 # make the method for the flow the upwind finite volume scheme of Section 9.2
 # of {footcite}`EYMARD2000713`, which also takes the boundary value where the
-# flow enters, as the inflow term below does. The upwinding is a weighted
+# flow enters, as the inflow term below does, see
+# {doc}`14_finite_volumes`. The upwinding is a weighted
 # average {eq}`weighted-average` whose weight follows the flow. With the
 # normal velocity $b = \{\boldsymbol{\beta}\} \cdot \mathbf{n}$, the weight
 # of the `"+"` side is one where the flow leaves it, which is then upstream,
@@ -530,162 +534,6 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # jumps, by the discrete coercivity of Section 2.3.2 of Di Pietro and Ern
 # {footcite}`DiPietro2012`.
 #
-# ### Piecewise constant approximation
-#
-# For degree zero, the gradients vanish, both in $a_\mathcal{K}$ of
-# {eq}`weighted-by-parts`, which keeps only the reaction and the source, and
-# on the facets, so the diffusion would act only through the penalties of
-# $a_I$ and $a_B$, and the flow only through $b_I$ and $b_B$. The method takes
-# the two-point fluxes of finite volumes instead, with harmonic weights where
-# the diffusivity jumps (Section 7.1 of {footcite}`EYMARD2000713`). On a
-# simplex $K$ of dimension $d$, the centroid lies at $1 / (d + 1)$ of the
-# height $h$ of $K$ over its facet $F$, and $|K| = h\, |F| / d$, so its
-# distance to $F$ is $\delta_K$. The diffusivities of the two cells of a facet
-# act in series over these distances, with the transmissibility $T$:
-#
-# $$
-# \begin{aligned}
-#   \delta_K &= \frac{h}{d + 1} = \frac{d}{d + 1}\, \frac{|K|}{|F|}, \\
-#   T &= \frac{1}{\delta_{K^+} / \kappa^+ + \delta_{K^-} / \kappa^-}, \\
-#   a_I^0(u, w) &= \sum_{F \in \mathcal{F}_I} \int_F
-#     T\, [\![u]\!]\, [\![w]\!] \,\mathrm{d}s, \\
-#   a_B^0(u, w) &= \sum_{F \in \mathcal{F}_B} \int_F
-#     \frac{\kappa}{\delta_K}\, (u - g)\, w \,\mathrm{d}s.
-# \end{aligned}
-# $$ (weighted-two-point)
-#
-# {py:func}`~sumfem.models.centroid_to_facet_distance` computes $\delta_K$:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: centroid_to_facet_distance
-# :start-at: d = domain
-# :prepend: def centroid_to_facet_distance(domain):
-# ```
-#
-# {py:func}`~sumfem.models.transmissibility` computes $T$ from it:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: transmissibility
-# :start-at: delta, kappa
-# :prepend: def transmissibility(domain, diffusivity):
-# ```
-#
-# {py:class}`TwoPointFlux <sumfem.models.TwoPointFlux>` holds $a_I^0$, as the
-# flux $\hat{F}$ of an {py:class}`InteriorFlux <sumfem.models.InteriorFlux>`,
-# whose residual is $\sum_F \int_F \hat{F}\, [\![w]\!] \,\mathrm{d}s$:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: TwoPointFlux
-# :start-at: def __init__
-# :prepend: class TwoPointFlux(InteriorFlux):
-# ```
-#
-# {py:class}`TwoPointDirichlet <sumfem.models.TwoPointDirichlet>` holds $a_B^0$,
-# as the inflow of a {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: TwoPointDirichlet
-# :start-at: def __init__
-# :prepend: class TwoPointDirichlet(BoundaryFlux):
-# ```
-
-# The two-point flux is consistent only where the segment between the
-# centroids $\mathbf{c}^\pm$ of the two cells of a facet is orthogonal to it
-# (Definition 9.1 of {footcite}`EYMARD2000713`). Elsewhere, the over-relaxed
-# correction of Jasak {footcite}`Jasak1996` splits the normal into the
-# direction $\mathbf{d}$ of that segment, which the two-point flux takes, and
-# a remainder $\mathbf{k}$ along the facet, whose flux it takes with a
-# gradient $\mathbf{G}$ of $u$ in each cell (Eqs. (3)-(4) of
-# {footcite}`Darwish2017`). Both parts take the same diffusivity of the facet,
-# $\kappa_T$, that of the two-point flux. On a boundary facet, the point
-# $\mathbf{x}$ of the facet takes the place of the other centroid (Eqs.
-# (24)-(25) of {footcite}`Darwish2017`):
-#
-# $$
-# \begin{aligned}
-#   \mathbf{d} &= \mathbf{c}^- - \mathbf{c}^+, \\
-#   \mathbf{k} &= \mathbf{n} - \frac{\mathbf{d}}{\mathbf{d} \cdot \mathbf{n}}, \\
-#   \mathbf{k}_B &= \mathbf{n}
-#     - \frac{\mathbf{x} - \mathbf{c}}{(\mathbf{x} - \mathbf{c}) \cdot \mathbf{n}}, \\
-#   \kappa_T &= T\, (\delta_{K^+} + \delta_{K^-}), \\
-#   c(\mathbf{G}, w) &= -\sum_{F \in \mathcal{F}_I} \int_F
-#     \kappa_T\, \mathbf{k} \cdot \{\mathbf{G}\}\, [\![w]\!] \,\mathrm{d}s
-#     - \sum_{F \in \mathcal{F}_B} \int_F
-#     \kappa\, \mathbf{k}_B \cdot \mathbf{G}\, w \,\mathrm{d}s.
-# \end{aligned}
-# $$ (weighted-correction)
-#
-# The centroids are those of the domain,
-# {py:attr}`Domain.centroids <sumfem.symbolic.Domain.centroids>`, the mean of
-# the vertices of each cell, which the forms evaluate from the mesh.
-# {py:class}`NonOrthogonalCorrection <sumfem.models.NonOrthogonalCorrection>`
-# holds the correction on the interior facets, the first sum of
-# {eq}`weighted-correction`, as the flux of an
-# {py:class}`InteriorFlux <sumfem.models.InteriorFlux>`:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: NonOrthogonalCorrection
-# :start-at: def __init__
-# :prepend: class NonOrthogonalCorrection(InteriorFlux):
-# ```
-#
-# {py:class}`~sumfem.models.NonOrthogonalDirichletCorrection` holds the
-# second sum, on the boundary, as an inflow:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: NonOrthogonalDirichletCorrection
-# :start-at: def __init__
-# :prepend: class NonOrthogonalDirichletCorrection(BoundaryFlux):
-# ```
-
-# The gradient is a second unknown, fitted in each cell by least squares to
-# the values in the neighbouring cells, and to the boundary value on its
-# boundary facets, which makes it exact for linear functions:
-#
-# $$
-# \begin{aligned}
-#   \mathbf{G}_K &= \operatorname*{arg\,min}_{\mathbf{G}}
-#     \sum_{L} \frac{\left( \mathbf{G} \cdot (\mathbf{c}_L - \mathbf{c}_K)
-#     - (u_L - u_K) \right)^2}{|\mathbf{c}_L - \mathbf{c}_K|^2}.
-# \end{aligned}
-# $$ (weighted-gradient)
-#
-# The sum it minimizes, over the facets of all the cells, is a
-# {py:class}`Functional <sumfem.symbolic.Functional>` of the gradient and the
-# unknown, as in {doc}`../getting_started/04_energy_functionals`. Its
-# variation in the gradient alone, with the unknown held, gives the equations
-# of the gradient, the normal equations of the fit.
-# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` holds the
-# terms of the neighbouring cells:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: LeastSquaresMisfit.functional
-# :start-at: G, u, domain
-# :prepend: "class LeastSquaresMisfit(Functional):\n    def functional(self):"
-# ```
-#
-# On a boundary facet, the boundary value takes the place of the neighbour, in
-# a {py:class}`BoundaryMisfit <sumfem.models.BoundaryMisfit>`, the weighted
-# square $\frac{1}{2} \int_\Gamma \theta\, e^2 \,\mathrm{d}s$ of a misfit
-# $e$. {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives the misfit
-# and weight of a boundary facet, and summed with
-# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` it
-# completes the fit:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: LeastSquaresDirichletMisfit
-# :start-at: def __init__
-# :prepend: class LeastSquaresDirichletMisfit(BoundaryMisfit):
-# ```
-
 # ### The weighted-average method
 #
 # The variational formulation sums $a_\mathcal{K}$ of
@@ -700,65 +548,32 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # $$ (weighted-formulation)
 #
 # Its residual is the sum of the model of the equation and the four models of
-# the facets. For degree zero, of $a_\mathcal{K}$ only the reaction and the
-# source remain, and the two-point fluxes {eq}`weighted-two-point`, with
-# their correction {eq}`weighted-correction` and its gradient, take the place
-# of $a_I$ and $a_B$. The correction can be turned off, to see what it does:
+# the facets:
 
 
 # +
-def create_weighted_average_residual(
-    u, kappa, beta, mu, f, g, penalty, centroids, correct=True
-):
+def create_weighted_average_residual(u, kappa, beta, mu, f, g, penalty):
     """Create the residual of the weighted-average method.
 
     Args:
-        u: The unknown, of a discontinuous element.
+        u: The unknown, of a discontinuous element of degree one or higher.
         kappa: The diffusivity, constant in each cell.
         beta: The velocity of the flow.
         mu: The reaction coefficient.
         f: The source.
         g: The boundary value.
-        penalty: The penalty constant, for degree one and higher.
-        centroids: The centroids of the cells, for degree zero.
-        correct: Correct the two-point fluxes of degree zero on
-            non-orthogonal meshes.
+        penalty: The penalty constant.
 
     Returns:
         The sum of the model of the equation and the models of the facets.
     """
-    flow = models.InteriorUpwinding("interior_flow", u, beta) + models.InflowBoundary(
-        "inflow", u, beta, g
+    return (
+        create_advection_diffusion_reaction(u, kappa, beta, mu, f)
+        + models.WeightedInteriorPenalty("interior_diffusion", u, kappa, penalty)
+        + models.NitscheDirichlet("boundary_diffusion", u, kappa, g, penalty)
+        + models.InteriorUpwinding("interior_flow", u, beta)
+        + models.InflowBoundary("inflow", u, beta, g)
     )
-    if u.ufl_element().degree > 0:
-        return (
-            create_advection_diffusion_reaction(u, kappa, beta, mu, f)
-            + models.WeightedInteriorPenalty("interior_diffusion", u, kappa, penalty)
-            + models.NitscheDirichlet("boundary_diffusion", u, kappa, g, penalty)
-            + flow
-        )
-    model = (
-        models.Reaction("reaction", {u: 1}, {}, forward_rate=mu)
-        + models.Source("source", u, f)
-        + models.TwoPointFlux("two_point", u, kappa)
-        + models.TwoPointDirichlet("two_point_boundary", u, kappa, g)
-        + flow
-    )
-    if correct:
-        shape = (u.domain.geometric_dimension,)
-        G = symbolic.Field("G", u.domain, ("DG", 0, shape))
-        misfit = models.LeastSquaresMisfit(
-            "gradient", G, u, centroids
-        ) + models.LeastSquaresDirichletMisfit("gradient_boundary", G, u, centroids, g)
-        model = (
-            model
-            + models.NonOrthogonalCorrection("correction", u, G, kappa, centroids)
-            + models.NonOrthogonalDirichletCorrection(
-                "correction_boundary", u, G, kappa, centroids
-            )
-            + misfit.to_residual([G])
-        )
-    return model
 
 
 # -
@@ -777,15 +592,13 @@ speeds = {"slow": 0.1, "fast": 1000.0}
 # The data carry units for the dimensional analysis below, as in
 # {doc}`03_units`. The diffusivity is constant in each cell, so it is a
 # {py:class}`KnownCoefficient <sumfem.symbolic.KnownCoefficient>` of degree
-# zero, whose values are set after discretization. The centroids of the
-# cells, for the piecewise constant approximation, are those of the domain:
+# zero, whose values are set after discretization:
 
 m, s = syu.meter, syu.second
 domain = symbolic.Domain("square", "triangle")
 kappa = symbolic.KnownCoefficient(
     "kappa", domain, ("DG", 0), unit=m**2 / s, scale=kappa_right
 )
-centroids = domain.centroids
 mu = symbolic.Parameter("mu", domain, default=reaction, unit=1 / s)
 x = ufl.SpatialCoordinate(domain)
 
@@ -988,7 +801,7 @@ def compute_errors(label, model, bcs, speed, meshes):
 # ## The weighted-average method at slow and fast flow
 #
 # To see how the mesh Péclet number affects the method, it is solved for
-# degrees zero to two at both speeds, with a penalty that grows with the
+# degrees one and two at both speeds, with a penalty that grows with the
 # square of the degree. The mesh Péclet numbers {eq}`weighted-peclet` are
 # printed with the side of a square as the cell size, $h / L = 1 / n$ for $n$
 # cells along each side:
@@ -999,11 +812,11 @@ for case, speed in speeds.items():
     if MPI.COMM_WORLD.rank == 0:
         peclet = [peclets[case] / (2 * n) for n in sizes]
         print(f"{case} flow, mesh Peclet numbers {np.round(peclet, 3)}")
-    for degree in (0, 1, 2):
+    for degree in (1, 2):
         u = symbolic.Field("u", domain, ("DG", degree))
         penalty = 10.0 * degree**2
         model = create_weighted_average_residual(
-            u, kappa, flows[case], mu, sources[case], exacts[case], penalty, centroids
+            u, kappa, flows[case], mu, sources[case], exacts[case], penalty
         )
         key = ("DG", case, degree)
         errors[key], coarsest[key] = compute_errors(
@@ -1011,88 +824,18 @@ for case, speed in speeds.items():
         )
 # -
 
-# At the slow flow, every degree converges at the rate of degree plus one
-# across the jump, degree zero with its two-point fluxes. At the fast flow,
+# At the slow flow, both degrees converge at the rate of degree plus one
+# across the jump. At the fast flow,
 # no mesh resolves the layer, and the error over the whole square hardly
 # decreases. Upstream of the layer, it converges at the rate of degree plus
 # one, as the flow carries the error of the layer downstream:
 
 # +
-for degree in (0, 1, 2):
+for degree in (1, 2):
     slow = errors["DG", "slow", degree][:, 0]
     assert np.log2(slow[:-1] / slow[1:]).min() > degree + 1 - 0.15
     upstream = errors["DG", "fast", degree][:, 1]
     assert np.log2(upstream[:-1] / upstream[1:]).min() > degree + 1 - 0.15
-# -
-
-# ## Piecewise constant approximation on non-orthogonal meshes
-#
-# On the crossed meshes, the segment between the centroids of the two cells
-# of each facet is orthogonal to it, by symmetry, so the correction
-# {eq}`weighted-correction` vanishes. Warping the meshes tilts the facets
-# while it keeps the boundary and the line between the halves in place:
-
-# +
-warp = 0.05
-warped = {}
-for n in sizes:
-    mesh = dolfinx.mesh.create_unit_square(
-        MPI.COMM_WORLD, n, n, diagonal=dolfinx.mesh.DiagonalType.crossed
-    )
-    points = mesh.geometry.x
-    points[:, 0] += (
-        warp * np.sin(2 * np.pi * points[:, 0]) ** 2 * np.sin(np.pi * points[:, 1])
-    )
-    warped[n] = discrete.MeshData(mesh)
-# -
-
-# The coarsest of them:
-
-# + tags=["hide-input"]
-if MPI.COMM_WORLD.rank == 0:
-    coarse = dolfinx.mesh.create_unit_square(
-        MPI.COMM_SELF, sizes[0], sizes[0], diagonal=dolfinx.mesh.DiagonalType.crossed
-    )
-    points = coarse.geometry.x
-    points[:, 0] += (
-        warp * np.sin(2 * np.pi * points[:, 0]) ** 2 * np.sin(np.pi * points[:, 1])
-    )
-    fig, ax = plt.subplots(figsize=(4, 4))
-    ax.triplot(points[:, 0], points[:, 1], coarse.geometry.dofmap, linewidth=0.5)
-    ax.axvline(0.5, color="k", linestyle="--")
-    ax.set(xlabel="$x$", ylabel="$y$", aspect="equal")
-    plt.show()
-# -
-
-# At the slow flow, where the diffusion matters, degree zero is solved on
-# them with the correction, as above, and with the correction turned off:
-
-# +
-for correct in (True, False):
-    u = symbolic.Field("u", domain, ("DG", 0))
-    model = create_weighted_average_residual(
-        u,
-        kappa,
-        flows["slow"],
-        mu,
-        sources["slow"],
-        exacts["slow"],
-        0.0,
-        centroids,
-        correct=correct,
-    )
-    label = "corrected" if correct else "uncorrected"
-    errors[label], _ = compute_errors(label, model, [], speeds["slow"], warped)
-# -
-
-# With the correction, degree zero converges at first order, as on the
-# crossed meshes. Without it, the rate falls as the meshes are refined: the
-# two-point fluxes alone are not consistent on these meshes:
-
-# +
-for label, converges in (("corrected", True), ("uncorrected", False)):
-    whole = errors[label][:, 0]
-    assert (np.log2(whole[:-1] / whole[1:]).min() > 1 - 0.15) == converges
 # -
 
 # (weighted-continuous-galerkin)=
@@ -1168,8 +911,8 @@ for degree in (1, 2):
 
 # The solutions on the coarsest mesh at the fast flow, along a vertical line
 # through the layer in the right half, where the diffusivity is smaller, with
-# the exact solution, the discontinuous ones as points, which show their
-# jumps between the cells:
+# the exact solution. The discontinuous solutions are shown as points, which
+# show their jumps between the cells:
 
 # + tags=["hide-input"]
 line_x = 0.7
@@ -1178,7 +921,7 @@ exact_u = create_exact_solution(
     (np.full_like(exact_y, line_x), exact_y), kappa_right, speeds["fast"], np
 )
 profiles = {}
-for key in [("CG", "fast", 1)] + [("DG", "fast", k) for k in (0, 1, 2)]:
+for key in (("CG", "fast", 1), ("DG", "fast", 1), ("DG", "fast", 2)):
     points, values = evaluate_over_line(
         coarsest[key], [line_x, 0.0], [line_x, 1.0], 401
     )
@@ -1190,18 +933,16 @@ for key in [("CG", "fast", 1)] + [("DG", "fast", k) for k in (0, 1, 2)]:
         profiles[key] = (y_values[order], u_values[order])
 
 if MPI.COMM_WORLD.rank == 0:
-    fig, (continuous, discontinuous) = plt.subplots(1, 2, figsize=(10, 4))
-    for ax in (continuous, discontinuous):
+    fig, panels = plt.subplots(1, 2, figsize=(10, 4))
+    continuous, discontinuous = panels
+    for ax in panels:
         ax.plot(exact_y, exact_u, "k-", label="exact")
         ax.set_xlabel("$y$")
     continuous.plot(*profiles["CG", "fast", 1], ".-", label="CG1")
-    # Crosses at every sixth point for degree one, so the dots of degree two
-    # show between them
-    for degree, marker, every in ((0, ".", 1), (1, "x", 6), (2, ".", 1)):
-        y_values, u_values = profiles["DG", "fast", degree]
+    # Crosses at every sixth point, so the dots underneath show between them
+    for degree, marker, every in ((1, "x", 6), (2, ".", 1)):
         discontinuous.plot(
-            y_values,
-            u_values,
+            *profiles["DG", "fast", degree],
             marker,
             markersize=4 if marker == "x" else 2,
             markevery=every,
@@ -1211,25 +952,22 @@ if MPI.COMM_WORLD.rank == 0:
     continuous.set_ylabel(f"$u({line_x}, y)$")
     continuous.set_title("Continuous Galerkin, fast flow")
     discontinuous.set_title("Discontinuous Galerkin, fast flow")
-    for ax in (continuous, discontinuous):
+    for ax in panels:
         ax.legend()
     plt.show()
 # -
 
 # The continuous solution alternates from one node to the next along the
 # whole line, far above the exact one. The discontinuous ones follow the
-# exact solution up to the layer, degrees one and two on top of it and degree
-# zero in steps of one value per cell, and miss only its drop to the boundary
+# exact solution up to the layer, and miss only its drop to the boundary
 # value within the last cell.
 #
 # In conclusion, the weighted averages take the diffusivity of each side
 # across the jump, and keep the full order of the method there. Where the
 # flow dominates and no mesh resolves the layer, the upwinding confines the
 # error to the layer, while continuous Galerkin without upwinding spreads it
-# over the whole domain. Of degree zero, with two-point fluxes, the method is
-# a finite volume scheme of first order, which needs the non-orthogonal
-# correction where the facets are not orthogonal to the segments between the
-# centroids.
+# over the whole domain. {doc}`14_finite_volumes` shows the same for the
+# finite volume schemes of degree zero.
 
 # ## References
 #

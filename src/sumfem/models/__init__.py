@@ -23,7 +23,9 @@
   :func:`transmissibility`, corrected by :class:`NonOrthogonalCorrection`
   and :class:`NonOrthogonalDirichletCorrection` with the gradient of
   :class:`LeastSquaresMisfit`, :class:`LeastSquaresDirichletMisfit` and
-  :class:`LeastSquaresNeumannMisfit`.
+  :class:`LeastSquaresNeumannMisfit`; or hybrid finite volumes with one
+  unknown per facet, :class:`HybridDiffusion`, the sum of a
+  :class:`Diffusion` of the facet unknowns and :class:`HybridStabilization`.
 - Interfaces between subdomains: :class:`InterfaceLagrangeMultiplier`, a condition
   across an interface with a Lagrange multiplier for the flux, or penalized,
   by an exchange flux, :class:`InterfacePenalty`, or by an energy,
@@ -70,6 +72,8 @@ from .dg import (
 )
 from .diffusion import Accumulation, Diffusion, Poisson, Source
 from .finite_volume import (
+    HybridDiffusion,
+    HybridStabilization,
     LeastSquaresDirichletMisfit,
     LeastSquaresMisfit,
     LeastSquaresNeumannMisfit,
@@ -147,6 +151,8 @@ __all__ = [
     "InflowBoundary",
     "InteriorFlux",
     "InteriorUpwinding",
+    "HybridDiffusion",
+    "HybridStabilization",
     "LeastSquaresDirichletMisfit",
     "LeastSquaresMisfit",
     "LeastSquaresNeumannMisfit",

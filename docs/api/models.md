@@ -124,6 +124,12 @@
 
 .. autoclass:: LeastSquaresNeumannMisfit
    :members:
+
+.. autoclass:: HybridDiffusion
+   :members:
+
+.. autoclass:: HybridStabilization
+   :members:
 ```
 
 ## Interfaces
