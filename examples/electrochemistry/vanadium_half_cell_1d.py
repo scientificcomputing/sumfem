@@ -12,42 +12,69 @@
 #     name: python3
 # ---
 
-# # A vanadium half-cell in one dimension
+# # A one-dimensional porous-electrode model
 #
-# This demo charges, rests and discharges the negative half-cell of a
-# vanadium redox flow battery across its porous electrode, as the 1D example
-# of [RFBniCS](https://github.com/Ah-Aghabarari/RFBniCS)
-# {footcite}`Aghabarari2026`. It shows how to:
+# In this example, we simulate the transient electrochemical response
+# of an idealized one-dimensional porous electrode using the
+# V²⁺/V³⁺ redox couple of a vanadium redox flow battery, following
+# the 1D formulation of
+# [RFBniCS](https://github.com/Ah-Aghabarari/RFBniCS)
+# {footcite}`Aghabarari2026`.
 #
-# - Build a half-cell of any redox couple and electrolyte, negative or
-#   positive, with
+# We neglect electrolyte flow and prescribe constant species
+# concentrations at the electrolyte-reservoir boundary to allow
+# reactant replenishment and product removal. The example illustrates
+# how sumfem solves the coupled species and charge conservation
+# equations with interfacial Faradaic reactions, rather than
+# representing the operation of a realistic redox flow battery
+# half-cell.
+#
+# We show how to:
+#
+# - Build a coupled electrochemical model for a specified redox
+#   couple and electrolyte using
 #   {py:class}`RedoxHalfCell <sumfem.electrochemistry.RedoxHalfCell>`
-# - Run it through a galvanostatic schedule of charge, rest and discharge,
-#   with a {py:class}`Simulation <sumfem.solvers.Simulation>`
-# - Follow the voltage and the state of charge of the half-cell
+# - Simulate galvanostatic charging and discharging, separated by
+#   a zero-current rest period, with a
+#   {py:class}`Simulation <sumfem.solvers.Simulation>`
+# - Follow the electrode potential difference and the state of charge
+#   of the electrolyte within the porous electrode
 #
 # ## The mathematical model
 #
-# We use the macro-homogeneous porous-electrode model of RFBniCS
-# {footcite}`Aghabarari2026` (Section II), after
-# {footcite}`NewmanTiedemann1975`. Its parameters are those of Table I
-# there, several from {footcite}`MunozPerales2022`.
+# We use the one-dimensional macro-homogeneous porous-electrode
+# formulation described in Section II of RFBniCS
+# {footcite}`Aghabarari2026`, based on the porous-electrode theory
+# of {footcite}`NewmanTiedemann1975`. Most model parameters are
+# taken from Table I of RFBniCS, including several reported by
+# {footcite}`MunozPerales2022`.
+# The computational domain extends across a porous electrode of
+# width $W$, from the current collector at $x=0$ to an
+# electrolyte reservoir at $x=W$.
 #
-# The porous electrode holds two phases:
+# We represent the porous electrode of porosity $\varepsilon$ as two overlapping continua:
 #
-# - the solid, a mat of carbon fibres, of potential $\phi_s$;
-# - the electrolyte, which fills the pores of porosity $\varepsilon$, of
-#   potential $\phi_l$.
+# - the solid, a mat of carbon fibers, of potential $\phi_s$;
+# - the liquid phase, the electrolyte occupying the pore space, with
+#   electric potential $\phi_l$.
 #
-# The electrolyte holds the ions V²⁺, V³⁺, H⁺ and HSO₄⁻, each of
-# concentration $c_k$ and charge number $z_k$. The concentration of sulfate,
-# SO₄²⁻, follows from the others by electroneutrality. At the fibres, of
-# specific area $a$, the reaction
-# $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$ carries the current
-# density $i$ from the electrolyte to the solid.
+# The electrolyte contains five ionic species: V²⁺, V³⁺, H⁺,
+# HSO₄⁻ and SO₄²⁻, each with concentration $c_k$ and charge
+# number $z_k$. We solve the species conservation equations
+# for the first four ions and determine the sulfate concentration
+# from electroneutrality.
+# The specific interfacial surface area $a$ is the electrochemically
+# active interface area per unit electrode volume. The reaction
+# $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$ transfers
+# current between the solid and electrolyte phases. The interfacial
+# current density $i$ is positive for oxidation, corresponding to
+# conventional current transfer from the solid to the electrolyte,
+# and negative for reduction.
 #
-# Charge is conserved in both phases, and each ion is stored, transported and
-# produced:
+# We conserve charge in both phases and account for species
+# accumulation, transport, and electrochemical production or
+# consumption. We determine the sulfate concentration through
+# electroneutrality:
 #
 # $$
 # \begin{aligned}
@@ -61,15 +88,18 @@
 #
 # The terms of {eq}`half-cell` are:
 #
-# - $\sigma_{\text{eff}}$, the effective conductivity of the solid;
-# - $\mathbf{i}_l$, the current density of the electrolyte,
-#   {eq}`electrolyte-current`, which depends on $\phi_l$ through the ionic
-#   conductivity and on the concentrations through their gradients;
-# - $\mathbf{N}_k$, the Nernst-Planck flux of ion $k$,
-#   {eq}`nernst-planck-flux`, whose diffusivity the porosity reduces by
-#   Bruggeman's correction;
-# - $s_k$, the production of ion $k$ by the reaction, with Faraday's
-#   constant $F$: $s_{\mathrm{V^{2+}}} = -a i / F$,
+# - $\sigma_{\text{eff}}$, the effective electronic conductivity of the solid phase;
+# - $\mathbf{i}_l$, the ionic current density in the electrolyte,
+#   {eq}`electrolyte-current`, which accounts for ionic migration
+#   and diffusion;
+# - $\mathbf{N}_k$, the Nernst-Planck molar flux of ion $k$,
+#   {eq}`nernst-planck-flux`, accounting for diffusion and migration.
+#   We neglect convection in this example and calculate the effective
+#   diffusivity using Bruggeman's correction,
+#   $D_k^{\text{eff}} = \varepsilon^{3/2} D_k$;
+# - $s_k$, the volumetric molar source term of ion $k$ due to
+#   the electrochemical reaction, with Faraday's constant $F$:
+#   $s_{\mathrm{V^{2+}}} = -a i / F$,
 #   $s_{\mathrm{V^{3+}}} = a i / F$, and zero for the other ions.
 #
 # The reaction proceeds at the Butler-Volmer current density
@@ -87,14 +117,17 @@
 # rate constant $k_0$, the anodic and cathodic transfer coefficients
 # $\alpha_a$ and $\alpha_c$, the gas constant $R$ and the temperature $T$.
 #
-# The current density $j$ of the cell is positive on discharge. It enters
-# the solid at the current collector and leaves the electrolyte at the
-# membrane. At the membrane, the electrolyte also has the concentrations of
-# the reservoir.
+# The applied current density $j$ is positive during discharge,
+# negative during charge, and zero during rest. For positive $j$,
+# conventional current enters the solid through the current
+# collector and leaves the electrolyte through the
+# electrolyte-reservoir boundary. For negative $j$, the current
+# direction is reversed.
 #
-# The voltage of the half-cell is the mean potential of the solid at the
-# current collector less the mean potential of the electrolyte at the
-# membrane.
+# We calculate the electrode potential difference as the solid
+# potential at the current collector minus the electrolyte
+# potential at the electrolyte-reservoir boundary,
+# $\phi_s(0)-\phi_l(W)$.
 #
 # We import the relevant packages:
 
