@@ -144,8 +144,8 @@ class HalfCell(abc.ABC):
     the balance of ion :math:`b`. Each subclass discretizes the balances,
     and keeps :eq:`redox-half-cell-charge-sum` exactly or not.
 
-    The cell is galvanostatic, with the current density :math:`j` of the
-    cell through the membrane, positive on discharge. On discharge the
+    By default, the cell is galvanostatic, with the current density
+    :math:`j` of the cell through the membrane, positive on discharge. On discharge the
     couple is oxidized in the negative half-cell, :math:`s = 1`, and reduced
     in the positive one, :math:`s = -1`. With the outward normal
     :math:`\mathbf{n}`, the current enters the solid at the current
@@ -169,6 +169,22 @@ class HalfCell(abc.ABC):
     makes the total currents equal, see :meth:`balance_currents`. Other
     boundaries carry no flux.
 
+    With an applied voltage :math:`V`, the cell is potentiostatic instead,
+    as in Section II C 2 of `Aghabarari et al., 2026
+    <https://arxiv.org/abs/2610.01840>`_. The solid is grounded at the
+    current collector, and the electrolyte is held at the membrane,
+
+    .. math::
+       :label: redox-half-cell-potentiostatic
+
+       \begin{aligned}
+         \phi_s &= 0 && \text{at the current collector}, \\
+         \phi_l &= -V && \text{at the membrane}.
+       \end{aligned}
+
+    These are the Dirichlet conditions of :meth:`potential_conditions`. The
+    current then follows from the solution, see :meth:`current_density`.
+
     The model, :attr:`model`, is the sum of:
 
     - ``"<name>_solid"``: the first equation of :eq:`redox-half-cell`
@@ -181,9 +197,10 @@ class HalfCell(abc.ABC):
       transfer, or :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`
       with a fibre distance, which adds the reaction to
       :eq:`redox-half-cell`;
-    - with collector and membrane markers, ``"<name>_collector_current"``
-      and ``"<name>_membrane_current"``: the first two conditions of
-      :eq:`redox-half-cell-boundary`, :class:`~sumfem.models.BoundaryFlux`;
+    - for a galvanostatic cell with collector and membrane markers,
+      ``"<name>_collector_current"`` and ``"<name>_membrane_current"``: the
+      first two conditions of :eq:`redox-half-cell-boundary`,
+      :class:`~sumfem.models.BoundaryFlux`;
     - for the electrode's pores and, with a suffix ``"_channels"``, the free
       channels: the charge in the electrolyte,
       :class:`~sumfem.electrochemistry.ElectrolyteConduction`, and any facet
@@ -242,7 +259,11 @@ class HalfCell(abc.ABC):
         outlet: Facet markers of an outlet. Empty for none.
         proton_flux: Carry the membrane current by protons, the ion ``"H"``,
             through the membrane, the third condition of
-            :eq:`redox-half-cell-boundary`.
+            :eq:`redox-half-cell-boundary`. Galvanostatic cells only.
+        applied_voltage: The applied voltage :math:`V` of a potentiostatic
+            cell, in V or with units, the default of the parameter
+            ``"<name>.applied_voltage"``, or ``None`` for a galvanostatic
+            cell.
         density: Density of the electrolyte, for the mass transfer, see
             :class:`~sumfem.electrochemistry.Electrolyte`. Pass the
             parameter of a flow model to share it.
@@ -268,7 +289,9 @@ class HalfCell(abc.ABC):
 
     Raises:
         ValueError: For mass transfer or an outlet without a velocity, a
-            proton flux without membrane markers, a reservoir concentration
+            proton flux without membrane markers, an applied voltage
+            without collector or membrane markers or with a proton flux, a
+            reservoir concentration
             of an ion that the electrolyte does not have, a reservoir that
             lacks not exactly one ion, an ion of the reaction without one, a
             reaction that does not conserve charge, or a balanced ion
@@ -311,6 +334,9 @@ class HalfCell(abc.ABC):
 
     _area_ratio: Parameter
     """Ratio of the membrane area to the current collector area."""
+
+    _applied_voltage: ufl.core.expr.Expr | None
+    """The applied voltage of a potentiostatic cell."""
 
     _formal_potential: ufl.core.expr.Expr
     """Formal potential of the couple."""
@@ -359,6 +385,7 @@ class HalfCell(abc.ABC):
         membrane: tuple[str, ...] | None = ("Membrane",),
         outlet: tuple[str, ...] = (),
         proton_flux: bool = False,
+        applied_voltage: ExpressionOrDefault = None,
         density: ExpressionOrDefault = 1399.8,
         viscosity: ExpressionOrDefault = 6.963e-3,
         temperature: ExpressionOrDefault = 298.15,
@@ -380,6 +407,15 @@ class HalfCell(abc.ABC):
             raise ValueError("Mass transfer and an outlet need a velocity.")
         if proton_flux and membrane is None:
             raise ValueError("A proton flux through the membrane needs its markers.")
+        if applied_voltage is not None and (collector is None or membrane is None):
+            raise ValueError(
+                "An applied voltage needs the markers of the current collector and "
+                "the membrane."
+            )
+        if applied_voltage is not None and proton_flux:
+            raise ValueError(
+                "A potentiostatic cell has no given current for the protons to carry."
+            )
         _check_reservoir(ions, reservoir, couple)
 
         self._domain = domain
@@ -400,7 +436,7 @@ class HalfCell(abc.ABC):
         self._electrolyte = self._create_electrolyte(
             ions, electrolyte_name, density, viscosity, temperature
         )
-        self._create_parameters(reservoir, fiber_distance)
+        self._create_parameters(reservoir, fiber_distance, applied_voltage)
         self._reaction = self._create_reaction(velocity, mass_transfer)
         self._model = ResidualSum(
             self._create_models(velocity, outlet, proton_flux), name=name
@@ -493,12 +529,13 @@ class HalfCell(abc.ABC):
         self,
         reservoir: typing.Mapping[str, float | sympy.Expr],
         fiber_distance: ExpressionOrDefault,
+        applied_voltage: ExpressionOrDefault,
     ) -> None:
         """Create the parameters of the cell.
 
         These are the reservoir concentrations, the current density, the
-        area ratio, the kinetic parameters of the couple, and the fibre
-        distance if one is given.
+        area ratio, the kinetic parameters of the couple, the fibre distance
+        if one is given, and the applied voltage of a potentiostatic cell.
 
         Args:
             reservoir: The default reservoir concentration of each
@@ -506,6 +543,9 @@ class HalfCell(abc.ABC):
             fiber_distance: The default mean distance between the fibres, or
                 ``None`` for kinetics without piston velocities, which then
                 has no such parameter.
+            applied_voltage: The applied voltage, or its default, or
+                ``None`` for a galvanostatic cell, which then has no such
+                parameter.
         """
         domain, name, couple = self._domain, self._name, self._couple
         pair = f"{couple.reduced}/{couple.oxidized}"
@@ -569,6 +609,17 @@ class HalfCell(abc.ABC):
                 domain,
                 unit=syu.m,
                 doc="Mean distance between the fibres",
+            )
+        )
+        self._applied_voltage = (
+            None
+            if applied_voltage is None
+            else expression_or_parameter(
+                f"{name}.applied_voltage",
+                applied_voltage,
+                domain,
+                unit=syu.volt,
+                doc="Applied voltage of a potentiostatic cell",
             )
         )
 
@@ -655,7 +706,10 @@ class HalfCell(abc.ABC):
             ),
             self._reaction,
         ]
-        if self._collector is not None:
+        # A potentiostatic cell holds the potentials at the collector and the
+        # membrane instead, by Dirichlet conditions
+        galvanostatic = self._applied_voltage is None
+        if self._collector is not None and galvanostatic:
             collector_current = inflow * self._area_ratio
             models.append(
                 BoundaryFlux(
@@ -665,7 +719,7 @@ class HalfCell(abc.ABC):
                     self._collector,
                 )
             )
-        if self._membrane is not None:
+        if self._membrane is not None and galvanostatic:
             models.append(
                 BoundaryFlux(
                     f"{name}_membrane_current", self._phi_l, -inflow, self._membrane
@@ -786,6 +840,7 @@ class HalfCell(abc.ABC):
         ) / self.reservoir_concentration(couple.reduced)
         thermal = e.R * e.T / (couple.electrons * e.F)
         functionals["electrode_volume"] = 1.0 * dx
+        functionals["faradaic_current"] = self._reaction.source() * dx
         functionals["formal_potential"] = self._formal_potential * dx
         functionals["equilibrium_potential"] = (
             self._formal_potential + thermal * math.log(ratio)
@@ -850,6 +905,30 @@ class HalfCell(abc.ABC):
     def current(self) -> Parameter:
         """Current density through the membrane, positive on discharge."""
         return self._current
+
+    @property
+    def applied_voltage(self) -> ufl.core.expr.Expr | None:
+        """The applied voltage of a potentiostatic cell, ``None`` otherwise."""
+        return self._applied_voltage
+
+    def potential_conditions(self) -> list[DirichletBC]:
+        """The potentials of a potentiostatic cell at the collector and the membrane.
+
+        Returns:
+            The solid potential zero at the current collector, and the
+            electrolyte potential minus the applied voltage at the membrane,
+            :eq:`redox-half-cell-potentiostatic`.
+
+        Raises:
+            ValueError: For a galvanostatic cell.
+        """
+        if self._applied_voltage is None:
+            raise ValueError("A galvanostatic cell has no potential conditions.")
+        assert self._collector is not None and self._membrane is not None
+        return [
+            DirichletBC(self._phi_s, self._collector, 0.0),
+            DirichletBC(self._phi_l, self._membrane, -self._applied_voltage),
+        ]
 
     @property
     def formal_potential(self) -> ufl.core.expr.Expr:
@@ -939,10 +1018,16 @@ class HalfCell(abc.ABC):
     def balance_currents(self, discretization: Discretization) -> None:
         """Set the area ratio from the areas of membrane and current collector.
 
+        Args:
+            discretization: The discretization of the cell.
+
         Raises:
-            ValueError: For a cell without collector or membrane markers.
+            ValueError: For a cell without collector or membrane markers, or
+                a potentiostatic cell, which passes no given current.
         """
         self._check_boundaries("area ratio")
+        if self._applied_voltage is not None:
+            raise ValueError("A potentiostatic cell has no given currents to balance.")
         assemble = discretization.assemble_scalar
         ratio = assemble(self._functionals["membrane_area"]) / assemble(
             self._functionals["collector_area"]
@@ -964,6 +1049,29 @@ class HalfCell(abc.ABC):
         return assemble(f["collector_potential"]) / assemble(
             f["collector_area"]
         ) - assemble(f["membrane_potential"]) / assemble(f["membrane_area"])
+
+    def current_density(self, discretization: Discretization) -> float:
+        """The current density through the membrane, positive on discharge.
+
+        The current of the reaction in the electrode over the membrane's
+        area, in A/m^2: the given one of a galvanostatic cell, and the one
+        that follows from the applied voltage of a potentiostatic one.
+
+        Args:
+            discretization: The discretization of the cell.
+
+        Returns:
+            The current density.
+
+        Raises:
+            ValueError: For a cell without membrane markers.
+        """
+        if self._membrane is None:
+            raise ValueError("The current density needs the membrane's markers.")
+        assemble = discretization.assemble_scalar
+        f = self._functionals
+        sign = 1.0 if self._couple.oxidation_on_discharge else -1.0
+        return sign * assemble(f["faradaic_current"]) / assemble(f["membrane_area"])
 
     def state_of_charge(self, discretization: Discretization) -> float:
         """The share of the reduced ion in the couple, over the cell."""
