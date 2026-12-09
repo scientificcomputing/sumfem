@@ -14,14 +14,15 @@
 
 # # Hybrid finite volumes
 #
-# The two-point fluxes of {doc}`03_two_point_fluxes` need a correction on
-# meshes whose facets are not orthogonal to the segments between the
-# centroids, with a gradient in each cell, fitted to the values of its
-# neighbours. Hybrid finite volumes, such as the SUSHI scheme of
-# {footcite}`Eymard2010`, add an unknown on each facet instead, and compute
-# the mean gradient over a cell from the unknowns on its own facets.
+# On meshes whose facets are not orthogonal to the segments between the
+# centroids, the two-point fluxes of {doc}`03_two_point_fluxes` need a
+# correction, with a gradient fitted to the values in the neighbouring cells.
+# Hybrid finite volumes, such as the SUSHI scheme of {footcite}`Eymard2010`,
+# instead add an unknown on each facet. They take the mean gradient over a
+# cell from the unknowns on its own facets.
 #
-# We solve the diffusion problem with a source $f$, a diffusivity $\kappa$
+# We derive the scheme for the diffusion problem on a polyhedral domain
+# $\Omega \subset \mathbb{R}^d$, with a source $f$, a diffusivity $\kappa$
 # constant in each cell, and the boundary value $g$:
 #
 # $$
@@ -38,11 +39,10 @@
 # and shows that eliminating its cell unknowns gives the Crouzeix-Raviart
 # method.
 #
-# The flow and the reaction of the test problem of
-# {doc}`01_continuous_galerkin` enter only the sumfem models, through the
-# cell terms {eq}`volumes-cells` of {doc}`03_two_point_fluxes` and the
-# upwinding of {doc}`02_weighted_averages`. We test the methods on that
-# problem at a slow and a fast flow.
+# The test problem of {doc}`01_continuous_galerkin` adds a flow and a
+# reaction to this problem. We test the scheme on it at a slow and a fast
+# flow, on warped meshes whose facets are not orthogonal to the segments
+# between the centroids.
 #
 # The modules that are used are imported:
 
@@ -62,20 +62,18 @@ from sumfem.post_processing import evaluate_over_line, norm
 
 # ## Hybrid finite volumes from conservation over cells and across facets
 #
-# We derive the scheme from the balances of the solution over the cells and
-# the facets. The mean gradient over a cell gives fluxes that keep the facet
-# balances but not the cell balances, and the remainders of a Taylor
-# expansion tie the cell unknowns to the facets. sumfem assembles the scheme
-# as the stationary point of an energy.
+# The mean gradient over a cell gives fluxes that keep the facet balances
+# but not the cell balances. The remainders of a Taylor expansion then tie
+# the cell unknowns to the facets.
 #
 # ### The fluxes balance over each cell and across each facet
 #
 # A finite volume scheme starts from the balance of each cell. We integrate
-# {eq}`volumes-hybrid-diffusion` over a cell $K$ and apply the divergence
-# theorem. Each facet
-# $F$ of $K$ has a constant outward normal $\mathbf{n}_{KF}$, so the integral
-# over $\partial K$ splits into the fluxes $F_{KF}$ out of $K$ through its
-# facets, which carry away what the source produces in the cell:
+# {eq}`volumes-hybrid-diffusion` over a cell $K$ of the mesh $\mathcal{K}$
+# and apply the divergence theorem. Each facet $F$ of $K$ has a constant
+# outward normal $\mathbf{n}_{KF}$, so the integral over $\partial K$ splits
+# into the fluxes $F_{KF}$ out of $K$ through its facets. These fluxes carry
+# away what the source produces in the cell:
 #
 # $$
 # \begin{aligned}
@@ -84,10 +82,10 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-cell-balance)
 #
-# An interior facet $F$ between the cells $K^+$ and $K^-$ has the opposite
-# normals $\mathbf{n}_{K^-F} = -\mathbf{n}_{K^+F}$, and the flux
+# An interior facet $F \in \mathcal{F}_I$ between the cells $K^+$ and $K^-$
+# has the opposite normals $\mathbf{n}_{K^-F} = -\mathbf{n}_{K^+F}$. The flux
 # $\kappa \nabla u \cdot \mathbf{n}$ of the solution is continuous across
-# it. What leaves $K^+$ through $F$ thus enters $K^-$:
+# $F$, so what leaves $K^+$ through $F$ enters $K^-$:
 #
 # $$
 # \begin{aligned}
@@ -108,9 +106,10 @@ from sumfem.post_processing import evaluate_over_line, norm
 #
 # The cell balance {eq}`volumes-hybrid-cell-balance` is the equation of
 # $u_K$, and the facet balance {eq}`volumes-hybrid-facet-balance` that of
-# $\lambda_F$ on an interior facet. On a boundary facet, $\lambda_F$ takes
-# the boundary value $g$ of {eq}`volumes-hybrid-diffusion`. The two cells of $F$
-# share $\lambda_F$, so $u$ is continuous across $F$ in the mean. Below, we
+# $\lambda_F$ on an interior facet. On a boundary facet $F \in \mathcal{F}_B$,
+# $\lambda_F$ takes the boundary value $g$ of
+# {eq}`volumes-hybrid-diffusion`. The two cells of an interior facet share
+# $\lambda_F$, so the facet values of the scheme are single-valued. Below, we
 # show how the scheme approximates the fluxes in terms of $u_K$ and
 # $\lambda_F$.
 #
@@ -186,16 +185,14 @@ from sumfem.post_processing import evaluate_over_line, norm
 #
 # Unlike the gradient of the two-point scheme, the mean gradient needs no
 # fit to the neighbouring cells and no correction, as it comes from the
-# facets of $K$ alone. If the facet unknowns are the means of the solution
-# $u$ over the facets, $\nabla \lambda_K$ is the exact mean of $\nabla u$
-# over $K$, on any simplex. If $u$ is linear, the Crouzeix-Raviart function
-# with these facet unknowns is $u$ itself, $\lambda_K = u$.
+# facets of $K$ alone. If $u$ is linear, the Crouzeix-Raviart function with
+# its facet means is $u$ itself, $\lambda_K = u$. In the scheme, the
+# $\lambda_F$ are unknowns, and $\nabla_K u$ stands for $\nabla \lambda_K$.
 #
 # We replace $\nabla u$ in the flux of {eq}`volumes-hybrid-cell-balance` by
-# the mean gradient {eq}`volumes-hybrid-cell-gradient`. The mesh fits the
-# parts of $\Omega$ on which $\kappa$ is constant, so $\kappa$ is a constant
-# $\kappa_K$ in $K$. The mean gradient is constant in $K$ and the normal is
-# constant on $F$, so the integral over $F$ is a product:
+# the mean gradient {eq}`volumes-hybrid-cell-gradient`, and write $\kappa_K$
+# for the constant $\kappa$ in $K$. The mean gradient is constant in $K$ and
+# the normal is constant on $F$, so the integral over $F$ is a product:
 #
 # $$
 # \begin{aligned}
@@ -245,7 +242,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-normals)
 #
-# The sum of the fluxes thus vanishes, and the cell balance
+# The sum of the fluxes vanishes, and the cell balance
 # {eq}`volumes-hybrid-cell-balance` reads:
 #
 # $$
@@ -271,24 +268,24 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-linear)
 #
-# The replacements are accurate to second order in the diameter $h$ of $K$,
-# which bounds $|\mathbf{x} - \mathbf{c}_K|$ for every $\mathbf{x}$ in $K$.
+# The replacements are accurate to second order in the diameter $h_K$ of
+# $K$, which bounds $|\mathbf{x} - \mathbf{c}_K|$ for every $\mathbf{x}$ in $K$.
 # The Taylor expansion of a smooth $u$ about the centroid is:
 #
 # $$
 # \begin{aligned}
 #   u(\mathbf{x}) &= u(\mathbf{c}_K)
-#     + \nabla u(\mathbf{c}_K) \cdot (\mathbf{x} - \mathbf{c}_K) + O(h^2).
+#     + \nabla u(\mathbf{c}_K) \cdot (\mathbf{x} - \mathbf{c}_K) + O(h_K^2).
 # \end{aligned}
 # $$ (volumes-hybrid-taylor-centroid)
 #
 # The centroid is the mean of the coordinates over $K$, so the linear term
-# has zero mean over $K$. The cell mean is thus the value at the centroid up
-# to second-order terms:
+# has zero mean over $K$. The cell mean is the value at the centroid up to
+# second-order terms:
 #
 # $$
 # \begin{aligned}
-#   u_K &= u(\mathbf{c}_K) + O(h^2).
+#   u_K &= u(\mathbf{c}_K) + O(h_K^2).
 # \end{aligned}
 # $$ (volumes-hybrid-cell-mean-order)
 #
@@ -297,17 +294,17 @@ from sumfem.post_processing import evaluate_over_line, norm
 #
 # $$
 # \begin{aligned}
-#   \nabla_K u &= \nabla u(\mathbf{c}_K) + O(h^2).
+#   \nabla_K u &= \nabla u(\mathbf{c}_K) + O(h_K^2).
 # \end{aligned}
 # $$ (volumes-hybrid-mean-gradient-order)
 #
-# In $p_K$, the two replacements thus cost $O(h^2)$ and
-# $O(h^2)\, |\mathbf{x} - \mathbf{c}_K| = O(h^3)$. The expansion $p_K$ matches
+# In $p_K$, the two replacements cost $O(h_K^2)$ and
+# $O(h_K^2)\, |\mathbf{x} - \mathbf{c}_K| = O(h_K^3)$. The expansion $p_K$ matches
 # {eq}`volumes-hybrid-taylor-centroid` up to second-order terms:
 #
 # $$
 # \begin{aligned}
-#   u(\mathbf{x}) &= p_K(\mathbf{x}) + O(h^2).
+#   u(\mathbf{x}) &= p_K(\mathbf{x}) + O(h_K^2).
 # \end{aligned}
 # $$ (volumes-hybrid-linear-order)
 #
@@ -332,7 +329,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 #
 # $$
 # \begin{aligned}
-#   \lambda_F &= u(\mathbf{x}_F) + O(h^2).
+#   \lambda_F &= u(\mathbf{x}_F) + O(h_K^2).
 # \end{aligned}
 # $$ (volumes-hybrid-facet-mean-order)
 #
@@ -341,7 +338,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 #
 # $$
 # \begin{aligned}
-#   p_K(\mathbf{x}_F) &= u(\mathbf{x}_F) + O(h^2).
+#   p_K(\mathbf{x}_F) &= u(\mathbf{x}_F) + O(h_K^2).
 # \end{aligned}
 # $$ (volumes-hybrid-expansion-order)
 #
@@ -350,16 +347,16 @@ from sumfem.post_processing import evaluate_over_line, norm
 #
 # $$
 # \begin{aligned}
-#   R_{KF} &= \left( u(\mathbf{x}_F) + O(h^2) \right)
-#     - \left( u(\mathbf{x}_F) + O(h^2) \right) = O(h^2).
+#   R_{KF} &= \left( u(\mathbf{x}_F) + O(h_K^2) \right)
+#     - \left( u(\mathbf{x}_F) + O(h_K^2) \right) = O(h_K^2).
 # \end{aligned}
 # $$ (volumes-hybrid-remainder-order)
 #
-# The remainder thus measures the part of $u$ that the linear $p_K$ leaves
-# out.
+# The remainder measures the part of $u$ that the linear $p_K$ leaves out.
 #
-# The linear $\lambda_K$ equals its own Taylor expansion about
-# $\mathbf{c}_K$:
+# The linear $\lambda_K$ equals its Taylor expansion about $\mathbf{c}_K$.
+# At the centre $\mathbf{x}_F$, where it takes the value $\lambda_F$, the
+# expansion reads:
 #
 # $$
 # \begin{aligned}
@@ -386,11 +383,12 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-centroid-facets)
 #
-# A linear function takes the mean of its values at these points there. The
-# linear $\lambda_K$ takes the value $\lambda_F$ at the centre of each facet,
-# by {eq}`volumes-hybrid-crouzeix-raviart`, so $\lambda_K(\mathbf{c}_K)$ is
-# the mean of the facet unknowns of $K$. The remainder is thus one number per
-# cell, in which every facet of $K$ enters alike:
+# At $\mathbf{c}_K$, a linear function takes the mean of its values at the
+# centres of the facets. The linear $\lambda_K$ takes the value $\lambda_F$
+# at the centre of each facet, by {eq}`volumes-hybrid-crouzeix-raviart`, so
+# $\lambda_K(\mathbf{c}_K)$ is the mean of the facet unknowns of $K$. The
+# remainder is the mean of the facet unknowns of $K$ minus $u_K$, and every
+# facet of $K$ enters it alike:
 #
 # $$
 # \begin{aligned}
@@ -398,24 +396,21 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-remainder-mean)
 #
-# As shown above, the fluxes {eq}`volumes-hybrid-gradient-flux` of the
-# linear $p_K$ sum to zero over $K$. The second-order part of $u$ must
-# therefore carry the whole source out of $K$, and the remainder measures
-# it.
-#
-# The remainder is a difference of two values of $u$, not a flux. A
-# two-point flux {eq}`volumes-two-point` turns such a difference into a flux
-# with the weight $\kappa |F| / \delta$, the diffusivity times the area of
-# the facet over the distance. SUSHI weights the remainder likewise, with the
-# distance $\delta_K$ from the centroid to each facet and a positive
-# constant $\alpha$. It adds the weighted remainder to the fluxes in equal
-# shares over the $d + 1$ facets, as every facet enters it alike:
+# The remainder is a difference of two values of $u$, not a flux. On a
+# boundary facet $F$ of $K$, the two-point flux {eq}`volumes-two-point` turns
+# such a difference into a flux with the weight $\kappa_K |F| / \delta_{KF}$,
+# where $\delta_{KF}$ {eq}`volumes-distance` is the distance from
+# $\mathbf{c}_K$ to $F$. SUSHI weights the remainder likewise, with a
+# positive constant $\alpha$. It adds the weighted remainder to the fluxes in
+# equal shares over the $d + 1$ facets, as every facet enters it alike. The
+# energy below gives the same shares, through {eq}`volumes-hybrid-basis`:
 #
 # $$
 # \begin{aligned}
 #   F_{KF} &\approx -\kappa_K\, |F|\, \nabla \lambda_K \cdot \mathbf{n}_{KF}
 #     - \frac{W_K}{d + 1} R_{KF}, \\
-#   W_K &:= \sum_{F \subset \partial K} \frac{\alpha\, \kappa_K |F|}{\delta_K}.
+#   W_K &:= \sum_{F \subset \partial K}
+#     \frac{\alpha\, \kappa_K |F|}{\delta_{KF}}.
 # \end{aligned}
 # $$ (volumes-hybrid-full-flux)
 #
@@ -431,7 +426,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-remainder-balance)
 #
-# The cell balance {eq}`volumes-hybrid-remainder-balance` thus fixes the
+# The cell balance {eq}`volumes-hybrid-remainder-balance` fixes the
 # remainder term of each facet at the share
 # $\frac{1}{d + 1} \int_K f \,\mathrm{d}x$ of the source, whatever $\alpha$.
 # We insert the full fluxes {eq}`volumes-hybrid-full-flux` into the facet
@@ -450,30 +445,31 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-full-facet)
 #
-# The facet unknowns, and with them the fluxes, thus do not depend on
-# $\alpha$. The constant $\alpha$ sets only the size of the remainder, that
-# is how far $u_K$ lies from $\lambda_K(\mathbf{c}_K)$, and the cell balance
-# {eq}`volumes-hybrid-remainder-balance` determines $u_K$ from the facet
-# unknowns of its cell.
+# For pure diffusion, the facet unknowns, and with them the fluxes, do not
+# depend on $\alpha$. The constant $\alpha$ sets only how far $u_K$ lies
+# from $\lambda_K(\mathbf{c}_K)$, through the cell balance
+# {eq}`volumes-hybrid-remainder-balance`. Reaction and flow act on $u_K$, so
+# with them $\alpha$ changes the whole solution. The sumfem models take by
+# default the $\alpha$ of SUSHI, and the code below keeps it.
 #
 # The weight keeps the remainder of second order, as for the means of a
 # smooth $u$ in {eq}`volumes-hybrid-remainder-order`. The area $|F|$ scales
-# as $h^{d - 1}$ and the distance $\delta_K$ as $h$, so $W_K$ scales as
-# $\alpha \kappa_K h^{d - 2}$, while the source of the cell scales as $h^d$.
-# By {eq}`volumes-hybrid-remainder-balance`, the remainder then scales as
-# $h^2 / \alpha$:
+# as $h_K^{d - 1}$ and the distance $\delta_{KF}$ as $h_K$, so $W_K$ scales as
+# $\alpha \kappa_K h_K^{d - 2}$, while the source of the cell scales as
+# $h_K^d$. By {eq}`volumes-hybrid-remainder-balance`, the remainder then
+# scales as $h_K^2 / (\alpha \kappa_K)$:
 #
 # $$
 # \begin{aligned}
 #   R_{KF} &= -\frac{1}{W_K} \int_K f \,\mathrm{d}x
-#     = O\!\left( \frac{h^2}{\alpha\, \kappa_K} \right).
+#     = O\!\left( \frac{h_K^2}{\alpha\, \kappa_K} \right).
 # \end{aligned}
 # $$ (volumes-hybrid-remainder-scaling)
 #
-# For any fixed $\alpha$, the remainder of the scheme is thus of the same
-# order as that of the means of a smooth $u$.
+# For any fixed $\alpha$, the remainder of the scheme is of the same order
+# as that of the means of a smooth $u$.
 #
-# The scheme thus reads in full:
+# The scheme reads in full:
 #
 # ```{admonition} The hybrid scheme
 # :class: note
@@ -506,18 +502,19 @@ from sumfem.post_processing import evaluate_over_line, norm
 #
 # Instead of assembling the fluxes of {eq}`volumes-hybrid-scheme`, we view
 # the scheme as the stationary point of an energy, as Poisson's equation in
-# {doc}`../getting_started/04_energy_functionals`. sumfem then derives the
-# equations from the energy, which the models below hold. The energy is that
-# of the diffusion of $\lambda$, plus the weighted squares of the remainders.
-# The remainder is constant on each facet, so their integrals over the facets
-# of $K$ sum to $W_K$ of {eq}`volumes-hybrid-full-flux`:
+# {doc}`../getting_started/04_energy_functionals`. The models below hold this
+# energy, and sumfem derives the equations from it. The energy is that of
+# the diffusion of $\lambda$, plus the weighted squares of the remainders.
+# The remainder is the same on all facets of $K$, so the integrals of the
+# weights $\alpha \kappa_K / \delta_{KF}$ over the facets of $K$ sum to
+# $W_K$ of {eq}`volumes-hybrid-full-flux`:
 #
 # $$
 # \begin{aligned}
 #   E(u, \lambda) &= \frac{1}{2} \int_\Omega \kappa\, |\nabla \lambda|^2
 #     \,\mathrm{d}x
 #     + \frac{1}{2} \sum_K \sum_{F \subset \partial K} \int_F
-#     \frac{\alpha\, \kappa_K}{\delta_K}
+#     \frac{\alpha\, \kappa_K}{\delta_{KF}}
 #     \left( \lambda_K(\mathbf{c}_K) - u_K \right)^2 \mathrm{d}s \\
 #   &= \frac{1}{2} \int_\Omega \kappa\, |\nabla \lambda|^2 \,\mathrm{d}x
 #     + \frac{1}{2} \sum_K W_K \left( \lambda_K(\mathbf{c}_K) - u_K
@@ -525,11 +522,17 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-energy)
 #
-# We subtract the work of the source, $\Pi(u, \lambda) = E(u, \lambda) -
-# \sum_K u_K \int_K f \,\mathrm{d}x$, and differentiate in the direction of a
-# function $w$, constant in each cell, and a Crouzeix-Raviart function $v$.
-# With $v_K$ the restriction of $v$ to $K$, the derivative is the residual
-# that sumfem assembles:
+# We subtract the work of the source from the energy:
+#
+# $$
+# \begin{aligned}
+#   \Pi(u, \lambda) &= E(u, \lambda) - \sum_K u_K \int_K f \,\mathrm{d}x.
+# \end{aligned}
+# $$ (volumes-hybrid-potential)
+#
+# We differentiate $\Pi$ in the direction of a function $w$, constant in
+# each cell, and a Crouzeix-Raviart function $v$. With $v_K$ the restriction
+# of $v$ to $K$, the derivative is the residual that sumfem assembles:
 #
 # $$
 # \begin{aligned}
@@ -560,9 +563,10 @@ from sumfem.post_processing import evaluate_over_line, norm
 # The basis function $\varphi_F$ of a facet unknown is dual to the degrees
 # of freedom: it is one at the centre of $F$ and zero at the centres of the
 # other facets. It is linear in each cell, so these are its means over the
-# facets. The divergence theorem gives its mean gradient over $K$, as in
-# {eq}`volumes-hybrid-mean-gradient`, and its value at the centroid is the
-# mean of its facet values, as in {eq}`volumes-hybrid-centroid-facets`:
+# facets. For each cell $K$ of $F$, the divergence theorem gives the integral
+# of its gradient over $K$, as in {eq}`volumes-hybrid-mean-gradient`. Its
+# value at the centroid is the mean of its facet values, as in
+# {eq}`volumes-hybrid-centroid-facets`. Both vanish in the other cells:
 #
 # $$
 # \begin{aligned}
@@ -572,7 +576,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # $$ (volumes-hybrid-basis)
 #
 # With $w = 0$ and $v = \varphi_F$ on an interior facet, the derivative is
-# thus minus the facet balance of {eq}`volumes-hybrid-scheme`:
+# minus the facet balance of {eq}`volumes-hybrid-scheme`:
 #
 # $$
 # \begin{aligned}
@@ -584,12 +588,12 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-energy-facet)
 #
-# The derivative thus vanishes in every direction exactly where the
+# The derivative vanishes in every direction exactly where the
 # equations {eq}`volumes-hybrid-scheme` hold, with the boundary facet
 # unknowns fixed by a Dirichlet condition. The stationary point of the
 # energy is the solution of the scheme.
 #
-# ### Hybrid diffusion as sumfem models
+# ### Two sumfem models hold the energy
 #
 # {py:class}`HybridStabilization <sumfem.models.HybridStabilization>` holds
 # the second term of {eq}`volumes-hybrid-energy`, a
@@ -623,10 +627,12 @@ from sumfem.post_processing import evaluate_over_line, norm
 # <volumes-hybrid-boundary-note>` of
 # {doc}`../tutorials/13_hybridized_finite_volumes` shows.
 #
-# The residual of the hybrid scheme keeps the reaction, the source and the
-# upwinding of the two-point scheme. The hybrid diffusion replaces the two-point
-# fluxes, their correction and the fit, and a condition of the facet
-# unknowns replaces the boundary value:
+# The residual of the hybrid scheme keeps the reaction and the source of the
+# cell terms {eq}`volumes-cells`, and the upwinding of
+# {doc}`02_weighted_averages`. The hybrid diffusion replaces the two-point
+# fluxes, their correction and the fit. A Dirichlet condition on the facet
+# unknowns replaces the two-point boundary flux $a_B^0$ of
+# {eq}`volumes-two-point`:
 
 
 # +
@@ -657,7 +663,7 @@ def create_hybrid_residual(u, facet_values, kappa, beta, mu, f, g):
 
 # -
 
-# ## The test problem
+# ## The test problem with a boundary layer
 #
 # We take the test problem of {doc}`01_continuous_galerkin`. On the unit
 # square, the flow $\boldsymbol{\beta} = (0, b)$ is constant, the reaction
@@ -669,9 +675,9 @@ kappa_left, reaction = 0.1, 0.1
 kappa_right = 0.1 * kappa_left
 speeds = {"slow": 0.1, "fast": 1000.0}
 
-# The diffusivity is a
-# {py:class}`KnownCoefficient <sumfem.symbolic.KnownCoefficient>` of degree
-# zero:
+# The data carry units, as in {doc}`01_continuous_galerkin`. The diffusivity
+# is a {py:class}`KnownCoefficient <sumfem.symbolic.KnownCoefficient>` of
+# degree zero:
 
 m, s = syu.meter, syu.second
 domain = symbolic.Domain("square", "triangle")
@@ -682,10 +688,10 @@ mu = symbolic.Parameter("mu", domain, default=reaction, unit=1 / s)
 x = ufl.SpatialCoordinate(domain)
 
 # The manufactured solution {eq}`jump-solution` has a boundary layer at the
-# outflow $y = 1$, of the width $\delta = \kappa / b$ on each half, see
+# outflow $y = 1$, of the width $\ell = \kappa / b$ on each half, see
 # {numref}`jump-solution-figure`. It is continuous with its flux across the
-# jump of the diffusivity. In UFL for the models and the error, or in NumPy
-# for the figures:
+# jump of the diffusivity. We write it in UFL for the models and the error,
+# or in NumPy for the figures:
 
 
 # +
@@ -722,13 +728,12 @@ for case, speed in speeds.items():
         -ufl.div(kappa * ufl.grad(exact)) + ufl.dot(beta, ufl.grad(exact)) + mu * exact
     )
 
-# The meshes are unit squares of crossed triangles, each refined from the
-# last, with an even number of cells along each side so that the line between
-# the halves lies on facets. On the crossed meshes, the segment between the
-# centroids of the two cells of each facet is orthogonal to it, by symmetry,
-# so the correction {eq}`volumes-correction` vanishes. Warping the meshes
-# tilts the facets while it keeps the boundary and the line between the
-# halves in place:
+# The meshes are the warped meshes of {doc}`03_two_point_fluxes`, whose
+# facets are not orthogonal to the segments between the centroids. Each is a
+# unit square of crossed triangles, refined from the last, with an even
+# number of cells along each side so that the line between the halves lies
+# on facets. The warp tilts the facets, while it keeps the boundary and the
+# line between the halves in place:
 
 
 # +
@@ -761,33 +766,31 @@ def create_meshes(sizes, warp, comm=MPI.COMM_WORLD):
 
 sizes = [16, 32, 64]
 warp = 0.05
-meshes = create_meshes(sizes, 0.0)
 warped = create_meshes(sizes, warp)
 # -
 
-# The coarsest of the warped meshes:
+# We plot the coarsest of the warped meshes:
 
 # + tags=["hide-input"]
 if MPI.COMM_WORLD.rank == 0:
     coarse = create_meshes(sizes[:1], warp, MPI.COMM_SELF)[sizes[0]].mesh
     points = coarse.geometry.x
     fig, ax = plt.subplots(figsize=(4, 4))
-    ax.triplot(points[:, 0], points[:, 1], coarse.geometry.dofmap, linewidth=0.5)
+    ax.triplot(points[:, 0], points[:, 1], coarse.geometry.dofmaps[0], linewidth=0.5)
     ax.axvline(0.5, color="k", linestyle="--")
     ax.set(xlabel="$x$", ylabel="$y$", aspect="equal")
     plt.show()
 # -
 
-# ## Solving the discrete problem
+# ## Errors over the whole square and upstream of the layer
 #
-# Every scheme is solved on each mesh in the same way, as in
-# {doc}`01_continuous_galerkin`. The diffusivity is set by interpolating a
-# conditional on the coordinates, which gives each cell the value of its
-# half. The error of the unknown, the first of the solution, is measured in
-# the $L^2$ norm over the whole square, and over the region upstream of the
-# layer, below a horizontal line on facets of every mesh. The errors and their
-# rates are printed, and the solution on the coarsest mesh is returned for a
-# plot:
+# We solve the scheme on each mesh as in {doc}`01_continuous_galerkin`. We
+# set the diffusivity by interpolating a conditional on the coordinates,
+# which gives each cell the value of its half. We measure the error of the
+# cell values in the $L^2$ norm over the whole square, and over the region
+# upstream of the layer, below a horizontal line on facets of every mesh. The
+# function prints the errors and their rates, and returns the solution on the
+# coarsest mesh for a plot:
 
 # +
 kappa_of_halves = ufl.conditional(ufl.lt(x[0], 0.5), kappa_left, kappa_right)
@@ -799,7 +802,7 @@ def compute_errors(label, model, bcs, speed, meshes):
     """Solve on each mesh, print the errors and their rates, and return them.
 
     Args:
-        label: The name of the scheme in the printout.
+        label: The name of the scheme and the flow in the printout.
         model: The model of the scheme.
         bcs: Its boundary conditions.
         speed: The speed of the flow.
@@ -831,9 +834,9 @@ def compute_errors(label, model, bcs, speed, meshes):
 
 # -
 
-# ## The hybrid scheme at slow and fast flow
+# ## The hybrid scheme converges at first order on warped meshes
 #
-# We solve the hybrid scheme at both speeds on the crossed meshes:
+# We solve the hybrid scheme at both speeds on the warped meshes:
 
 # +
 errors, coarsest = {}, {}
@@ -845,26 +848,28 @@ for case, speed in speeds.items():
     )
     key = ("hybrid", case)
     errors[key], coarsest[key] = compute_errors(
-        f"hybrid, {case} flow", model, [boundary], speed, meshes
+        f"hybrid, {case} flow", model, [boundary], speed, warped
     )
 # -
 
-# At the slow flow, the scheme converges at first order across the jump. At
-# the fast flow, no mesh resolves the layer, and the error over the whole
-# square hardly decreases. Upstream of the layer, it converges at first
-# order, as the flow carries the error of the layer downstream:
+# At the slow flow, the scheme converges at first order across the jump,
+# without a correction. At the fast flow, no mesh resolves the layer. As for
+# the two-point fluxes in {doc}`03_two_point_fluxes`, the scheme still
+# converges at first order, over the whole square and upstream of the layer.
+# The layer is far thinner than a cell, and the error of a constant in each
+# cell dominates:
 
 # +
-slow = errors["hybrid", "slow"][:, 0]
-assert np.log2(slow[:-1] / slow[1:]).min() > 1 - 0.15
-upstream = errors["hybrid", "fast"][:, 1]
-assert np.log2(upstream[:-1] / upstream[1:]).min() > 1 - 0.15
+for case, regions in (("slow", [0]), ("fast", [0, 1])):
+    for column in regions:
+        error = errors["hybrid", case][:, column]
+        assert np.log2(error[:-1] / error[1:]).min() > 1 - 0.15
 # -
 
-# The solutions on the coarsest mesh at the fast flow, along a vertical line
-# through the layer in the right half, where the diffusivity is smaller, with
-# the exact solution. The solution is shown as points, which show its jumps
-# between the cells:
+# We plot the solution on the coarsest mesh at the fast flow along a vertical
+# line through the layer, in the right half where the diffusivity is smaller,
+# together with the exact solution. We draw the solution as points, so that
+# its jumps between cells show:
 
 # + tags=["hide-input"]
 line_x = 0.7
@@ -891,7 +896,7 @@ if MPI.COMM_WORLD.rank == 0:
         label="hybrid",
     )
     ax.set(xlabel="$y$", ylabel=f"$u({line_x}, y)$")
-    ax.set_title("Hybrid finite volumes, fast flow")
+    ax.set_title("Hybrid finite volumes, fast flow, warped mesh")
     ax.legend()
     plt.show()
 # -
@@ -900,38 +905,15 @@ if MPI.COMM_WORLD.rank == 0:
 # to the layer, and misses only its drop to the boundary value within the
 # last cell.
 #
-# ## The hybrid scheme on non-orthogonal meshes
-#
-# At the slow flow, where the diffusion matters, we solve the hybrid scheme
-# on the warped meshes:
-
-# +
-u = symbolic.Field("u", domain, ("DG", 0))
-facet_values = symbolic.Field("u_F", domain, ("CR", 1))
-model, boundary = create_hybrid_residual(
-    u, facet_values, kappa, flows["slow"], mu, sources["slow"], exacts["slow"]
-)
-errors["warped"], _ = compute_errors(
-    "hybrid, warped meshes", model, [boundary], speeds["slow"], warped
-)
-# -
-
-# The scheme converges at first order on the warped meshes too, without a
-# correction:
-
-# +
-whole = errors["warped"][:, 0]
-assert np.log2(whole[:-1] / whole[1:]).min() > 1 - 0.15
-# -
-
 # In conclusion, hybrid finite volumes take the mean gradient over each cell
 # from the unknowns on its own facets. The scheme converges at first order
 # on meshes whose facets are not orthogonal to the segments between the
 # centroids, without a correction and without a fitted gradient. Where the
-# flow dominates and no mesh resolves the layer, the upwinding keeps the
-# error in the layer. {doc}`05_comparison` compares the scheme with the
-# corrected two-point fluxes of {doc}`03_two_point_fluxes` and with
-# continuous Galerkin.
+# flow dominates and no mesh resolves the layer, the upwinding lets the cell
+# values follow the solution up to the layer. {doc}`05_comparison` compares
+# the scheme with the corrected two-point fluxes of
+# {doc}`03_two_point_fluxes` and with continuous Galerkin, on the same warped
+# meshes.
 
 # ## References
 #

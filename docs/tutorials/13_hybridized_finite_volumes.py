@@ -19,15 +19,43 @@
 # - Write the hybrid finite volumes of
 #   {doc}`../high_peclet/04_hybrid_finite_volumes` as a hybridized
 #   discontinuous Galerkin method, with the flux as an unknown
-# - Eliminate the flux, which gives back the hybrid finite volumes, and the
-#   cell unknowns, which gives the Crouzeix-Raviart method
+# - Eliminate the flux, which gives back the hybrid finite volumes, and, in
+#   pure diffusion, the cell unknowns, which gives the Crouzeix-Raviart method
 # - Solve the hybridized and the non-hybridized forms in sumfem and compare
 #   them
 #
-# We take the diffusion problem {eq}`volumes-hybrid-diffusion` of
-# {doc}`../high_peclet/04_hybrid_finite_volumes`, with its notation: the cell
-# unknowns $u_K$, the facet unknowns $\lambda_F$ of a Crouzeix-Raviart
-# function $\lambda$, and the scheme {eq}`volumes-hybrid-scheme`.
+# We take the diffusion problem {eq}`volumes-hybrid-diffusion` and the
+# scheme {eq}`volumes-hybrid-scheme` of
+# {doc}`../high_peclet/04_hybrid_finite_volumes`, and use its notation:
+#
+# ```{admonition} Notation from the hybrid finite volumes
+# :class: note
+#
+# - $u_K$: the cell unknown of the cell $K$, {eq}`volumes-hybrid-means`. We
+#   write $u_h$ for the function with the value $u_K$ in each cell, which
+#   {doc}`../high_peclet/04_hybrid_finite_volumes` writes $u$ in $E$ and
+#   $\Pi$.
+# - $\lambda_F$, $\lambda$ and $\lambda_K$: the facet unknown of the facet
+#   $F$, the Crouzeix-Raviart function with these values, and its restriction
+#   to $K$, {eq}`volumes-hybrid-crouzeix-raviart`.
+# - $\mathbf{n}_{KF}$, $|F|$ and $|K|$: the outward unit normal of $F$ out of
+#   $K$, the area of $F$ and the volume of $K$, in $d$ dimensions,
+#   {eq}`volumes-hybrid-cell-balance`.
+# - $\nabla \lambda_K$: the mean gradient over $K$,
+#   {eq}`volumes-hybrid-mean-gradient` and {eq}`volumes-hybrid-cell-gradient`.
+# - $\mathbf{x}_F$ and $\mathbf{c}_K$: the centre of $F$ and the centroid of
+#   $K$, {eq}`volumes-hybrid-centroid-facets`.
+# - $\kappa_K$: the diffusivity in $K$, {eq}`volumes-hybrid-gradient-flux`.
+# - $\delta_{KF}$, $\alpha$ and $W_K$: the distance from $\mathbf{c}_K$ to
+#   $F$, the stabilization and the weight of the remainder,
+#   {eq}`volumes-hybrid-full-flux`.
+# - $F_{KF}$: the flux of the scheme through $F$ out of $K$,
+#   {eq}`volumes-hybrid-scheme-flux`.
+# - $E$ and $\Pi$: the energy and the energy minus the work of the source,
+#   {eq}`volumes-hybrid-energy` and {eq}`volumes-hybrid-energy-variation`.
+# - $1_K$ and $\varphi_F$: the basis functions of $u_K$ and $\lambda_F$,
+#   {eq}`volumes-hybrid-energy-cell` and {eq}`volumes-hybrid-basis`.
+# ```
 #
 # The modules that are used are imported:
 
@@ -75,18 +103,17 @@ from sumfem.post_processing import norm
 #
 # The numerical fluxes are closed-form expressions of the unknowns $u_h$ and
 # $\boldsymbol\sigma_h$, so the two equations determine the two unknowns.
-# Each choice of the spaces and the expressions gives one discontinuous
-# Galerkin method.
+# Each choice of the spaces and of the numerical fluxes gives one
+# discontinuous Galerkin method.
 #
 # Cockburn, Gopalakrishnan and Lazarov {footcite}`Cockburn2009` hybridize the
-# formulation: the trace $\hat{u}$ becomes an unknown $\lambda$ of its own,
+# formulation. The trace $\hat{u}$ becomes an unknown $\lambda$ of its own,
 # with one value on each facet, and $\hat{\boldsymbol\sigma}$ a closed-form
-# expression of $u_h$, $\boldsymbol\sigma_h$ and $\lambda$. The new unknown
-# needs an equation. The normal flux $\hat{\boldsymbol\sigma} \cdot
-# \mathbf{n}$ must balance across each facet, which they test with the
-# functions $v$ of the space of $\lambda$. On the boundary, $\lambda$ takes
-# the Dirichlet value $g$ of {eq}`volumes-hybrid-diffusion` and $v$ vanishes, so the
-# balance holds on the interior facets only:
+# expression of $u_h$, $\boldsymbol\sigma_h$ and $\lambda$. The equation of
+# the new unknown is the balance of the normal flux
+# $\hat{\boldsymbol\sigma} \cdot \mathbf{n}$ across each interior facet,
+# tested with the functions $v$ of the space of $\lambda$ that vanish on the
+# boundary:
 #
 # $$
 # \begin{aligned}
@@ -111,13 +138,11 @@ from sumfem.post_processing import norm
 # \end{aligned}
 # $$ (volumes-hybrid-spaces)
 #
-# We seek $u_h \in Q$, $\boldsymbol\sigma_h \in \Sigma$ and $\lambda \in V$,
-# with $\lambda_F = g(\mathbf{x}_F)$ on the boundary facets. We test with
-# each $\boldsymbol\tau \in \Sigma$, $w \in Q$ and $v \in V_0$, and write
-# $u_K$ and $\boldsymbol\sigma_K$ for the values of $u_h$ and
-# $\boldsymbol\sigma_h$ in $K$. The numerical fluxes of the scheme are the
-# facet unknowns and the scheme flux {eq}`volumes-hybrid-scheme-flux` per
-# unit area:
+# We write $u_K$, $\boldsymbol\sigma_K$ and $w_K$ for the values of $u_h$,
+# $\boldsymbol\sigma_h$ and a test function $w \in Q$ in $K$, and
+# $v_F = v(\mathbf{x}_F)$ for the mean of a test function $v \in V$ over
+# $F$. The numerical fluxes of the scheme are the facet unknowns and the
+# scheme flux {eq}`volumes-hybrid-scheme-flux` per unit area:
 #
 # $$
 # \begin{aligned}
@@ -128,48 +153,11 @@ from sumfem.post_processing import norm
 # \end{aligned}
 # $$ (volumes-hybrid-numerical-flux)
 #
-# A test field $\boldsymbol\tau \in \Sigma$ has no divergence in $K$, so the
-# first equation of {eq}`volumes-hybrid-flux-formulation` gives the mean
-# gradient {eq}`volumes-hybrid-mean-gradient`:
-#
-# $$
-# \begin{aligned}
-#   \boldsymbol\sigma_K &= -\frac{\kappa_K}{|K|}
-#     \sum_{F \subset \partial K} |F|\, \lambda_F\, \mathbf{n}_{KF}
-#     = -\kappa_K \nabla \lambda_K.
-# \end{aligned}
-# $$ (volumes-hybrid-flux-gradient)
-#
-# The normal flux $\hat{\boldsymbol\sigma} \cdot \mathbf{n}_{KF}$ is constant
-# on $F$, so the flux through $F$ is
-# $F_{KF} = |F|\, \hat{\boldsymbol\sigma} \cdot \mathbf{n}_{KF}$, the scheme
-# flux {eq}`volumes-hybrid-scheme-flux`. The test function $w = 1_K$ has no
-# gradient, so the second equation of {eq}`volumes-hybrid-flux-formulation`
-# is the cell balance {eq}`volumes-hybrid-cell-balance` of the scheme:
-#
-# $$
-# \begin{aligned}
-#   \sum_{F \subset \partial K} F_{KF} &= \int_K f \,\mathrm{d}x.
-# \end{aligned}
-# $$ (volumes-hybrid-flux-cell)
-#
-# The basis function $\varphi_F$ of an interior facet has the mean one over
-# $F$ and zero over the other facets. With $v = \varphi_F$, the conservation
-# {eq}`volumes-hybrid-conservation` is the facet balance
-# {eq}`volumes-hybrid-facet-balance` of the scheme:
-#
-# $$
-# \begin{aligned}
-#   F_{K^+F} + F_{K^-F} &= 0.
-# \end{aligned}
-# $$ (volumes-hybrid-flux-facet)
-#
-# Concluding, with the extra unknown $\lambda$, we have transformed
-# {eq}`volumes-hybrid-flux-formulation` into three equations. Find
+# With the extra unknown $\lambda$, the formulation
+# {eq}`volumes-hybrid-flux-formulation` becomes three equations. We seek
 # $u_h \in Q$, $\boldsymbol\sigma_h \in \Sigma$ and $\lambda \in V$, with
 # $\lambda_F = g(\mathbf{x}_F)$ on the boundary facets, such that for each
-# $\boldsymbol\tau \in \Sigma$, $w \in Q$ and $v \in V_0$, with the numerical
-# fluxes {eq}`volumes-hybrid-numerical-flux`:
+# $\boldsymbol\tau \in \Sigma$, $w \in Q$ and $v \in V_0$:
 #
 # $$
 # \begin{aligned}
@@ -191,9 +179,9 @@ from sumfem.post_processing import norm
 # :class: note dropdown
 #
 # The problem {eq}`volumes-hybrid-diffusion` has a Dirichlet condition on
-# the whole boundary. Let the
-# boundary instead have a Dirichlet part $\Gamma_D$, a Neumann part
-# $\Gamma_N$ with the outward flux $g_N$, and a Robin part $\Gamma_R$:
+# the whole boundary. Let the boundary instead have a Dirichlet part
+# $\Gamma_D$, a Neumann part $\Gamma_N$ with the outward flux $g_N$, and a
+# Robin part $\Gamma_R$:
 #
 # $$
 # \begin{aligned}
@@ -206,8 +194,8 @@ from sumfem.post_processing import norm
 #
 # In {eq}`volumes-hybrid-hybridized`, $\lambda_F = g(\mathbf{x}_F)$ then holds
 # on the facets of $\Gamma_D$ only, and the test functions $v$ vanish only at
-# their centres. The outward fluxes on $\Gamma_N$ and $\Gamma_R$ enter the
-# right-hand side of its third equation:
+# the centres of these facets. The outward fluxes on $\Gamma_N$ and
+# $\Gamma_R$ enter the right-hand side of the third equation:
 #
 # $$
 # \begin{aligned}
@@ -221,7 +209,8 @@ from sumfem.post_processing import norm
 # terms to the equation of the facet unknowns. It takes the inflow, which is
 # minus the outward flux. With the parts marked `"Dirichlet"`, `"Neumann"`
 # and `"Robin"` on the mesh, the terms extend the model of either form
-# below, and the Dirichlet condition moves to its part:
+# below. The Dirichlet condition then applies to the facets marked
+# `"Dirichlet"` only:
 #
 # ```python
 # model += models.BoundaryFlux("neumann", facet_values, -g_N, ("Neumann",))
@@ -232,16 +221,80 @@ from sumfem.post_processing import norm
 # ```
 # ````
 #
+# ### The hybridized form gives back the scheme
+#
+# The test functions $\boldsymbol\tau$ and $w$ and the flux
+# $\boldsymbol\sigma_h$ are constant in each cell, so the numerical flux
+# {eq}`volumes-hybrid-numerical-flux` is constant on each facet:
+#
+# $$
+# \begin{aligned}
+#   \nabla \cdot \boldsymbol\tau|_K &= 0, \\
+#   \nabla w|_K &= \mathbf{0}, \\
+#   \hat{\boldsymbol\sigma} \cdot \mathbf{n}_{KF}
+#     &= \text{constant on } F.
+# \end{aligned}
+# $$ (volumes-hybrid-constant)
+#
+# A test field $\boldsymbol\tau$ constant in $K$ and zero elsewhere turns
+# the first equation of {eq}`volumes-hybrid-hybridized` into the mean
+# gradient {eq}`volumes-hybrid-mean-gradient`:
+#
+# $$
+# \begin{aligned}
+#   \boldsymbol\sigma_K &= -\frac{\kappa_K}{|K|}
+#     \sum_{F \subset \partial K} |F|\, \lambda_F\, \mathbf{n}_{KF}
+#     = -\kappa_K \nabla \lambda_K.
+# \end{aligned}
+# $$ (volumes-hybrid-flux-gradient)
+#
+# With $w = 1_K$ and $\boldsymbol\sigma_K$ from
+# {eq}`volumes-hybrid-flux-gradient`, the second equation of
+# {eq}`volumes-hybrid-hybridized` is the cell balance of the scheme
+# {eq}`volumes-hybrid-scheme`, with the scheme flux
+# {eq}`volumes-hybrid-scheme-flux` through each facet:
+#
+# $$
+# \begin{aligned}
+#   F_{KF} &= |F|\, \hat{\boldsymbol\sigma} \cdot \mathbf{n}_{KF}, \\
+#   \sum_{F \subset \partial K} F_{KF} &= \int_K f \,\mathrm{d}x.
+# \end{aligned}
+# $$ (volumes-hybrid-flux-cell)
+#
+# The basis function $\varphi_F$ of an interior facet has the mean one over
+# $F$ and zero over the other facets. With $v = \varphi_F$, the third
+# equation of {eq}`volumes-hybrid-hybridized` is the facet balance of the
+# scheme {eq}`volumes-hybrid-scheme`:
+#
+# $$
+# \begin{aligned}
+#   F_{K^+F} + F_{K^-F} &= 0.
+# \end{aligned}
+# $$ (volumes-hybrid-flux-facet)
+#
 # (volumes-hybrid-flux-sumfem)=
-# ## The hybridized flux formulation in sumfem
+# ## sumfem solves the hybridized form with the flux as an unknown
 #
 # sumfem solves the three equations {eq}`volumes-hybrid-hybridized` as they
 # stand, with $\boldsymbol\sigma_h$ as a third unknown. We first write them
-# with integrals over $\Omega$. A test field
-# $\boldsymbol\tau \in \Sigma$ has no divergence, and its integral against
-# $\lambda$ over $\partial K$ is that against $\nabla \lambda$ over $K$, by
-# {eq}`volumes-hybrid-mean-gradient`. Minus the first equation of
-# {eq}`volumes-hybrid-hybridized` is thus:
+# with integrals over $\Omega$. On each facet, $\hat{u} = \lambda_F$ is the
+# mean of $\lambda$, so the boundary term of the first equation is an
+# integral over $K$, by {eq}`volumes-hybrid-facet-integrals` and
+# {eq}`volumes-hybrid-cell-integral`:
+#
+# $$
+# \begin{aligned}
+#   \int_{\partial K} \hat{u}\, \boldsymbol\tau \cdot \mathbf{n}_K
+#     \,\mathrm{d}s
+#     &= \sum_{F \subset \partial K} |F|\, \lambda_F\, \boldsymbol\tau \cdot
+#     \mathbf{n}_{KF}
+#     = \int_K \boldsymbol\tau \cdot \nabla \lambda \,\mathrm{d}x.
+# \end{aligned}
+# $$ (volumes-hybrid-trace-term)
+#
+# With $\nabla \cdot \boldsymbol\tau = 0$ from {eq}`volumes-hybrid-constant`,
+# we multiply the first equation by minus one, so that the system is
+# symmetric, as the Lagrangian below shows:
 #
 # $$
 # \begin{aligned}
@@ -252,9 +305,8 @@ from sumfem.post_processing import norm
 # $$ (volumes-hybrid-flux-law)
 #
 # We subtract the third equation of {eq}`volumes-hybrid-hybridized` from the
-# second. A test function $w \in Q$ has no gradient in a cell, and the normal
-# flux $\hat{\boldsymbol\sigma} \cdot \mathbf{n}_{KF}$ is constant on each
-# facet, so the integrals over $\partial K$ become sums over the facets:
+# second, where {eq}`volumes-hybrid-constant` removes the cell integral and
+# turns the integrals over $\partial K$ into sums over the facets:
 #
 # $$
 # \begin{aligned}
@@ -264,18 +316,32 @@ from sumfem.post_processing import norm
 # \end{aligned}
 # $$ (volumes-hybrid-flux-difference)
 #
-# The two terms of the numerical flux {eq}`volumes-hybrid-numerical-flux`
-# give two terms. The constant $\boldsymbol\sigma_K$ has no net flux out of
-# $K$, by {eq}`volumes-hybrid-normals`, and its flux against the $v_F$ is
-# that against $\nabla v$ over $K$. The stabilization gives the derivative
-# of the second term $J$ of the energy {eq}`volumes-hybrid-energy`, by
-# {eq}`volumes-hybrid-centroid-facets`:
+# In each cell, the two terms of the numerical flux
+# {eq}`volumes-hybrid-numerical-flux` give terms over $K$, by
+# {eq}`volumes-hybrid-normals`, and by {eq}`volumes-hybrid-mean-gradient` and
+# {eq}`volumes-hybrid-centroid-facets` applied to $v$:
 #
 # $$
 # \begin{aligned}
-#   J(u, \lambda) &:= \frac{1}{2} \sum_K W_K \left( \lambda_K(\mathbf{c}_K)
+#   \sum_{F \subset \partial K} |F|\, \boldsymbol\sigma_K \cdot
+#     \mathbf{n}_{KF} \left( w_K - v_F \right)
+#     &= -\int_K \boldsymbol\sigma_h \cdot \nabla v \,\mathrm{d}x, \\
+#   \sum_{F \subset \partial K} \frac{W_K}{d + 1}
+#     \left( u_K - \lambda_K(\mathbf{c}_K) \right) \left( w_K - v_F \right)
+#     &= W_K \left( u_K - \lambda_K(\mathbf{c}_K) \right)
+#     \left( w_K - v_K(\mathbf{c}_K) \right).
+# \end{aligned}
+# $$ (volumes-hybrid-flux-terms)
+#
+# The second line is the derivative of the second term $J$ of the energy
+# {eq}`volumes-hybrid-energy`, so {eq}`volumes-hybrid-flux-difference`
+# reads:
+#
+# $$
+# \begin{aligned}
+#   J(u_h, \lambda) &:= \frac{1}{2} \sum_K W_K \left( \lambda_K(\mathbf{c}_K)
 #     - u_K \right)^2, \\
-#   J'(u, \lambda)[w, v] - \int_\Omega \boldsymbol\sigma_h \cdot \nabla v
+#   J'(u_h, \lambda)[w, v] - \int_\Omega \boldsymbol\sigma_h \cdot \nabla v
 #     \,\mathrm{d}x &= \int_\Omega f w \,\mathrm{d}x.
 # \end{aligned}
 # $$ (volumes-hybrid-flux-balances)
@@ -288,10 +354,10 @@ from sumfem.post_processing import norm
 
 # +
 class FluxLaw(symbolic.Residual):
-    """The flux law of the hybridized flux formulation and its coupling.
+    """The terms of the flux in the hybridized flux formulation.
 
-    The terms of the flux in the flux law and in the balances of the
-    hybridized flux formulation.
+    The flux law, and the coupling of the flux to the balances of the facet
+    unknowns.
 
     Args:
         name: Name of the model.
@@ -307,6 +373,11 @@ class FluxLaw(symbolic.Residual):
         self._diffusivity = diffusivity
 
     def residual(self):
+        """Return the flux law and the flux term of the balances.
+
+        Returns:
+            The residual, an integral over the cells.
+        """
         sigma, lam = self._flux, self._facet_field
         return (
             -ufl.inner(sigma / self._diffusivity, sigma.v)
@@ -317,16 +388,12 @@ class FluxLaw(symbolic.Residual):
 
 # -
 
-# The residual of the hybridized form sums the source, the stabilization and
-# the flux law. The hybrid finite volumes of
-# {doc}`../high_peclet/04_hybrid_finite_volumes` replace the flux law by the
-# diffusion of the facet unknowns, in
-# {py:class}`HybridDiffusion <sumfem.models.HybridDiffusion>`. Both take the
-# stabilization $\alpha$ and the boundary value $g$:
+# We sum the source, the stabilization and the flux law into the residual of
+# the hybridized form, with the Dirichlet condition of the facet unknowns:
 
 
 # +
-def create_flux_residual(u, facet_values, flux, kappa, f, g, alpha):
+def create_hybridized_residual(u, facet_values, flux, kappa, f, g, alpha):
     """Create the residual of the hybridized form and its boundary condition.
 
     Args:
@@ -352,8 +419,17 @@ def create_flux_residual(u, facet_values, flux, kappa, f, g, alpha):
     return model, symbolic.DirichletBC(facet_values, "Boundary", g)
 
 
-def create_hybrid_residual(u, facet_values, kappa, f, g, alpha):
-    """Create the residual of the hybrid finite volumes and its condition.
+# -
+
+# The hybrid finite volumes of {doc}`../high_peclet/04_hybrid_finite_volumes`
+# have no flux unknown.
+# {py:class}`HybridDiffusion <sumfem.models.HybridDiffusion>` holds the
+# diffusion of $\lambda$ and the stabilization, and we add the source:
+
+
+# +
+def create_hybrid_diffusion_residual(u, facet_values, kappa, f, g, alpha):
+    """Create the residual of the hybrid finite volumes in pure diffusion.
 
     Args:
         u: The cell unknowns, piecewise constant.
@@ -402,27 +478,25 @@ def create_hybrid_residual(u, facet_values, kappa, f, g, alpha):
 # $$ (volumes-hybrid-lagrangian-eliminated)
 #
 # The stationary points of $L$ and $\Pi$ thus have the same cell and facet
-# unknowns: the hybridized flux formulation has the solution of the hybrid
-# finite volumes. Section {ref}`volumes-hybrid-same-solution` confirms this
-# on a test problem.
+# unknowns. sumfem can therefore solve the hybrid finite volumes as the
+# stationary point of $\Pi$, without the flux as an unknown. Section
+# {ref}`volumes-hybrid-same-solution` confirms on a test problem that both
+# forms give the same solution.
 #
 # ## Eliminating the cell unknowns gives the Crouzeix-Raviart method
 #
 # For the diffusion problem {eq}`volumes-hybrid-diffusion`, without a flow or
 # a reaction, we can reduce the system {eq}`volumes-hybrid-hybridized` to the
-# facet unknowns alone.
-# The reduction gives the Crouzeix-Raviart method, and one value of $\alpha$
-# gives the cell values of the Raviart-Thomas mixed method.
+# facet unknowns alone. The reduction gives the Crouzeix-Raviart method, and
+# one value of $\alpha$ gives the cell values of the Raviart-Thomas mixed
+# method.
 #
 # ### The facet unknowns do not depend on $\alpha$
 #
 # With the numerical flux {eq}`volumes-hybrid-numerical-flux`, the cell
 # balance {eq}`volumes-hybrid-flux-cell` is
-# {eq}`volumes-hybrid-remainder-balance`, as in the hybrid finite volumes. It
-# is linear in $u_K$, with the coefficient $W_K$, and holds no other cell
-# unknown. It thus
-# expresses $u_K$ in terms of the facet unknowns $\lambda_F$ of the facets
-# $F \subset \partial K$:
+# {eq}`volumes-hybrid-remainder-balance`, which holds no cell unknown but
+# $u_K$ and gives it from the facet unknowns of $K$:
 #
 # $$
 # \begin{aligned}
@@ -430,11 +504,10 @@ def create_hybrid_residual(u, facet_values, kappa, f, g, alpha):
 # \end{aligned}
 # $$ (volumes-hybrid-cell-value)
 #
-# We insert {eq}`volumes-hybrid-cell-value` into the fluxes
-# $F_{KF} = |F|\, \hat{\boldsymbol\sigma} \cdot \mathbf{n}_{KF}$ of the
-# third equation of {eq}`volumes-hybrid-hybridized`, with the numerical flux
-# {eq}`volumes-hybrid-numerical-flux`. The weight $W_K$, and with it
-# $\alpha$, cancels:
+# We insert {eq}`volumes-hybrid-cell-value` into the flux
+# $F_{KF} = |F|\, \hat{\boldsymbol\sigma} \cdot \mathbf{n}_{KF}$, with
+# $\boldsymbol\sigma_K$ from {eq}`volumes-hybrid-flux-gradient`, and the
+# weight $W_K$, and with it $\alpha$, cancels:
 #
 # $$
 # \begin{aligned}
@@ -443,10 +516,9 @@ def create_hybrid_residual(u, facet_values, kappa, f, g, alpha):
 # \end{aligned}
 # $$ (volumes-hybrid-condensed-flux)
 #
-# A test function $v \in V_0$ has the mean $v_F$ over each facet $F$. As
-# $\hat{\boldsymbol\sigma} \cdot \mathbf{n}_{KF}$ is constant on $F$, the
-# third equation of {eq}`volumes-hybrid-hybridized` is a sum over the
-# cells:
+# As in {eq}`volumes-hybrid-flux-difference`, the third equation of
+# {eq}`volumes-hybrid-hybridized` is a sum of the fluxes weighted with the
+# $v_F$:
 #
 # $$
 # \begin{aligned}
@@ -470,10 +542,10 @@ def create_hybrid_residual(u, facet_values, kappa, f, g, alpha):
 # \end{aligned}
 # $$ (volumes-hybrid-tested-cell)
 #
-# Take a source with the constant value $f_K$ in each cell $K$. As $v_K$ is
-# linear, $v_K(\mathbf{c}_K) \int_K f \,\mathrm{d}x = \int_K f v
+# For a source with the constant value $f_K$ in each cell $K$, the linear
+# $v_K$ gives $v_K(\mathbf{c}_K) \int_K f \,\mathrm{d}x = \int_K f v
 # \,\mathrm{d}x$. This static condensation thus leaves a system for the
-# facet unknowns alone, the same for any $\alpha$. It is the nonconforming
+# facet unknowns alone, the same for any $\alpha$, which is the nonconforming
 # method of Crouzeix and Raviart {footcite}`CrouzeixRaviart1973`:
 #
 # $$
@@ -485,12 +557,11 @@ def create_hybrid_residual(u, facet_values, kappa, f, g, alpha):
 # $$ (volumes-hybrid-crouzeix-raviart-method)
 #
 # Once $\lambda$ is solved, {eq}`volumes-hybrid-cell-value` gives the cell
-# unknowns, cell by cell. The derivative
-# {eq}`volumes-hybrid-energy-variation` with $w = 0$ gives the same equation
-# for $\lambda$, as its derivative in the direction $\varphi_F$ is minus the
-# facet balance, by {eq}`volumes-hybrid-energy-facet`.
+# unknowns, cell by cell. With a reaction, a storage or a flow, the cell
+# balance holds further terms in $u_K$. The weight $W_K$ then no longer
+# cancels from the fluxes, and the facet unknowns depend on $\alpha$.
 #
-# ### The Crouzeix-Raviart method in sumfem
+# ### sumfem solves the Crouzeix-Raviart method as a diffusion
 #
 # The Crouzeix-Raviart method {eq}`volumes-hybrid-crouzeix-raviart-method` is
 # the diffusion of a field of the Crouzeix-Raviart element, with the source:
@@ -545,6 +616,12 @@ class CellBalance(symbolic.Residual):
         self._stabilization = stabilization
 
     def residual(self):
+        """Return the cell balances for the given facet values.
+
+        Returns:
+            The remainder terms summed over the facets of each cell, minus
+            the source.
+        """
         u, lam, domain = self._field, self._facet_values, self._field.domain
         x = ufl.SpatialCoordinate(domain)
         delta = models.centroid_to_facet_distance(domain)
@@ -561,7 +638,8 @@ class CellBalance(symbolic.Residual):
 #
 # The mixed method of the lowest-order Raviart-Thomas element has a flux
 # $\boldsymbol\sigma$, a constant cell value $\bar{u}_K$ in each cell, and
-# the facet unknowns as multipliers. Its flux is, in each cell:
+# the facet unknowns as multipliers. In each cell, its flux is, as the
+# derivation below shows:
 #
 # $$
 # \begin{aligned}
@@ -570,13 +648,22 @@ class CellBalance(symbolic.Residual):
 # \end{aligned}
 # $$ (volumes-hybrid-mixed-flux)
 #
-# On a facet $F$ of $K$, $(\mathbf{x} - \mathbf{c}_K) \cdot \mathbf{n}_{KF}
-# = \delta_K$ and $|F|\, \delta_K = d\, |K| / (d + 1)$. The flux of
-# $\boldsymbol\sigma$ through $F$ is thus
+# On a facet $F$ of $K$, the normal component of $\mathbf{x} - \mathbf{c}_K$
+# is the distance $\delta_{KF}$, whose product with $|F|$ is the same for
+# every facet of $K$:
+#
+# $$
+# \begin{aligned}
+#   (\mathbf{x} - \mathbf{c}_K) \cdot \mathbf{n}_{KF} &= \delta_{KF}, \\
+#   |F|\, \delta_{KF} &= \frac{d\, |K|}{d + 1}.
+# \end{aligned}
+# $$ (volumes-hybrid-facet-distance)
+#
+# The flux of $\boldsymbol\sigma$ through $F$ is thus
 # $-\kappa_K |F| \nabla \lambda_K \cdot \mathbf{n}_{KF} + |K|\, f_K / (d + 1)$,
-# the flux {eq}`volumes-hybrid-scheme-flux` of the hybrid scheme, for any
-# $\alpha$. The cell values of the mixed method are, with the second moment
-# $M_K$ of $K$ about its centroid:
+# the condensed flux {eq}`volumes-hybrid-condensed-flux`, for any $\alpha$.
+# With the second moment $M_K$ of $K$ about its centroid, the cell values of
+# the mixed method are:
 #
 # $$
 # \begin{aligned}
@@ -592,17 +679,19 @@ class CellBalance(symbolic.Residual):
 # $$
 # \begin{aligned}
 #   \alpha_K^* &= \frac{d^2 |K|^2}{M_K}
-#     \left( \sum_{F \subset \partial K} \frac{|F|}{\delta_K} \right)^{-1}.
+#     \left( \sum_{F \subset \partial K} \frac{|F|}{\delta_{KF}} \right)^{-1}.
 # \end{aligned}
 # $$ (volumes-hybrid-mixed)
 #
-# Other values of $\alpha$ move only the cell unknowns away from those of
-# the mixed method. A reaction or a storage of the cell unknowns only
-# replaces $f_K$ by $f_K$ minus their terms, so the identities hold with them
-# too. Arnold and Brezzi {footcite}`ArnoldBrezzi1985` and Marini
-# {footcite}`Marini1985` relate the mixed method to the Crouzeix-Raviart
-# element in this way, and Droniou {footcite}`Droniou2014` reviews the
-# family of hybrid schemes, in Section 4.
+# In pure diffusion, other values of $\alpha$ move the cell unknowns away
+# from those of the mixed method, but not the facet unknowns. With a reaction
+# or a storage of the cell unknowns, $f_K$ becomes $f_K$ minus their terms.
+# With $\alpha_K^*$, the cell unknowns are then still those of the mixed
+# method, but other values of $\alpha$ move the facet unknowns too. Arnold
+# and Brezzi {footcite}`ArnoldBrezzi1985` and Marini {footcite}`Marini1985`
+# relate the mixed method to the Crouzeix-Raviart element in this way, and
+# Droniou {footcite}`Droniou2014` reviews the family of hybrid schemes, in
+# Section 4.
 #
 # ````{admonition} Derivation: the flux and the cell values of the mixed method
 # :class: dropdown
@@ -629,22 +718,26 @@ class CellBalance(symbolic.Residual):
 # The balance gives $b = f_K / d$. A constant $\boldsymbol\tau$ gives
 # $\mathbf{a} = -\kappa_K \nabla \lambda_K$, with the divergence theorem of
 # {eq}`volumes-hybrid-mean-gradient`. For
-# $\boldsymbol\tau = \mathbf{x} - \mathbf{c}_K$, the normal component on each
-# facet is $\delta_K$, and $\int_K \nabla \cdot \boldsymbol\tau = d\, |K|$.
-# The mean of the $\lambda_F$ is $\lambda_K(\mathbf{c}_K)$, by
-# {eq}`volumes-hybrid-centroid-facets`, so this test gives $\bar{u}_K$ of
-# {eq}`volumes-mixed-cell`. The continuity of the normal flux, summed with the
-# weights $v_F$, is {eq}`volumes-hybrid-crouzeix-raviart-method` again, so
-# the multipliers are the facet unknowns of the hybrid scheme.
+# $\boldsymbol\tau = \mathbf{x} - \mathbf{c}_K$, the divergence is $d$, and
+# {eq}`volumes-hybrid-facet-distance` gives the same integral
+# $\int_F \boldsymbol\tau \cdot \mathbf{n}_{KF} \,\mathrm{d}s
+# = d\, |K| / (d + 1)$ on every facet. The multiplier term is thus
+# $d\, |K|$ times the mean of the $\lambda_F$, which is
+# $\lambda_K(\mathbf{c}_K)$ by {eq}`volumes-hybrid-centroid-facets`. This
+# test gives $\bar{u}_K$ of {eq}`volumes-mixed-cell`. The continuity of the
+# normal flux, summed with the weights $v_F$, is
+# {eq}`volumes-hybrid-crouzeix-raviart-method` again, so the multipliers are
+# the facet unknowns of the hybrid scheme.
 # ````
 #
-# ## The test problem
+# ## The test problem has two diffusivities and a source constant per cell
 #
 # On the unit square, the diffusivity takes one value on the left half and a
 # smaller one on the right half, as in
 # {doc}`../high_peclet/04_hybrid_finite_volumes`. The source is constant in
-# each cell, so that the Crouzeix-Raviart method holds exactly, and the
-# boundary value is zero. The mesh has crossed diagonals:
+# each cell, so that the static condensation to the Crouzeix-Raviart method
+# is exact. The boundary value is constant, and the mesh has crossed
+# diagonals:
 
 # +
 domain = symbolic.Domain("square", "triangle")
@@ -688,13 +781,12 @@ def solve(model, bcs, given=None):
 # (volumes-hybrid-same-solution)=
 # ## The three forms give the same solution
 #
-# We solve the hybrid finite volumes, the hybridized form and the
-# Crouzeix-Raviart method, the last with the cell values recovered from
-# $\lambda$ by the cell balance. The Crouzeix-Raviart method has no
-# stabilization, so we solve it once. The other two take two values of
-# $\alpha$. For each value, we print the relative $L^2$ difference of the
-# cell unknowns $u_K$ and of the facet unknowns $\lambda$ of each form to
-# those of the hybrid finite volumes:
+# We solve the Crouzeix-Raviart method once, as it has no stabilization, and
+# recover the cell values from $\lambda$ by the cell balance. We solve the
+# hybrid finite volumes and the hybridized form for each value of $\alpha$.
+# For each value, we print the relative $L^2$ difference of the cell
+# unknowns $u_K$ and of the facet unknowns $\lambda$ of each form to those
+# of the hybrid finite volumes:
 
 
 # +
@@ -720,14 +812,14 @@ lam_given = symbolic.KnownCoefficient("lam", domain, ("CR", 1))
 model, bc = create_crouzeix_raviart_residual(facet_values, kappa, f, g)
 crouzeix_raviart = solve(model, [bc])
 
-cells = {}
+cells, facets = {}, {}
 for alpha in (1.0, 10.0):
     # The hybrid finite volumes, without the flux
-    model, bc = create_hybrid_residual(u, facet_values, kappa, f, g, alpha)
+    model, bc = create_hybrid_diffusion_residual(u, facet_values, kappa, f, g, alpha)
     hybrid = solve(model, [bc])
 
     # The hybridized form, with the flux as a third unknown
-    model, bc = create_flux_residual(u, facet_values, flux, kappa, f, g, alpha)
+    model, bc = create_hybridized_residual(u, facet_values, flux, kappa, f, g, alpha)
     hybridized = solve(model, [bc])
 
     # The cell values from the cell balance, with the Crouzeix-Raviart lambda
@@ -744,7 +836,7 @@ for alpha in (1.0, 10.0):
         ),
     }
     assert max(differences.values()) < 1e-10
-    cells[alpha] = hybrid["u"]
+    cells[alpha], facets[alpha] = hybrid["u"], hybrid["u_F"]
 
     if MPI.COMM_WORLD.rank == 0:
         print(f"alpha = {alpha}, relative L2 difference to the hybrid finite volumes:")
@@ -752,11 +844,12 @@ for alpha in (1.0, 10.0):
             print(f"  {form}, {unknown}: {value:.1e}")
 # -
 
-# The three forms agree for each $\alpha$. The value of $\alpha$ moves the
-# cell unknowns, but not the facet unknowns:
+# The three forms agree for each $\alpha$. In this pure diffusion, the value
+# of $\alpha$ moves the cell unknowns, but not the facet unknowns:
 
 # +
 assert relative(cells[1.0], cells[10.0]) > 1e-6
+assert relative(facets[1.0], facets[10.0]) < 1e-10
 # -
 
 # In conclusion, the hybrid finite volumes are a hybridized discontinuous
@@ -765,8 +858,8 @@ assert relative(cells[1.0], cells[10.0]) > 1e-6
 # Eliminating the flux gives back the scheme as the stationary point of an
 # energy, which sumfem assembles with fewer unknowns. In pure diffusion,
 # eliminating the cell unknowns gives the Crouzeix-Raviart method for any
-# $\alpha$, and one value of $\alpha$ gives the cell values of the
-# Raviart-Thomas mixed method.
+# $\alpha$, and $\alpha_K^*$ gives the cell values of the Raviart-Thomas
+# mixed method.
 
 # ## References
 #

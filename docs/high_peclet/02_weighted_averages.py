@@ -36,7 +36,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 
 # -
 
-# ## The variational formulation
+# ## Integrating cell by cell gives terms on the facets
 #
 # A mesh $\mathcal{K}$ subdivides $\Omega$ into cells $K$, and fits the
 # partition, so that $\kappa$ is constant in each cell. Its facets are the
@@ -55,10 +55,10 @@ from sumfem.post_processing import evaluate_over_line, norm
 # We take $k \geq 1$. Of degree zero, the method is a finite volume scheme,
 # which {doc}`03_two_point_fluxes` derives.
 #
-# A solution $u$ of {eq}`galerkin-problem` that is smooth in each part
-# $\Omega_i$ is multiplied by a test function $w \in V_h$ and integrated over
-# each cell, where the diffusion is integrated by parts, with the normal
-# $\mathbf{n}_K$ out of $K$, and the flow stays in strong form:
+# We multiply a solution $u$ of {eq}`galerkin-problem` that is smooth in
+# each part $\Omega_i$ by a test function $w \in V_h$, and integrate over
+# each cell, the diffusion by parts with the normal $\mathbf{n}_K$ out of $K$,
+# and the flow in strong form:
 #
 # $$
 # \begin{aligned}
@@ -72,15 +72,11 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (weighted-by-parts)
 #
-# The terms of $a_\mathcal{K}$ are models of sumfem:
-# {py:class}`Diffusion <sumfem.models.Diffusion>`, the flow in
-# {py:class}`ConvectiveAdvection <sumfem.models.ConvectiveAdvection>`, the
-# reaction as the decay of $u$ in a
-# {py:class}`Reaction <sumfem.models.Reaction>`, and a
-# {py:class}`Source <sumfem.models.Source>`. They integrate over the whole
-# domain, cell by cell, and know nothing of the discretization: their sum is
-# the model of the equation of {eq}`galerkin-problem`, of the unknown and the
-# data, as for continuous Galerkin in {doc}`01_continuous_galerkin`:
+# As in {doc}`01_continuous_galerkin`, the sum of the
+# {py:class}`Diffusion <sumfem.models.Diffusion>`,
+# {py:class}`ConvectiveAdvection <sumfem.models.ConvectiveAdvection>`,
+# {py:class}`Reaction <sumfem.models.Reaction>` and
+# {py:class}`Source <sumfem.models.Source>` models gives $a_\mathcal{K}$:
 
 
 # +
@@ -110,12 +106,12 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 
 # On an interior facet $F$, a function $q$ takes the values $q^\pm$ of the two
 # cells $K^\pm$, such as the diffusivities $\kappa^\pm$, `kappa("+")` and
-# `kappa("-")` in UFL. With the normal $\mathbf{n}$ out of $K^+$, so that
+# `kappa("-")` in UFL. We take the normal $\mathbf{n}$ out of $K^+$, so that
 # $\mathbf{n}_{K^\pm} = \pm \mathbf{n}$ on $F$, and the jump
-# $[\![q]\!] = q^+ - q^-$, the integrals over the boundaries of the cells are
-# integrals over the facets: each interior facet lies on the boundary of both
-# its cells, and each boundary facet, with the outward normal $\mathbf{n}$, on
-# that of one:
+# $[\![q]\!] = q^+ - q^-$. Each interior facet lies on the boundary of both
+# its cells, and each boundary facet, with the outward normal $\mathbf{n}$,
+# on that of one. The integrals over the boundaries of the cells are thus
+# integrals over the facets:
 #
 # $$
 # \begin{aligned}
@@ -128,16 +124,14 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-facets)
 #
-# ### Continuity and flux conservation
+# ### Weighted averages impose continuity and flux conservation weakly
 #
 # The space {eq}`weighted-space` is broken: its functions may jump across the
-# interior facets. A continuous space would need no terms there. Its test
-# functions have no jumps, so the interior terms of {eq}`weighted-facets`
-# reduce to the jump of the flux, which vanishes for the solution, see
-# {ref}`galerkin-method`. We choose the broken space because it
-# lets us upwind the flow across the facets. At fast flow, the upwinding
-# makes the method far more accurate than continuous Galerkin, see
-# {ref}`comparison-errors`.
+# interior facets. A continuous space would need no terms there. For
+# continuous test functions, the interior terms of {eq}`weighted-facets`
+# reduce to $[\![\kappa \nabla u]\!] \cdot \mathbf{n}\, w$, which vanishes
+# for the solution. We choose the broken space because it lets us upwind the
+# flow across the facets.
 #
 # Unlike the functions of the broken space, the exact solution is continuous
 # and its flux is conserved on the interior facets, $[\![u]\!] = 0$ and
@@ -208,8 +202,6 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # {eq}`weighted-diffusion`.
 # ````
 #
-# The second term, the consistency term, is all that flux conservation leaves
-# of the interior terms of {eq}`weighted-facets`, see the derivation above.
 # The penalty and the symmetric term are zero for the solution, since
 # $[\![u]\!] = 0$. The symmetric term keeps the diffusion symmetric in $u$ and
 # $w$, as it is in $a_\mathcal{K}$ of {eq}`weighted-by-parts`. The penalty
@@ -218,9 +210,9 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # sumfem implements {eq}`weighted-diffusion` as one model,
 # {py:class}`WeightedInteriorPenalty <sumfem.models.WeightedInteriorPenalty>`,
 # which the problem below creates from the diffusivity and the penalty
-# constant. The model sums three models, one per term of
-# {eq}`weighted-diffusion`, so that other methods can reuse each term on its
-# own: {py:class}`InteriorPenalty <sumfem.models.InteriorPenalty>`,
+# constant. It sums three models, one per term of {eq}`weighted-diffusion`,
+# so that other methods can reuse each term on its own:
+# {py:class}`InteriorPenalty <sumfem.models.InteriorPenalty>`,
 # {py:class}`InteriorConsistency <sumfem.models.InteriorConsistency>` and
 # {py:class}`InteriorSymmetry <sumfem.models.InteriorSymmetry>`. The models
 # build on three helpers.
@@ -271,7 +263,6 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :prepend: class WeightedInteriorPenalty(ResidualSum):
 # ```
 #
-# Each of the three models builds one term of {eq}`weighted-diffusion`.
 # Expand a model to see its code.
 #
 # ````{admonition} InteriorPenalty: the penalty of the jumps
@@ -321,20 +312,20 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # ````
 
 # Where $\kappa^+ = \kappa^-$, $a_I$ is the symmetric interior penalty
-# method; where $\kappa$ jumps, it takes the diffusivity of each side. As is
-# common for DG methods, the terms do not depend on the orientation of the
+# method. Where $\kappa$ jumps, $a_I$ takes the diffusivity of each side. As
+# is common for DG methods, the terms do not depend on the orientation of the
 # facet normal.
 #
-# ### The upwinding
+# ### Upwinding carries the flow across the facets
 #
 # The cell terms of the flow couple no cells, so the flow needs terms on the
 # facets that carry $u$ across them. A centered term alone is not stable when
 # the flow dominates the diffusion, as it controls no jumps. As in Section 2.3
 # of Di Pietro and Ern {footcite}`DiPietro2012`, the method therefore adds a
-# centered term and penalizes the jumps in a least-squares sense with the flow
-# through the facet, both zero for the continuous solution, with the averages
-# $\{w\} = \frac{1}{2} (w^+ + w^-)$ and $\{\boldsymbol{\beta}\}$, the flow
-# itself where it is continuous:
+# centered term and a least-squares penalty of the jumps, weighted by the
+# flow through the facet. Both terms are zero for the continuous solution.
+# They use the averages $\{w\} = \frac{1}{2} (w^+ + w^-)$ and
+# $\{\boldsymbol{\beta}\}$, which is the flow itself where it is continuous:
 #
 # $$
 # \begin{aligned}
@@ -346,20 +337,19 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # \end{aligned}
 # $$ (weighted-flow)
 #
-# In terms of fluxes, the two terms are upwinding, and for degree zero they
-# make the method for the flow the upwind finite volume scheme of Section 9.2
-# of {footcite}`EYMARD2000713`, which also takes the boundary value where the
-# flow enters, as the inflow term below does, see
-# {doc}`03_two_point_fluxes`. The upwinding is a weighted
+# In terms of fluxes, the two terms are upwinding. For degree zero, they make
+# the method for the flow the upwind finite volume scheme of Section 9.2 of
+# {footcite}`EYMARD2000713`, which also takes the boundary value where the
+# flow enters, as the inflow term below does. The upwinding is a weighted
 # average {eq}`weighted-average` whose weight follows the flow. With the
-# normal velocity $b = \{\boldsymbol{\beta}\} \cdot \mathbf{n}$, the weight
-# of the `"+"` side is one where the flow leaves it, which is then upstream,
-# and zero where the flow enters it:
+# normal velocity $\beta_n = \{\boldsymbol{\beta}\} \cdot \mathbf{n}$, the
+# weight of the `"+"` side is one where the flow leaves that side, which is
+# then upstream, and zero where the flow enters it:
 #
 # $$
 # \begin{aligned}
-#   \omega_\uparrow &= \frac{1 + \operatorname{sign} b}{2}, \\
-#   b_I(u, w) &= -\sum_{F \in \mathcal{F}_I} \int_F b\, [\![u]\!]\,
+#   \omega_\uparrow &= \frac{1 + \operatorname{sign} \beta_n}{2}, \\
+#   b_I(u, w) &= -\sum_{F \in \mathcal{F}_I} \int_F \beta_n\, [\![u]\!]\,
 #     \{w\}_{1 - \omega_\uparrow} \,\mathrm{d}s.
 # \end{aligned}
 # $$ (upwind-average)
@@ -386,15 +376,15 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :prepend: "class InteriorUpwinding(Residual):\n    def residual(self):"
 # ```
 
-# Neither does $b_I$ depend on the orientation of the facet normal.
+# Like $a_I$, $b_I$ does not depend on the orientation of the facet normal.
 #
-# ### The boundary
+# ### Nitsche's method and the inflow impose the boundary value
 #
 # On the boundary, the solution takes the boundary value, $u = g$, so terms
 # with a factor $u - g$ leave it a solution. Nitsche's method
-# {footcite}`Nitsche1971` keeps the boundary facets of {eq}`weighted-facets`,
-# and adds the symmetric term and a penalty, with the size $h_F$ of the cell
-# $K$ of the facet:
+# {footcite}`Nitsche1971` keeps the boundary terms of {eq}`weighted-facets`,
+# and adds the symmetric term and a penalty. On a boundary facet, the size
+# $h_F$ is that of its cell $K$:
 #
 # $$
 # \begin{aligned}
@@ -408,8 +398,8 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 #
 # sumfem provides the condition as one model,
 # {py:class}`NitscheDirichlet <sumfem.models.NitscheDirichlet>`, which the
-# problem below creates. As in the interior, the model sums three models,
-# one per term of {eq}`weighted-nitsche`. All three take the diffusivity and
+# problem below creates. As in the interior, it sums three models, one per
+# term of {eq}`weighted-nitsche`. All three take the diffusivity and
 # the markers of the boundary, and the penalty and the symmetric term also
 # take the boundary value:
 #
@@ -420,7 +410,6 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # :prepend: class NitscheDirichlet(ResidualSum):
 # ```
 #
-# Each of the three models builds one term of {eq}`weighted-nitsche`.
 # Expand a model to see its code.
 #
 # ````{admonition} NitschePenalty: the penalty of the difference from the boundary value
@@ -482,13 +471,16 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # $$ (weighted-inflow)
 #
 # With the outward normal, the upwind weight $\omega_\uparrow$ of the inside
-# is zero where the flow enters, so the factor of $u - g$ is
-# $\boldsymbol{\beta} \cdot \mathbf{n}\, (1 - \omega_\uparrow)$.
+# is zero where the flow enters, so the factor of $u - g$ in
+# {eq}`weighted-inflow` is
+# $-\boldsymbol{\beta} \cdot \mathbf{n}\, (1 - \omega_\uparrow)$.
 # sumfem provides the term as one model,
 # {py:class}`InflowBoundary <sumfem.models.InflowBoundary>`, which the problem
 # below creates. The model is a
 # {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>`, whose residual is
-# $-\int_{\Gamma} q\, w \,\mathrm{d}s$, with the term as its inflow $q$:
+# $-\int_{\Gamma} q\, w \,\mathrm{d}s$, with the inflow
+# $q = \boldsymbol{\beta} \cdot \mathbf{n}\, (1 - \omega_\uparrow)\,
+# (u - g)$:
 #
 # ```{literalinclude} ../../src/sumfem/models/dg.py
 # :language: python
@@ -502,7 +494,7 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # jumps, by the discrete coercivity of Section 2.3.2 of Di Pietro and Ern
 # {footcite}`DiPietro2012`.
 #
-# ### The weighted-average method
+# ### The weighted-average method sums the cell and facet terms
 #
 # The variational formulation sums $a_\mathcal{K}$ of
 # {eq}`weighted-by-parts` and the terms of the facets: find $u \in V_h$ such
@@ -546,19 +538,19 @@ def create_weighted_average_residual(u, kappa, beta, mu, f, g, penalty):
 
 # -
 
-# ## The test problem
+# ## The test problem with a boundary layer
 #
 # We take the test problem of {doc}`01_continuous_galerkin`. On the unit
-# square, the flow $\boldsymbol{\beta} = (0, b)$ is constant, the reaction
-# coefficient $\mu$ is positive, and the diffusivity is $\kappa_L$ on the left
-# half and $\kappa_R$ on the right half. The flow is slow or fast. In SI
-# units:
+# square, the flow $\boldsymbol{\beta} = (0, b)$ is constant and slow or
+# fast, and the reaction coefficient $\mu$ is positive. The diffusivity is
+# $\kappa_L$ on the left half and $\kappa_R$ on the right half. We set the
+# data in SI units:
 
 kappa_left, reaction = 0.1, 0.1
 kappa_right = 0.1 * kappa_left
 speeds = {"slow": 0.1, "fast": 1000.0}
 
-# The diffusivity is a
+# We make the diffusivity a
 # {py:class}`KnownCoefficient <sumfem.symbolic.KnownCoefficient>` of degree
 # zero:
 
@@ -571,10 +563,10 @@ mu = symbolic.Parameter("mu", domain, default=reaction, unit=1 / s)
 x = ufl.SpatialCoordinate(domain)
 
 # The manufactured solution {eq}`jump-solution` has a boundary layer at the
-# outflow $y = 1$, of the width $\delta = \kappa / b$ on each half, see
+# outflow $y = 1$, of the width $\ell = \kappa / b$ on each half, see
 # {numref}`jump-solution-figure`. It is continuous with its flux across the
-# jump of the diffusivity. In UFL for the models and the error, or in NumPy
-# for the figures:
+# jump of the diffusivity. We write it in UFL for the models and the error,
+# or in NumPy for the figures:
 
 
 # +
@@ -611,9 +603,9 @@ for case, speed in speeds.items():
         -ufl.div(kappa * ufl.grad(exact)) + ufl.dot(beta, ufl.grad(exact)) + mu * exact
     )
 
-# The meshes are unit squares of crossed triangles, each refined from the
-# last, with an even number of cells along each side so that the line between
-# the halves lies on facets:
+# We create the meshes of {doc}`01_continuous_galerkin`: unit squares of
+# crossed triangles, each refined from the last, with the line between the
+# halves on facets:
 
 # +
 sizes = [16, 32, 64]
@@ -627,16 +619,15 @@ for n in sizes:
     )
 # -
 
-# ## Solving the discrete problem
+# ## Errors over the whole square and upstream of the layer
 #
-# Every scheme is solved on each mesh in the same way, as in
-# {doc}`01_continuous_galerkin`. The diffusivity is set by interpolating a
-# conditional on the coordinates, which gives each cell the value of its
-# half. The error of the unknown, the first of the solution, is measured in
-# the $L^2$ norm over the whole square, and over the region upstream of the
-# layer, below a horizontal line on facets of every mesh. The errors and their
-# rates are printed, and the solution on the coarsest mesh is returned for a
-# plot:
+# We solve the method on each mesh as in {doc}`01_continuous_galerkin`. We
+# set the diffusivity by interpolating a conditional on the coordinates,
+# which gives each cell the value of its half. We measure the error of $u$
+# in the $L^2$ norm over the whole square, and over the region upstream of
+# the layer, below a horizontal line that lies on facets of every mesh. The
+# function prints the errors and their rates, and returns the solution on the
+# coarsest mesh for a plot:
 
 # +
 kappa_of_halves = ufl.conditional(ufl.lt(x[0], 0.5), kappa_left, kappa_right)
@@ -648,8 +639,8 @@ def compute_errors(label, model, bcs, speed, meshes):
     """Solve on each mesh, print the errors and their rates, and return them.
 
     Args:
-        label: The name of the scheme in the printout.
-        model: The model of the scheme.
+        label: The name of the method in the printout.
+        model: The model of the method.
         bcs: Its boundary conditions.
         speed: The speed of the flow.
         meshes: The meshes, coarsest first.
@@ -680,13 +671,12 @@ def compute_errors(label, model, bcs, speed, meshes):
 
 # -
 
-# ## The weighted-average method at slow and fast flow
+# ## The weighted averages converge at full order away from an unresolved layer
 #
-# To see how the mesh Péclet number affects the method, it is solved for
+# To see how the mesh Péclet number affects the method, we solve it for
 # degrees one and two at both speeds, with a penalty that grows with the
-# square of the degree. The mesh Péclet numbers {eq}`galerkin-peclet` are
-# printed with the side of a square as the cell size, $h / L = 1 / n$ for $n$
-# cells along each side:
+# square of the degree. We print the mesh Péclet numbers
+# {eq}`galerkin-peclet`:
 
 # +
 errors, coarsest = {}, {}
@@ -702,28 +692,29 @@ for case, speed in speeds.items():
         )
         key = ("DG", case, degree)
         errors[key], coarsest[key] = compute_errors(
-            f"DG{degree}", model, [], speed, meshes
+            f"DG{degree}, {case} flow", model, [], speed, meshes
         )
 # -
 
 # At the slow flow, both degrees converge at the rate of degree plus one
-# across the jump. At the fast flow,
-# no mesh resolves the layer, and the error over the whole square hardly
-# decreases. Upstream of the layer, it converges at the rate of degree plus
-# one, as the flow carries the error of the layer downstream:
+# across the jump. At the fast flow, no mesh resolves the layer, and the
+# error over the whole square hardly changes as the mesh is refined. Upstream
+# of the layer, the error decreases at the rate of degree plus one, as the
+# flow carries the error of the layer downstream:
 
 # +
 for degree in (1, 2):
     slow = errors["DG", "slow", degree][:, 0]
     assert np.log2(slow[:-1] / slow[1:]).min() > degree + 1 - 0.15
-    upstream = errors["DG", "fast", degree][:, 1]
+    whole, upstream = errors["DG", "fast", degree].T
+    assert whole[-1] > whole[0] / 2
     assert np.log2(upstream[:-1] / upstream[1:]).min() > degree + 1 - 0.15
 # -
 
-# The solutions on the coarsest mesh at the fast flow, along a vertical line
-# through the layer in the right half, where the diffusivity is smaller, with
-# the exact solution. The solutions are shown as points, which show their
-# jumps between the cells:
+# We plot the solutions on the coarsest mesh at the fast flow along a
+# vertical line through the layer, in the right half where the diffusivity is
+# smaller, together with the exact solution. We draw the solutions as
+# points, so that their jumps between cells show:
 
 # + tags=["hide-input"]
 line_x = 0.7
@@ -769,7 +760,8 @@ if MPI.COMM_WORLD.rank == 0:
 # across the jump, and keep the full order of the method there. Where the
 # flow dominates and no mesh resolves the layer, the upwinding keeps the
 # error in the layer, and upstream of it the method converges at the full
-# order. {doc}`05_comparison` compares the method with continuous Galerkin.
+# order. {doc}`05_comparison` compares the method with the others of this
+# part.
 
 # ## References
 #
