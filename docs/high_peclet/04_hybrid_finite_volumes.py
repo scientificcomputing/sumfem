@@ -387,8 +387,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # centres of the facets. The linear $\lambda_K$ takes the value $\lambda_F$
 # at the centre of each facet, by {eq}`volumes-hybrid-crouzeix-raviart`, so
 # $\lambda_K(\mathbf{c}_K)$ is the mean of the facet unknowns of $K$. The
-# remainder is the mean of the facet unknowns of $K$ minus $u_K$, and every
-# facet of $K$ enters it alike:
+# remainder is the mean of the facet unknowns of $K$ minus $u_K$:
 #
 # $$
 # \begin{aligned}
