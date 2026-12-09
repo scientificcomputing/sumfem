@@ -10,6 +10,13 @@ parts:
       - file: "docs/getting_started/03_preconditioners.py"
       - file: "docs/getting_started/04_energy_functionals.py"
       - file: "docs/getting_started/05_mesh_data.py"
+  - caption: "Advection-diffusion at high Péclet numbers"
+    chapters:
+      - file: "docs/high_peclet/01_continuous_galerkin.py"
+      - file: "docs/high_peclet/02_weighted_averages.py"
+      - file: "docs/high_peclet/03_two_point_fluxes.py"
+      - file: "docs/high_peclet/04_hybrid_finite_volumes.py"
+      - file: "docs/high_peclet/05_comparison.py"
   - caption: "Tutorials"
     chapters:
       - file: "docs/tutorials/03_units.py"
@@ -17,8 +24,7 @@ parts:
       - file: "docs/tutorials/06_jacobians.py"
       - file: "docs/tutorials/12_nonlinear_energy_functionals.py"
       - file: "docs/tutorials/11_lagrange_multipliers.py"
-      - file: "docs/tutorials/13_weighted_averages.py"
-      - file: "docs/tutorials/14_finite_volumes.py"
+      - file: "docs/tutorials/13_hybridized_finite_volumes.py"
   - caption: "Demos"
     chapters:
       - file: "examples/heat_bdf2.py"

@@ -12,48 +12,17 @@
 #     name: python3
 # ---
 
-# # Discretizing advection-dominated problems with discontinuous coefficients
+# # Discontinuous Galerkin with weighted averages
 #
-# We consider the advection-diffusion-reaction equation on a bounded
-# polyhedral domain $\Omega \subset \mathbb{R}^d$, $d \in \{1, 2, 3\}$: find
-# $u \in H^1(\Omega)$ such that
-#
-# $$
-# \begin{aligned}
-#   -\nabla \cdot (\kappa \nabla u) + \boldsymbol{\beta} \cdot \nabla u
-#     + \mu u &= f \text{ in } \Omega, \\
-#   u &= g \text{ on } \partial \Omega,
-# \end{aligned}
-# $$ (weighted-problem)
-#
-# where
-#
-# - $\kappa \in L^\infty(\Omega)$ is the diffusivity, constant on each part
-#   $\Omega_i$ of a partition of $\Omega$,
-# - $\boldsymbol{\beta} \in W^{1,\infty}(\Omega)^d$ is the flow,
-# - $\mu \in L^\infty(\Omega)$ is the reaction coefficient,
-# - $f \in L^2(\Omega)$ is the source,
-# - $g \in H^{1/2}(\partial\Omega)$ is the boundary value, the trace of a
-#   function of $H^1(\Omega)$.
-#
-# The problem is well posed if the diffusivity is positive and the reaction
-# outweighs half the divergence of the flow, as assumed in eq. (2.6) of
-# Section 2.1.1 of Di Pietro and Ern {footcite}`DiPietro2012`: there is a
-# $\mu_0 > 0$ such that
-#
-# $$
-# \begin{aligned}
-#   \kappa|_{\Omega_i} &= \kappa_i > 0, \\
-#   \mu - \tfrac{1}{2} \nabla \cdot \boldsymbol{\beta}
-#     &\geq \mu_0 \text{ a.e. in } \Omega.
-# \end{aligned}
-# $$ (weighted-assumptions)
+# We solve the advection-diffusion-reaction problem {eq}`galerkin-problem` of
+# {doc}`01_continuous_galerkin`, under the assumptions
+# {eq}`galerkin-assumptions`, with a discontinuous Galerkin method. Its
+# weighted averages take the diffusivity of each side across a jump, and its
+# upwinding carries the flow across the facets.
 #
 # The modules that are used are imported:
 
 # +
-import logging
-
 from mpi4py import MPI
 
 import dolfinx.mesh
@@ -61,7 +30,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import sympy.physics.units as syu
 import ufl
-from myst_nb import glue
 
 from sumfem import discrete, models, solvers, symbolic
 from sumfem.post_processing import evaluate_over_line, norm
@@ -85,9 +53,9 @@ from sumfem.post_processing import evaluate_over_line, norm
 # $$ (weighted-space)
 #
 # We take $k \geq 1$. Of degree zero, the method is a finite volume scheme,
-# which {doc}`14_finite_volumes` derives.
+# which {doc}`03_two_point_fluxes` derives.
 #
-# A solution $u$ of {eq}`weighted-problem` that is smooth in each part
+# A solution $u$ of {eq}`galerkin-problem` that is smooth in each part
 # $\Omega_i$ is multiplied by a test function $w \in V_h$ and integrated over
 # each cell, where the diffusion is integrated by parts, with the normal
 # $\mathbf{n}_K$ out of $K$, and the flow stays in strong form:
@@ -111,8 +79,8 @@ from sumfem.post_processing import evaluate_over_line, norm
 # {py:class}`Reaction <sumfem.models.Reaction>`, and a
 # {py:class}`Source <sumfem.models.Source>`. They integrate over the whole
 # domain, cell by cell, and know nothing of the discretization: their sum is
-# the model of the equation of {eq}`weighted-problem`, of the unknown and the
-# data, so that every problem below creates it alike:
+# the model of the equation of {eq}`galerkin-problem`, of the unknown and the
+# data, as for continuous Galerkin in {doc}`01_continuous_galerkin`:
 
 
 # +
@@ -166,10 +134,10 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # interior facets. A continuous space would need no terms there. Its test
 # functions have no jumps, so the interior terms of {eq}`weighted-facets`
 # reduce to the jump of the flux, which vanishes for the solution, see
-# {ref}`weighted-continuous-galerkin`. We choose the broken space because it
+# {ref}`galerkin-method`. We choose the broken space because it
 # lets us upwind the flow across the facets. At fast flow, the upwinding
 # makes the method far more accurate than continuous Galerkin, see
-# {ref}`weighted-comparison`.
+# {ref}`comparison-errors`.
 #
 # Unlike the functions of the broken space, the exact solution is continuous
 # and its flux is conserved on the interior facets, $[\![u]\!] = 0$ and
@@ -382,7 +350,7 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # make the method for the flow the upwind finite volume scheme of Section 9.2
 # of {footcite}`EYMARD2000713`, which also takes the boundary value where the
 # flow enters, as the inflow term below does, see
-# {doc}`14_finite_volumes`. The upwinding is a weighted
+# {doc}`03_two_point_fluxes`. The upwinding is a weighted
 # average {eq}`weighted-average` whose weight follows the flow. With the
 # normal velocity $b = \{\boldsymbol{\beta}\} \cdot \mathbf{n}$, the weight
 # of the `"+"` side is one where the flow leaves it, which is then upstream,
@@ -530,7 +498,7 @@ def create_advection_diffusion_reaction(u, kappa, beta, mu, f):
 # ```
 
 # With the upwinding and the inflow term, and $\mu_0 > 0$ in
-# {eq}`weighted-assumptions`, the flow and the reaction control $u$ and its
+# {eq}`galerkin-assumptions`, the flow and the reaction control $u$ and its
 # jumps, by the discrete coercivity of Section 2.3.2 of Di Pietro and Ern
 # {footcite}`DiPietro2012`.
 #
@@ -580,19 +548,19 @@ def create_weighted_average_residual(u, kappa, beta, mu, f, g, penalty):
 
 # ## The test problem
 #
-# On the unit square, the flow $\boldsymbol{\beta} = (0, b)$ is constant, so
-# a reaction coefficient $\mu > 0$ satisfies {eq}`weighted-assumptions` with
-# $\mu_0 = \mu$, and the diffusivity is $\kappa_L$ on the left half and
-# $\kappa_R$ on the right half. In SI units:
+# We take the test problem of {doc}`01_continuous_galerkin`. On the unit
+# square, the flow $\boldsymbol{\beta} = (0, b)$ is constant, the reaction
+# coefficient $\mu$ is positive, and the diffusivity is $\kappa_L$ on the left
+# half and $\kappa_R$ on the right half. The flow is slow or fast. In SI
+# units:
 
 kappa_left, reaction = 0.1, 0.1
 kappa_right = 0.1 * kappa_left
 speeds = {"slow": 0.1, "fast": 1000.0}
 
-# The data carry units for the dimensional analysis below, as in
-# {doc}`03_units`. The diffusivity is constant in each cell, so it is a
+# The diffusivity is a
 # {py:class}`KnownCoefficient <sumfem.symbolic.KnownCoefficient>` of degree
-# zero, whose values are set after discretization:
+# zero:
 
 m, s = syu.meter, syu.second
 domain = symbolic.Domain("square", "triangle")
@@ -602,38 +570,11 @@ kappa = symbolic.KnownCoefficient(
 mu = symbolic.Parameter("mu", domain, default=reaction, unit=1 / s)
 x = ufl.SpatialCoordinate(domain)
 
-# The meshes are unit squares of crossed triangles, each refined from the
-# last, with an even number of cells along each side so that the line between
-# the halves lies on facets, and with the whole boundary marked for the
-# boundary condition of the continuous method:
-
-# +
-sizes = [16, 32, 64]
-meshes = {}
-for n in sizes:
-    mesh = dolfinx.mesh.create_unit_square(
-        MPI.COMM_WORLD, n, n, diagonal=dolfinx.mesh.DiagonalType.crossed
-    )
-    meshes[n] = discrete.MeshData.from_locators(
-        mesh, {1: {"Boundary": lambda x: np.full(x.shape[1], True)}}, boundary=True
-    )
-# -
-
-# ### The manufactured solution
-#
-# The manufactured solution has a boundary layer at the outflow $y = 1$, of
-# the width $\delta$ that the flow and the diffusion give it on each half:
-#
-# $$
-# \begin{aligned}
-#   \delta &= \frac{\kappa}{b}, \\
-#   u &= \cos^2(\pi x) \left( 1 - e^{(y - 1)/\delta} \right)
-#     + \frac{\kappa_L}{2 \kappa} \cos(\pi x) \sin(\pi y).
-# \end{aligned}
-# $$ (jump-solution)
-#
-# It is a function of the coordinates, the diffusivity and the speed, in UFL
-# for the models and the error, or in NumPy for the figures:
+# The manufactured solution {eq}`jump-solution` has a boundary layer at the
+# outflow $y = 1$, of the width $\delta = \kappa / b$ on each half, see
+# {numref}`jump-solution-figure`. It is continuous with its flux across the
+# jump of the diffusivity. In UFL for the models and the error, or in NumPy
+# for the figures:
 
 
 # +
@@ -658,57 +599,10 @@ def create_exact_solution(x, kappa, speed, module=ufl):
 
 # -
 
-# Its layer on each half, and its values along a horizontal line through the
-# jump, at the slow flow:
+# The source follows from the solution in each cell, where the diffusivity is
+# constant. The boundary value is the solution:
 
-# + tags=["hide-input"]
-if MPI.COMM_WORLD.rank == 0:
-    grid = np.linspace(0.0, 1.0, 401)
-    fig, (layers, line) = plt.subplots(1, 2, figsize=(10, 4))
-    for half, diffusivity in (("left", kappa_left), ("right", kappa_right)):
-        width = diffusivity / speeds["slow"]
-        layers.plot(grid, 1 - np.exp((grid - 1) / width), label=f"{half} half")
-    layers.set(xlabel="$y$", ylabel=r"$1 - e^{(y - 1)/\delta}$")
-    layers.legend()
-    middle = np.full_like(grid, 0.5)
-    halves = np.where(grid < 0.5, kappa_left, kappa_right)
-    line.plot(grid, create_exact_solution((grid, middle), halves, speeds["slow"], np))
-    line.axvline(0.5, color="k", linestyle="--")
-    line.set(xlabel="$x$", ylabel="$u(x, 1/2)$")
-    glue("jump-solution-plot", fig, display=False)
-    plt.close(fig)
-# -
-
-# ```{glue:figure} jump-solution-plot
-# :name: jump-solution-figure
-#
-# The manufactured solution {eq}`jump-solution` at the slow flow. Left: its
-# layer at the outflow $y = 1$ solves
-# $-\kappa\, \partial_y^2 v + b\, \partial_y v = 0$, so its width
-# $\delta = \kappa / b$ is smaller on the right half, where the diffusivity
-# is smaller, and shrinks as the flow speeds up. Right: $u$ is continuous across the
-# jump, dashed, where its slope changes by the ratio of the diffusivities, so
-# that the flux $\kappa\, \partial_x u$ is continuous too, as for the
-# solution of {eq}`weighted-problem`: $\cos^2(\pi x)$ vanishes with its
-# derivative at $x = 1/2$, and $\cos(\pi x)$ vanishes there.
-# ```
-#
-# The solution lies in $H^1(\Omega)$, as it is smooth on each half and
-# continuous across the jump, so the boundary value $g$, its trace, lies in
-# $H^{1/2}(\partial\Omega)$. The source $f$ follows from it in each cell,
-# where the diffusivity is constant.
-#
-# ### Dimensionless groups
-#
-# For each speed, {py:func}`pi_groups <sumfem.symbolic.pi_groups>` finds the
-# dimensionless groups of the model of the equation, with the length scale
-# and the diffusivity repeating, as in {doc}`03_units`. The flow is the speed
-# times its direction, as ufl-units factorizes only scalar quantities:
-
-# +
-# ufl-units logs its analysis; the groups are printed here instead
-logging.getLogger("ufl_units").setLevel(logging.ERROR)
-flows, exacts, sources, peclets = {}, {}, {}, {}
+flows, exacts, sources = {}, {}, {}
 for case, speed in speeds.items():
     b = symbolic.Parameter("b", domain, default=speed, unit=m / s)
     beta = flows[case] = b * ufl.as_vector((0.0, 1.0))
@@ -716,41 +610,29 @@ for case, speed in speeds.items():
     sources[case] = (
         -ufl.div(kappa * ufl.grad(exact)) + ufl.dot(beta, ufl.grad(exact)) + mu * exact
     )
-    u = symbolic.Field("u", domain, ("Lagrange", 1))
-    system = symbolic.build_system(
-        create_advection_diffusion_reaction(u, kappa, beta, mu, sources[case])
+
+# The meshes are unit squares of crossed triangles, each refined from the
+# last, with an even number of cells along each side so that the line between
+# the halves lies on facets:
+
+# +
+sizes = [16, 32, 64]
+meshes = {}
+for n in sizes:
+    mesh = dolfinx.mesh.create_unit_square(
+        MPI.COMM_WORLD, n, n, diagonal=dolfinx.mesh.DiagonalType.crossed
     )
-    groups = symbolic.pi_groups(system, repeating=[domain, kappa])
-    if MPI.COMM_WORLD.rank == 0:
-        print(f"{case} flow:")
-        for group in groups:
-            print(f"  {group.expression} = {group.value:.3g}")
-    # The Peclet number is the group with the speed
-    peclets[case] = next(
-        g.value for g in groups if "b" in {str(q) for q in g.expression.free_symbols}
+    meshes[n] = discrete.MeshData.from_locators(
+        mesh, {1: {"Boundary": lambda x: np.full(x.shape[1], True)}}, boundary=True
     )
 # -
 
-# The group with the speed is the Péclet number $\mathrm{Pe}$, here of the
-# right half, whose diffusivity is the scale of $\kappa$. The cell size $h$
-# of the mesh is not part of the symbolic problem, so the mesh Péclet number
-# takes it in place of the length scale $L$, with the usual factor one half:
-#
-# $$
-# \begin{aligned}
-#   \mathrm{Pe} &= \frac{b L}{\kappa}, \\
-#   \mathrm{Pe}_h &= \frac{h}{2 L}\, \mathrm{Pe} = \frac{h}{2 \delta}.
-# \end{aligned}
-# $$ (weighted-peclet)
-#
 # ## Solving the discrete problem
 #
-# Every method is solved on each mesh in the same way. The diffusivity is set
-# by interpolating a conditional on the coordinates, which gives each cell the
-# value of its half, as the mesh fits the halves. The conditional is only data
-# for the known coefficient: it is well defined only in integrals over the
-# cells, as on a facet between the halves both sides evaluate it at the same
-# points. The error of the unknown, the first of the solution, is measured in
+# Every scheme is solved on each mesh in the same way, as in
+# {doc}`01_continuous_galerkin`. The diffusivity is set by interpolating a
+# conditional on the coordinates, which gives each cell the value of its
+# half. The error of the unknown, the first of the solution, is measured in
 # the $L^2$ norm over the whole square, and over the region upstream of the
 # layer, below a horizontal line on facets of every mesh. The errors and their
 # rates are printed, and the solution on the coarsest mesh is returned for a
@@ -766,8 +648,8 @@ def compute_errors(label, model, bcs, speed, meshes):
     """Solve on each mesh, print the errors and their rates, and return them.
 
     Args:
-        label: The name of the method in the printout.
-        model: The model of the method.
+        label: The name of the scheme in the printout.
+        model: The model of the scheme.
         bcs: Its boundary conditions.
         speed: The speed of the flow.
         meshes: The meshes, coarsest first.
@@ -802,7 +684,7 @@ def compute_errors(label, model, bcs, speed, meshes):
 #
 # To see how the mesh Péclet number affects the method, it is solved for
 # degrees one and two at both speeds, with a penalty that grows with the
-# square of the degree. The mesh Péclet numbers {eq}`weighted-peclet` are
+# square of the degree. The mesh Péclet numbers {eq}`galerkin-peclet` are
 # printed with the side of a square as the cell size, $h / L = 1 / n$ for $n$
 # cells along each side:
 
@@ -810,7 +692,7 @@ def compute_errors(label, model, bcs, speed, meshes):
 errors, coarsest = {}, {}
 for case, speed in speeds.items():
     if MPI.COMM_WORLD.rank == 0:
-        peclet = [peclets[case] / (2 * n) for n in sizes]
+        peclet = [speed / (2 * n * kappa_right) for n in sizes]
         print(f"{case} flow, mesh Peclet numbers {np.round(peclet, 3)}")
     for degree in (1, 2):
         u = symbolic.Field("u", domain, ("DG", degree))
@@ -838,81 +720,10 @@ for degree in (1, 2):
     assert np.log2(upstream[:-1] / upstream[1:]).min() > degree + 1 - 0.15
 # -
 
-# (weighted-continuous-galerkin)=
-# ## Continuous Galerkin without upwinding
-#
-# Where $u$ and $w$ are continuous, and $w$ vanishes on the boundary, the
-# facet terms of {eq}`weighted-facets` vanish for the solution, as its flux
-# is conserved. The standard continuous Galerkin method keeps only
-# $a_\mathcal{K}$ of {eq}`weighted-by-parts`, with the continuous Lagrange
-# elements of degree $k$, and takes $u = g$ at the degrees of freedom on the
-# boundary. It has no upwinding: the flow enters only in strong form. Its
-# model is that of the equation, with a boundary condition:
-
-
-# +
-def create_continuous_galerkin_problem(u, kappa, beta, mu, f, g):
-    """Create the model of the continuous Galerkin method and its condition.
-
-    Args:
-        u: The unknown, of a continuous element.
-        kappa: The diffusivity.
-        beta: The velocity of the flow.
-        mu: The reaction coefficient.
-        f: The source.
-        g: The boundary value.
-
-    Returns:
-        The model of the equation, and the condition u = g on the boundary.
-    """
-    model = create_advection_diffusion_reaction(u, kappa, beta, mu, f)
-    return model, [symbolic.DirichletBC(u, "Boundary", g)]
-
-
-# -
-
-# The same experiments, for degrees one and two at both speeds:
-
-# +
-for case, speed in speeds.items():
-    if MPI.COMM_WORLD.rank == 0:
-        print(f"{case} flow")
-    for degree in (1, 2):
-        u = symbolic.Field("u", domain, ("Lagrange", degree))
-        model, bcs = create_continuous_galerkin_problem(
-            u, kappa, flows[case], mu, sources[case], exacts[case]
-        )
-        key = ("CG", case, degree)
-        errors[key], coarsest[key] = compute_errors(
-            f"CG{degree}", model, bcs, speed, meshes
-        )
-# -
-
-# At the slow flow, the continuous method converges at the rate of degree
-# plus one as well. At the fast flow, it oscillates from the layer through
-# the whole domain, with a large error upstream of the layer too:
-
-# +
-for degree in (1, 2):
-    slow = errors["CG", "slow", degree][:, 0]
-    assert np.log2(slow[:-1] / slow[1:]).min() > degree + 1 - 0.15
-# -
-
-# (weighted-comparison)=
-# ## Comparison and conclusion
-#
-# At the fast flow, the discontinuous method is far more accurate than the
-# continuous one, over the whole square and upstream of the layer:
-
-# +
-for degree in (1, 2):
-    assert np.all(errors["DG", "fast", degree] < errors["CG", "fast", degree] / 10)
-# -
-
 # The solutions on the coarsest mesh at the fast flow, along a vertical line
 # through the layer in the right half, where the diffusivity is smaller, with
-# the exact solution. The discontinuous solutions are shown as points, which
-# show their jumps between the cells:
+# the exact solution. The solutions are shown as points, which show their
+# jumps between the cells:
 
 # + tags=["hide-input"]
 line_x = 0.7
@@ -921,53 +732,44 @@ exact_u = create_exact_solution(
     (np.full_like(exact_y, line_x), exact_y), kappa_right, speeds["fast"], np
 )
 profiles = {}
-for key in (("CG", "fast", 1), ("DG", "fast", 1), ("DG", "fast", 2)):
+for degree in (1, 2):
     points, values = evaluate_over_line(
-        coarsest[key], [line_x, 0.0], [line_x, 1.0], 401
+        coarsest["DG", "fast", degree], [line_x, 0.0], [line_x, 1.0], 401
     )
     gathered = MPI.COMM_WORLD.gather((points[:, 1], values[:, 0]), root=0)
     if MPI.COMM_WORLD.rank == 0:
         y_values = np.concatenate([p for p, _ in gathered])
         u_values = np.concatenate([v for _, v in gathered])
         order = np.argsort(y_values)
-        profiles[key] = (y_values[order], u_values[order])
+        profiles[degree] = (y_values[order], u_values[order])
 
 if MPI.COMM_WORLD.rank == 0:
-    fig, panels = plt.subplots(1, 2, figsize=(10, 4))
-    continuous, discontinuous = panels
-    for ax in panels:
-        ax.plot(exact_y, exact_u, "k-", label="exact")
-        ax.set_xlabel("$y$")
-    continuous.plot(*profiles["CG", "fast", 1], ".-", label="CG1")
+    fig, ax = plt.subplots(figsize=(5, 4))
+    ax.plot(exact_y, exact_u, "k-", label="exact")
     # Crosses at every sixth point, so the dots underneath show between them
     for degree, marker, every in ((1, "x", 6), (2, ".", 1)):
-        discontinuous.plot(
-            *profiles["DG", "fast", degree],
+        ax.plot(
+            *profiles[degree],
             marker,
             markersize=4 if marker == "x" else 2,
             markevery=every,
             linestyle="none",
             label=f"DG{degree}",
         )
-    continuous.set_ylabel(f"$u({line_x}, y)$")
-    continuous.set_title("Continuous Galerkin, fast flow")
-    discontinuous.set_title("Discontinuous Galerkin, fast flow")
-    for ax in panels:
-        ax.legend()
+    ax.set(xlabel="$y$", ylabel=f"$u({line_x}, y)$")
+    ax.set_title("Discontinuous Galerkin, fast flow")
+    ax.legend()
     plt.show()
 # -
 
-# The continuous solution alternates from one node to the next along the
-# whole line, far above the exact one. The discontinuous ones follow the
-# exact solution up to the layer, and miss only its drop to the boundary
-# value within the last cell.
+# The solutions follow the exact solution up to the layer, and miss only its
+# drop to the boundary value within the last cell.
 #
 # In conclusion, the weighted averages take the diffusivity of each side
 # across the jump, and keep the full order of the method there. Where the
-# flow dominates and no mesh resolves the layer, the upwinding confines the
-# error to the layer, while continuous Galerkin without upwinding spreads it
-# over the whole domain. {doc}`14_finite_volumes` shows the same for the
-# finite volume schemes of degree zero.
+# flow dominates and no mesh resolves the layer, the upwinding keeps the
+# error in the layer, and upstream of it the method converges at the full
+# order. {doc}`05_comparison` compares the method with continuous Galerkin.
 
 # ## References
 #
