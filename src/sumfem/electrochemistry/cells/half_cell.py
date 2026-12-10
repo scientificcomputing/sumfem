@@ -207,14 +207,8 @@ class HalfCell(abc.ABC):
 
     Args:
         domain: The domain of the cell.
-        electrolyte: The electrolyte, without concentrations: its ions, with their
-            charges :math:`z_k` and diffusivities :math:`D_k`, and the
-            properties of the solution, e.g. the density and the viscosity
-            of a flow model, which the mass transfer shares. The cell
-            creates the field of every ion that has a reservoir
-            concentration, and solves with the electrolyte
-            :meth:`~sumfem.electrochemistry.Electrolyte.with_concentrations`
-            gives, see :attr:`electrolyte`.
+        electrolyte: The electrolyte, without concentrations. Mass transfer
+            needs its density and viscosity.
         reservoir: The concentration of each transported ion in the
             reservoir, in mol/m^3 or a quantity with units, the default of
             the parameter ``"<name>.c0_<ion>"``.
