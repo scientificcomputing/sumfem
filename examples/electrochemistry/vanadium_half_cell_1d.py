@@ -172,16 +172,19 @@ marked = discrete.MeshData.from_locators(
 domain = symbolic.Domain.from_mesh("cell", interval, length_scale=width)
 # -
 
+# We retain the boundary marker `Membrane` for compatibility
+# with the default boundary naming of RedoxHalfCell, although
+# it represents an electrolyte-reservoir boundary in this example.
 # The porous electrode is a carbon felt occupying the entire
 # computational domain. Its properties include the porosity,
-# the intrinsic electronic conductivity of the carbon fibres,
-# the specific interfacial surface area, and the fibre diameter,
+# the intrinsic electronic conductivity of the carbon fibers,
+# the specific interfacial surface area, and the fiber diameter,
 # see
 # {py:class}`PorousElectrode <sumfem.electrochemistry.PorousElectrode>`.
-# We prescribe a fibre diameter of $8\,\mu\mathrm{m}$.
+# We prescribe a fiber diameter of $8\,\mu\mathrm{m}$.
 # The specific interfacial surface area is prescribed independently
-# of the fibre diameter. Since electrolyte flow is neglected in
-# this example, the fibre diameter, the Kozeny-Carman constant,
+# of the fiber diameter. Since electrolyte flow is neglected in
+# this example, the fiber diameter, the Kozeny-Carman constant,
 # and the characteristic pore length do not affect the solution:
 
 electrode = PorousElectrode(
@@ -490,11 +493,17 @@ voltage = np.array([r[2] for r in records])
 charge = np.array([r[3] for r in records])
 # -
 
-# Charging reduces V³⁺ to V²⁺, so the state of charge grows, and discharging
-# turns it back. At rest only the exchange with the reservoir at the membrane
-# changes the electrode, slowly. The voltage is lower on charge than on
-# discharge, by the overpotentials that drive the reaction either way.
-# Sulfate, which follows from electroneutrality, stays positive, see
+# During charging, V³⁺ is reduced to V²⁺, increasing the state
+# of charge. During discharging, the reverse reaction occurs.
+# During rest, the applied current density is zero, but species
+# redistribution within the electrode and exchange with the
+# electrolyte reservoir can continue. Local Faradaic reactions
+# may also occur, although the net Faradaic current is zero.
+# The electrode potential difference is lower during charging
+# than during discharging, reflecting the effects of activation
+# overpotential, ohmic losses and changes in species concentrations.
+# We check that the sulfate concentration, determined from
+# electroneutrality, is positive at the end of the simulation using
 # {py:meth}`minimum_balanced_concentration
 # <sumfem.electrochemistry.RedoxHalfCell.minimum_balanced_concentration>`:
 
