@@ -442,10 +442,12 @@ print(f"Mass Fourier number of the schedule: {fourier:.3g}")
 print(f"Damkoehler number: {damkohler:.3g}, Thiele modulus: {np.sqrt(damkohler):.3g}")
 print(
     f"Applied-to-characteristic diffusion-limited current density ratio: "
-    f"{current_ratio:.3g}")
+    f"{current_ratio:.3g}"
+)
 print(
     f"Intrinsic electronic-to-characteristic ionic conductivity ratio: "
-    f"{conductivity_ratio:.3g}")
+    f"{conductivity_ratio:.3g}"
+)
 assert fourier < 1e-2 and damkohler > 1e2 and current_ratio > 1
 # -
 
