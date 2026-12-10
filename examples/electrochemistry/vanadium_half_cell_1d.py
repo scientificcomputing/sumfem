@@ -316,7 +316,6 @@ cell.initialize(disc)
 # we use smaller time steps to resolve rapid transient changes,
 # followed by larger time steps as the response is expected
 # to become slower.
-#
 # For each stage, we specify the operating mode, the magnitude
 # of the applied current density in A/m², and a sequence of
 # pairs defining the number of time steps and their size in
@@ -334,13 +333,21 @@ sign = {"charge": -1.0, "rest": 0.0, "discharge": 1.0}
 
 # ## Dimensionless groups
 #
-# The model is semi-discrete, so its units are checked on its system alone,
-# see {ref}`units-checking`, with the length of the whole schedule as the
-# reference time of the time derivatives. With the width of the electrode,
-# the scales of the concentration of V²⁺ and of the solid potential,
-# Faraday's constant, the temperature and the diffusivity of V²⁺ as the
-# repeating quantities, {py:func}`pi_groups <sumfem.symbolic.pi_groups>`
-# gives one group for every other quantity of the model:
+# We check the dimensional consistency of the governing equations
+# before introducing a time-stepping scheme, see {ref}`units-checking`.
+# For the dimensional analysis, we use the total duration of the
+# charging, rest and discharging schedule as the reference time.
+# We use the Buckingham Pi theorem to construct dimensionless
+# groups from the quantities appearing in the governing equations.
+# We select the electrode width, the reference concentration of V²⁺,
+# the reference solid-phase potential, Faraday's constant,
+# the temperature and the molecular diffusivity of V²⁺ as
+# the repeating quantities.
+#
+# Using these quantities,
+# {py:func}`pi_groups <sumfem.symbolic.pi_groups>`
+# constructs a dimensionless group for each remaining quantity
+# in the system:
 
 # +
 duration = sum(count * dt for *_, steps in schedule for count, dt in steps)
@@ -360,37 +367,59 @@ for group in groups:
 
 
 def value_of(name: str) -> float:
-    """The value of the one group of the quantity of a name."""
+    """Return the value of the unique dimensionless group
+    whose expression contains the specified name."""
     (value,) = [g.value for g in groups if name in str(g.expression)]
     return value
 
 
 # -
 
-# Most groups are ratios of like quantities: of the diffusivities and the
-# concentrations of the ions, the porosity and the transfer coefficients.
-# Four describe the behaviour of the cell:
+# Most groups are either ratios of quantities with the same
+# dimensions, such as diffusivities and concentrations, or
+# inherently dimensionless parameters, such as porosity and
+# transfer coefficients. Four combinations of these groups
+# help characterize the electrochemical and transport
+# processes in the porous electrode:
 #
 # - The group of the reference time is the [mass Fourier
-#   number](https://dimless.org/docs/numbers/mass-fourier/) $D t / W^2$ of
-#   V²⁺ over the whole schedule. It is far below one: the ions diffuse only
-#   a small part of the way across the electrode, so the electrode exchanges
-#   little with the reservoir at the membrane.
-# - The groups of the rate constant and the specific area multiply to the
-#   Damköhler number $a k_0 W^2 / D$ {footcite}`Fogler2020`, the rate of the
-#   reaction over that of diffusion across the electrode. Its square root is
-#   the Thiele modulus {footcite}`Thiele1939`, the width of the electrode over
-#   the depth a reactant supplied from the membrane would reach before it
-#   reacts. Both are far above one.
-# - The group of the current of the cell is the current over the limiting
-#   current of diffusion across the electrode, $F D c / W$
-#   {footcite}`NewmanBalsara2021`. Above one, the cell runs on the vanadium
-#   stored in its pores, not on what diffuses in from the reservoir. The
-#   current has no default, so the analysis takes a unit current density,
-#   and the group is scaled with the current of the schedule.
-# - The groups of the conductivity of the solid and of the gas constant
-#   multiply to $\sigma R T / (F^2 D c)$, the conductivity of the solid over
-#   that V²⁺ alone would give the electrolyte.
+#   number](https://dimless.org/docs/numbers/mass-fourier/)
+#   $Dt/W^2$, based on the molecular diffusivity of V²⁺ and
+#   the total duration of the schedule. Its value is far below
+#   unity, indicating that the characteristic diffusion distance
+#   of V²⁺ is small compared with the electrode width. The total
+#   species exchange with the electrolyte reservoir also depends
+#   on electromigration.
+# - The groups of the standard rate constant and the specific
+#   interfacial surface area multiply to a characteristic
+#   Damköhler number $a k_0 W^2 / D$ {footcite}`Fogler2020`,
+#   comparing the characteristic rates of reaction and diffusion.
+#   Its square root corresponds to the Thiele modulus
+#   {footcite}`Thiele1939` for a first-order reaction-diffusion
+#   model. Both are far above unity, indicating the potential
+#   importance of diffusion limitations. The actual reaction
+#   distribution also depends on the local concentrations
+#   and electric potentials through the Butler-Volmer kinetics.
+# - The group of the applied current density compares it with
+#   the characteristic diffusion-limited current density,
+#   $FDc/W$ {footcite}`NewmanBalsara2021`, based on the
+#   reference concentration of V²⁺. A value above unity
+#   indicates that diffusion across the full electrode width
+#   may be insufficient to sustain the applied current density.
+#   The transient reaction can also consume reactants stored
+#   within the electrode, while electromigration contributes
+#   to species transport. Since the applied current density
+#   has no default value, the dimensional analysis uses a
+#   unit current density, and we scale the resulting group
+#   using the applied current density of the schedule.
+# - The groups of the intrinsic electronic conductivity and
+#   the gas constant multiply to $\sigma RT/(F^2Dc)$.
+#   This compares the intrinsic electronic conductivity with
+#   a characteristic ionic conductivity scale based on the
+#   diffusivity and reference concentration of V²⁺.
+#   The actual effective ionic conductivity accounts for
+#   the charge numbers, effective diffusivities and
+#   concentrations of all ionic species.
 #
 # Neither the Damköhler number nor the Thiele modulus is yet on
 # [dimless.org](https://dimless.org/docs/numbers/):
@@ -403,17 +432,20 @@ current_ratio = value_of("cell.current") * largest_current
 conductivity_ratio = value_of("electrode.conductivity") * value_of("electrolyte.R")
 print(f"Mass Fourier number of the schedule: {fourier:.3g}")
 print(f"Damkoehler number: {damkohler:.3g}, Thiele modulus: {np.sqrt(damkohler):.3g}")
-print(f"Current over the limiting current of diffusion: {current_ratio:.3g}")
-print(f"Conductivity of the solid over that of V2+: {conductivity_ratio:.3g}")
+print(f"Applied-to-characteristic diffusion-limited current density ratio: {current_ratio:.3g}")
+print(f"Intrinsic electronic-to-characteristic ionic conductivity ratio: {conductivity_ratio:.3g}")
 assert fourier < 1e-2 and damkohler > 1e2 and current_ratio > 1
 # -
 
-# A {py:class}`Simulation <sumfem.solvers.Simulation>` takes the steps with
-# backward Euler, checks the units, and solves every time step in
-# dimensionless form, see {ref}`units-scaling`. The steps of the schedule
-# change in size, so the reference time of the time derivatives is the
-# largest of them: a shorter step only makes Newton's absolute tolerance
-# stricter, see {doc}`../cooling_plate`:
+# We use
+# {py:class}`Simulation <sumfem.solvers.Simulation>`
+# with the backward Euler scheme to advance the solution in time.
+# sumfem checks the dimensional consistency of the equations
+# and solves the scaled system at each time step,
+# see {ref}`units-scaling`.
+# Since the time-step size varies throughout the schedule,
+# we use the largest time-step size as a fixed reference time
+# for scaling the equations, see {doc}`../cooling_plate`.
 
 # +
 largest_step = max(dt for *_, steps in schedule for _, dt in steps)
@@ -433,10 +465,12 @@ simulation = solvers.Simulation(
 
 # ## Charge, rest and discharge
 #
-# Each operation sets the current of the cell, and each part of it the size
-# of the time step, before the simulation takes its steps. After every step,
-# a callback records the time, the mode, the voltage of the half-cell and its
-# state of charge, the share of V²⁺ in the vanadium of the electrode:
+# For each stage of the operating schedule, we set the applied
+# current density and advance the solution using the prescribed
+# sequence of time-step sizes. After each time step, a callback
+# records the simulation time, the operating mode, the electrode
+# potential difference, and the state of charge of the electrolyte
+# within the porous electrode.
 
 # +
 records: list[tuple[float, str, float, float]] = []
