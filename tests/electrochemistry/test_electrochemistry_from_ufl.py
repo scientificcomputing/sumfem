@@ -121,14 +121,17 @@ def create_model_regions(domain):
     return [porous.region, Region(("RightHalf",))]
 
 
+@pytest.mark.parametrize("tortuosity", [None, 1.42])
 @pytest.mark.parametrize("cell", CELLS)
-def test_conduction_and_transport_in_a_porous_region(cell, box, compare):
+def test_conduction_and_transport_in_a_porous_region(cell, tortuosity, box, compare):
     """Conduction of an electrolyte of V2+, V3+ and H+, with SO4 2- by
     electroneutrality, and Nernst-Planck transport of the three, with
     advection of V2+, in the pores of an electrode on the left half.
 
     The conductivity takes the concentrations as they are, and every
-    diffusivity Bruggeman's correction of the porosity.
+    diffusivity Bruggeman's correction of the porosity. With a tortuosity,
+    the plain form corrects by ``eps / tortuosity``, and the electrode gets
+    the Bruggeman exponent ``ln(eps / tortuosity) / ln(eps)`` that equals it.
     """
     gdim = ufl.Cell(cell).topological_dimension
     mesh = ufl.Mesh(element("Lagrange", cell, 1, shape=(gdim,)))
@@ -138,7 +141,7 @@ def test_conduction_and_transport_in_a_porous_region(cell, box, compare):
     v_phi, w2, w3, wh = ufl.TestFunctions(W)
     F, R, T, eps, D2, D3, DH, DS = (ufl.Constant(mesh) for _ in range(8))
     sulfate = -(2 * c2 + 3 * c3 + h) / -2
-    correction = eps**1.5
+    correction = eps**1.5 if tortuosity is None else eps / tortuosity
     conductivity = (
         F**2
         / (R * T)
@@ -193,7 +196,10 @@ def test_conduction_and_transport_in_a_porous_region(cell, box, compare):
         Ion("SO4", -2, 1.065e-9),
     ]
     electrolyte = Electrolyte("e", domain, ions)
-    region = PorousElectrode("el", domain, ("LeftHalf",), porosity=0.8).region
+    exponent = 1.5 if tortuosity is None else np.log(0.8 / tortuosity) / np.log(0.8)
+    region = PorousElectrode(
+        "el", domain, ("LeftHalf",), porosity=0.8, bruggeman_exponent=exponent
+    ).region
     model = ElectrolyteConduction("charge", potential, electrolyte, region)
     model += NernstPlanck("V2", ions[0], electrolyte, potential, (region,), velocity=u)
     for ion in ions[1:3]:
