@@ -31,7 +31,7 @@ from sumfem.symbolic import (
 )
 from sumfem.symbolic.si import CONCENTRATION, DENSITY, VISCOSITY
 
-from ..materials import PorousElectrode
+from ..materials import Electrolyte, PorousElectrode
 from ..models import ElectrodeFlow, FlowSetup, ProtonExchangeMembrane
 from .half_cell import RedoxHalfCell
 from .specs import PROTONS, WATER, FlowSpec, HalfCellSpec, MembraneSpec
@@ -366,7 +366,7 @@ class FullCell:
             element,
             unit=syu.volt,
         )
-        fields = {
+        concentrations = {
             ion: Field(
                 f"{side}_c_{ion}",
                 electrode_domain,
@@ -378,11 +378,19 @@ class FullCell:
             if ion != WATER
         }
         if self._water is not None:
-            fields[WATER] = self._water
+            concentrations[WATER] = self._water
         flow = self._flow
-        return RedoxHalfCell(
+        electrolyte = Electrolyte(
+            f"{side}_electrolyte",
             electrode_domain,
             spec.ions,
+            density=density,
+            viscosity=viscosity,
+            temperature=spec.temperature,
+        )
+        return RedoxHalfCell(
+            electrode_domain,
+            electrolyte,
             spec.reservoir,
             spec.couple,
             electrode,
@@ -391,14 +399,10 @@ class FullCell:
             collector=None,
             membrane=None,
             outlet=() if flow is None else (f"{prefix}Outlet",),
-            density=density,
-            viscosity=viscosity,
-            temperature=spec.temperature,
             name=side,
             phi_s=phi_s,
             phi_l=self._phi_l,
-            fields=fields,
-            electrolyte_name=f"{side}_electrolyte",
+            concentrations=concentrations,
             potential_degree=element[1],
             concentration_degree=element[1],
         )

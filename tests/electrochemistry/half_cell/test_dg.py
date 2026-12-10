@@ -100,7 +100,7 @@ def test_the_options_of_discontinuous_concentrations(reference):
     ):
         with pytest.raises(ComponentError, match="discontinuous element"):
             reference.half_cell(
-                line, cls=cls, fields={"V2": Field("c_V2", line, element)}
+                line, cls=cls, concentrations={"V2": Field("c_V2", line, element)}
             )
     cell = reference.half_cell(line, cls=FiniteVolumeHalfCell, inlet=("Membrane",))
     assert cell.concentrations["V2"].ufl_element().embedded_superdegree == 0

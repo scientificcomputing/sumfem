@@ -94,6 +94,7 @@ import ufl
 
 from sumfem import discrete, solvers, symbolic
 from sumfem.electrochemistry import (
+    Electrolyte,
     FiniteVolumeHalfCell,
     HalfCell,
     Ion,
@@ -222,7 +223,8 @@ outlet = symbolic.DirichletBC(p, "Outlet", outlet_pressure)
 # ## The half-cell
 #
 # The ions and the reservoir are those of {doc}`vanadium_half_cell_1d`, with
-# sulfate from electroneutrality:
+# sulfate from electroneutrality. The electrolyte takes the density and the
+# viscosity of the flow, which the mass transfer to the fibres uses:
 
 # +
 diffusivity = syu.m**2 / syu.second
@@ -240,6 +242,9 @@ reservoir = {
     "H": 1000.0 * concentration,
     "HSO4": 1000.0 * concentration,
 }
+electrolyte = Electrolyte(
+    "electrolyte", domain, ions, density=density, viscosity=viscosity
+)
 # -
 
 # The half-cell is the negative one of {doc}`vanadium_half_cell_1d`, with its
@@ -266,7 +271,7 @@ couple = RedoxCouple(
 )
 cell = FiniteVolumeHalfCell(
     domain,
-    ions,
+    electrolyte,
     reservoir,
     couple,
     electrode,
@@ -274,8 +279,6 @@ cell = FiniteVolumeHalfCell(
     outlet=("Outlet",),
     inlet=("Inlet",),
     proton_flux=True,
-    density=density,
-    viscosity=viscosity,
 )
 # -
 
@@ -413,15 +416,13 @@ def charge_near_end(
     """
     charged = cls(
         domain,
-        ions,
+        electrolyte,
         near_end,
         couple,
         electrode,
         velocity=darcy.superficial_velocity,
         outlet=("Outlet",),
         proton_flux=True,
-        density=density,
-        viscosity=viscosity,
         **options,
     )
     conditions = charged.inlet_conditions("Inlet") if cls is RedoxHalfCell else []

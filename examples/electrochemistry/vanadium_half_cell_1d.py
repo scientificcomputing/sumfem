@@ -107,7 +107,13 @@ import numpy as np
 import sympy.physics.units as syu
 
 from sumfem import discrete, solvers, symbolic
-from sumfem.electrochemistry import Ion, PorousElectrode, RedoxCouple, RedoxHalfCell
+from sumfem.electrochemistry import (
+    Electrolyte,
+    Ion,
+    PorousElectrode,
+    RedoxCouple,
+    RedoxHalfCell,
+)
 
 # -
 
@@ -213,6 +219,13 @@ reservoir = {
 }
 # -
 
+# An {py:class}`Electrolyte <sumfem.electrochemistry.Electrolyte>` holds the
+# ions, the physical constants and the properties of the solution, e.g. its
+# temperature. It has no concentrations yet: the half-cell creates those of the
+# transported ions:
+
+electrolyte = Electrolyte("electrolyte", domain, ions)
+
 # (vanadium-half-cell-couple)=
 # A {py:class}`RedoxCouple <sumfem.electrochemistry.RedoxCouple>` gives the
 # reaction $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$ of
@@ -237,7 +250,7 @@ couple = RedoxCouple(
 # the reaction; they carry current and keep the electrolyte neutral. The
 # concentrations of the reservoir are Dirichlet conditions at the membrane:
 
-cell = RedoxHalfCell(domain, ions, reservoir, couple, electrode)
+cell = RedoxHalfCell(domain, electrolyte, reservoir, couple, electrode)
 inlet = cell.inlet_conditions("Membrane")
 
 # The discretization bounds the quadrature degree of the nonlinear kinetics,
