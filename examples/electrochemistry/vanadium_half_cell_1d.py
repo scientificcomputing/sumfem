@@ -52,7 +52,8 @@
 # width $W$, from the current collector at $x=0$ to an
 # electrolyte reservoir at $x=W$.
 #
-# We represent the porous electrode of porosity $\varepsilon$ as two overlapping continua:
+# We represent the porous electrode of porosity $\varepsilon$
+# as two overlapping continua:
 #
 # - the solid, a mat of carbon fibers, of potential $\phi_s$;
 # - the liquid phase, the electrolyte occupying the pore space, with
@@ -193,7 +194,7 @@ electrode = PorousElectrode(
     porosity=0.94,
     conductivity=3402.1 * syu.siemens / syu.m,
     specific_area=2.3e4 / syu.m,
-    fiber_diameter=8.0 * syu.micrometer, 
+    fiber_diameter=8.0 * syu.micrometer,
     kozeny_carman_constant=5.55,
     pore_length=100.0 * syu.micrometer,
 )
@@ -439,8 +440,12 @@ current_ratio = value_of("cell.current") * largest_current
 conductivity_ratio = value_of("electrode.conductivity") * value_of("electrolyte.R")
 print(f"Mass Fourier number of the schedule: {fourier:.3g}")
 print(f"Damkoehler number: {damkohler:.3g}, Thiele modulus: {np.sqrt(damkohler):.3g}")
-print(f"Applied-to-characteristic diffusion-limited current density ratio: {current_ratio:.3g}")
-print(f"Intrinsic electronic-to-characteristic ionic conductivity ratio: {conductivity_ratio:.3g}")
+print(
+    f"Applied-to-characteristic diffusion-limited current density ratio: "
+    f"{current_ratio:.3g}")
+print(
+    f"Intrinsic electronic-to-characteristic ionic conductivity ratio: "
+    f"{conductivity_ratio:.3g}")
 assert fourier < 1e-2 and damkohler > 1e2 and current_ratio > 1
 # -
 
