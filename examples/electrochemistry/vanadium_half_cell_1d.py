@@ -216,8 +216,7 @@ electrode = PorousElectrode(
 # $$ (sulfate)
 #
 # Sulfate enters the conductivity and the diffusion current of the
-# electrolyte like every other ion. The half-cell checks that the reservoir
-# lacks exactly one ion, and that this ion has a charge:
+# electrolyte like every other ion:
 
 # +
 diffusivity = syu.m**2 / syu.second
@@ -255,9 +254,7 @@ electrolyte = Electrolyte("electrolyte", domain, ions)
 # coefficients. Discharge oxidizes $\mathrm{V^{2+}}$ in this negative
 # half-cell, so `oxidation_on_discharge` is true. The positive half-cell of the
 # battery reduces its couple, $\mathrm{VO^{2+}/VO_2^+}$, on discharge, so it
-# would set `oxidation_on_discharge` to false. The kinetics take a smooth
-# positive part of the vanadium concentrations, which stays positive where the
-# concentrations undershoot zero:
+# would set `oxidation_on_discharge` to false.
 
 couple = RedoxCouple(
     reduced="V2",

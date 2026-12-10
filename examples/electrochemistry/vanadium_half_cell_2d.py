@@ -258,8 +258,7 @@ electrolyte = Electrolyte(
 # {py:class}`~sumfem.electrochemistry.FiniteVolumeHalfCell` transports each ion
 # by the upwind finite volume scheme of
 # {py:class}`~sumfem.electrochemistry.FiniteVolumeNernstPlanck`. The flow brings
-# the reservoir's concentrations in at the `inlet`, through integrals over the
-# inlet facets:
+# the reservoir's concentrations in at the `inlet`:
 
 # +
 couple = RedoxCouple(
@@ -317,8 +316,8 @@ assert np.isclose(outflow, v_in * width, rtol=1e-8)
 #
 # The flow past the fibres has the [Reynolds
 # number](https://dimless.org/docs/numbers/reynolds/) $\rho |\mathbf{u}| d /
-# \mu$ of the fibre diameter $d$, which the kinetics compute. This Reynolds
-# number sets the [Sherwood number](https://dimless.org/docs/numbers/sherwood/)
+# \mu$ of the fibre diameter $d$. This Reynolds number sets the [Sherwood
+# number](https://dimless.org/docs/numbers/sherwood/)
 # $k_m d / D$ of the mass transfer by the correlation of
 # {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`. Along the
 # electrode, the [mass Péclet
