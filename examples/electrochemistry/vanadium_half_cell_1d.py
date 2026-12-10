@@ -12,42 +12,56 @@
 #     name: python3
 # ---
 
-# # A vanadium half-cell in one dimension
+# # A vanadium porous electrode in one dimension
 #
-# This demo charges, rests and discharges the negative half-cell of a
-# vanadium redox flow battery across its porous electrode, as the 1D example
-# of [RFBniCS](https://github.com/Ah-Aghabarari/RFBniCS)
-# {footcite}`Aghabarari2026`. It shows how to:
+# We charge, rest and discharge the porous electrode of the negative
+# half-cell of a vanadium redox flow battery, as the 1D example of
+# [RFBniCS](https://github.com/Ah-Aghabarari/RFBniCS)
+# {footcite}`Aghabarari2026`. The case is idealized: the electrolyte does
+# not flow, and a reservoir at one side of the electrode holds the
+# concentrations constant, which lets it supply reactants and remove
+# products. The demo shows how sumfem solves the coupled equations of charge
+# and of the ions with the reaction at the fibres, not the operation of a
+# real flow battery.
 #
-# - Build a half-cell of any redox couple and electrolyte, negative or
-#   positive, with
+# The electrode runs galvanostatically: we prescribe the current density,
+# and the potentials follow from the solution.
+#
+# We show how to:
+#
+# - Build the model of a redox couple and its electrolyte with
 #   {py:class}`RedoxHalfCell <sumfem.electrochemistry.RedoxHalfCell>`
-# - Run it through a galvanostatic schedule of charge, rest and discharge,
-#   with a {py:class}`Simulation <sumfem.solvers.Simulation>`
-# - Follow the voltage and the state of charge of the half-cell
+# - Charge, rest and discharge galvanostatically with a
+#   {py:class}`Simulation <sumfem.solvers.Simulation>`
+# - Follow the potential difference of the electrode and the state of
+#   charge of its electrolyte
 #
 # ## The mathematical model
 #
 # We use the macro-homogeneous porous-electrode model of RFBniCS
 # {footcite}`Aghabarari2026` (Section II), after
-# {footcite}`NewmanTiedemann1975`. Its parameters are those of Table I
-# there, several from {footcite}`MunozPerales2022`.
+# {footcite}`NewmanTiedemann1975`. Most parameters are those of Table I
+# there, several from {footcite}`MunozPerales2022`. The electrode has the
+# width $W$, from the current collector at $x = 0$ to the reservoir at
+# $x = W$.
 #
-# The porous electrode holds two phases:
+# The electrode, of porosity $\varepsilon$, holds two phases that overlap
+# everywhere:
 #
 # - the solid, a mat of carbon fibres, of potential $\phi_s$;
-# - the electrolyte, which fills the pores of porosity $\varepsilon$, of
-#   potential $\phi_l$.
+# - the electrolyte, which fills the pores, of potential $\phi_l$.
 #
-# The electrolyte holds the ions V²⁺, V³⁺, H⁺ and HSO₄⁻, each of
-# concentration $c_k$ and charge number $z_k$. The concentration of sulfate,
-# SO₄²⁻, follows from the others by electroneutrality. At the fibres, of
-# specific area $a$, the reaction
-# $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$ carries the current
-# density $i$ from the electrolyte to the solid.
+# The electrolyte holds five ions, $\mathrm{V^{2+}}$, $\mathrm{V^{3+}}$,
+# $\mathrm{H^+}$, $\mathrm{HSO_4^-}$ and $\mathrm{SO_4^{2-}}$, each of
+# concentration $c_k$ and charge number $z_k$. We solve a balance for the first
+# four, and sulfate follows from electroneutrality. The specific area $a$ is
+# the electrochemically active area per volume of the electrode. On it, the
+# reaction $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$ moves the current
+# density $i$ between the phases. The current density $i$ is positive for
+# oxidation, when current flows from the solid into the electrolyte.
 #
-# Charge is conserved in both phases, and each ion is stored, transported and
-# produced:
+# Charge is conserved in both phases, and each ion is stored, transported
+# and produced:
 #
 # $$
 # \begin{aligned}
@@ -61,13 +75,14 @@
 #
 # The terms of {eq}`half-cell` are:
 #
-# - $\sigma_{\text{eff}}$, the effective conductivity of the solid;
+# - $\sigma_{\text{eff}}$, the effective electronic conductivity of the solid;
 # - $\mathbf{i}_l$, the current density of the electrolyte,
-#   {eq}`electrolyte-current`, which depends on $\phi_l$ through the ionic
-#   conductivity and on the concentrations through their gradients;
+#   {eq}`electrolyte-current`, which the ions carry by migration and
+#   diffusion;
 # - $\mathbf{N}_k$, the Nernst-Planck flux of ion $k$,
-#   {eq}`nernst-planck-flux`, whose diffusivity the porosity reduces by
-#   Bruggeman's correction;
+#   {eq}`nernst-planck-flux`, of diffusion and migration only, as the
+#   electrolyte does not flow, with diffusivities that Bruggeman's
+#   correction reduces in the pores;
 # - $s_k$, the production of ion $k$ by the reaction, with Faraday's
 #   constant $F$: $s_{\mathrm{V^{2+}}} = -a i / F$,
 #   $s_{\mathrm{V^{3+}}} = a i / F$, and zero for the other ions.
@@ -87,14 +102,18 @@
 # rate constant $k_0$, the anodic and cathodic transfer coefficients
 # $\alpha_a$ and $\alpha_c$, the gas constant $R$ and the temperature $T$.
 #
-# The current density $j$ of the cell is positive on discharge. It enters
-# the solid at the current collector and leaves the electrolyte at the
-# membrane. At the membrane, the electrolyte also has the concentrations of
-# the reservoir.
+# The applied current density $j$ is positive on discharge, negative on
+# charge and zero at rest. On discharge, the current enters the solid at
+# the current collector and leaves the electrolyte at the reservoir.
 #
-# The voltage of the half-cell is the mean potential of the solid at the
-# current collector less the mean potential of the electrolyte at the
-# membrane.
+# We report the potential difference between the solid at the current
+# collector and the electrolyte at the reservoir:
+#
+# $$
+# \begin{aligned}
+#   \Delta \phi &= \phi_s(0) - \phi_l(W).
+# \end{aligned}
+# $$ (electrode-potential-difference)
 #
 # We import the relevant packages:
 
@@ -113,9 +132,12 @@ from sumfem.electrochemistry import Ion, PorousElectrode, RedoxCouple, RedoxHalf
 
 # ## The electrode
 #
-# Across the electrode, from the current collector at $x = 0$ to the
-# membrane at $x = W$, the cell is an interval. Its ends are located with a
-# tolerance relative to the width, see {ref}`units-length-scale`:
+# The domain is an interval across the electrode, from the current
+# collector at $x = 0$ to the reservoir at $x = W$. We locate its ends with
+# a tolerance relative to the width, see {ref}`units-length-scale`. We keep
+# the marker `Membrane`, the default of
+# {py:class}`RedoxHalfCell <sumfem.electrochemistry.RedoxHalfCell>`, for the
+# reservoir side, although no membrane is there:
 
 # +
 width, num_cells = 2.5e-3, 250
@@ -137,16 +159,13 @@ marked = discrete.MeshData.from_locators(
 domain = symbolic.Domain.from_mesh("cell", interval, length_scale=width)
 # -
 
-# The porous electrode, which fills the interval, is a carbon felt, a mat of
-# carbon fibres, with its porosity, the conductivity of its fibres, their
-# specific area and diameter, see
+# The porous electrode, which fills the interval, is a carbon felt, a mat
+# of carbon fibres. We give its porosity, the conductivity of its fibres,
+# their specific area and their diameter, see
 # {py:class}`PorousElectrode <sumfem.electrochemistry.PorousElectrode>`.
-# The fibres of commercial carbon felts, papers and cloths share a diameter
-# of several micrometres {footcite}`Barzegari2026`; RFBniCS
-# {footcite}`Aghabarari2026` uses a diameter far below that range, kept in a
-# comment. The diameter and the
-# constants of the permeability of the pores and of the inertial drag matter
-# only with flow, and this demo has none:
+# The specific area is given independently of the diameter. The diameter,
+# the Kozeny-Carman constant and the pore length of Ergun's drag matter only
+# with flow, so they do not change this solution:
 
 electrode = PorousElectrode(
     "electrode",
@@ -154,31 +173,33 @@ electrode = PorousElectrode(
     porosity=0.94,
     conductivity=3402.1 * syu.siemens / syu.m,
     specific_area=2.3e4 / syu.m,
-    fiber_diameter=8.0 * syu.micrometer,  # RFBniCS: 0.5 micrometre
+    fiber_diameter=8.0 * syu.micrometer,
     kozeny_carman_constant=5.55,
     pore_length=100.0 * syu.micrometer,
 )
 
 
-# ## The half-cell
+# ## The electrolyte
 #
-# The ions of the electrolyte are given with their charges and diffusivities,
-# in their units, which sumfem converts to SI, see {ref}`units-checking`. The
-# kinetics take the positive part of the vanadium concentrations, as they may
-# be depleted. The concentrations of the reservoir name the ions that are
-# transported, each with a field and the equations of {eq}`half-cell`.
-# Sulfate has none: electroneutrality, the last equation of {eq}`half-cell`,
-# {eq}`electroneutrality` with the charges of the ions,
+# We give each ion with its charge number and its diffusivity in free
+# electrolyte, in its units, which sumfem converts to SI, see
+# {ref}`units-checking`. The diffusivities of $\mathrm{V^{2+}}$ and
+# $\mathrm{V^{3+}}$ were measured in the concentrated vanadium electrolyte
+# of a flow battery {footcite}`MunozPerales2022` (Table I).
+#
+# The reservoir names the transported ions, whose concentrations are
+# unknowns with the balances of {eq}`half-cell`. Sulfate is not among them.
+# Its concentration follows from electroneutrality, {eq}`electroneutrality`,
+# which for this electrolyte reads
 #
 # $$
 # \begin{aligned}
 #   2 c_{\mathrm{V^{2+}}} + 3 c_{\mathrm{V^{3+}}} + c_{\mathrm{H^+}}
-#   - c_{\mathrm{HSO_4^-}} - 2 c_{\mathrm{SO_4^{2-}}} &= 0,
+#   - c_{\mathrm{HSO_4^-}} - 2 c_{\mathrm{SO_4^{2-}}} &= 0.
 # \end{aligned}
 # $$ (vanadium-electroneutrality)
 #
-# is solved for its concentration, which is then no unknown, but an
-# expression of the others:
+# Solved for sulfate, it gives an expression of the four unknowns:
 #
 # $$
 # \begin{aligned}
@@ -188,12 +209,9 @@ electrode = PorousElectrode(
 # \end{aligned}
 # $$ (sulfate)
 #
-# It enters the conductivity and the diffusion current of the electrolyte
-# like the concentrations of the other ions. The diffusivities of
-# $\mathrm{V^{2+}}$ and $\mathrm{V^{3+}}$ were measured in the concentrated
-# vanadium electrolyte of a flow battery {footcite}`MunozPerales2022`
-# (Table I). The half-cell checks that the reservoir lacks exactly one ion,
-# and that this ion is charged:
+# Sulfate enters the conductivity and the diffusion current of the
+# electrolyte like every other ion. The half-cell checks that the reservoir
+# lacks exactly one ion, and that this ion has a charge:
 
 # +
 diffusivity = syu.m**2 / syu.second
@@ -213,15 +231,21 @@ reservoir = {
 }
 # -
 
+# ## The reaction and the half-cell
+#
 # (vanadium-half-cell-couple)=
 # A {py:class}`RedoxCouple <sumfem.electrochemistry.RedoxCouple>` gives the
 # reaction $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$ of
-# {eq}`half-cell-kinetics`: the ion `reduced`, V²⁺, the ion `oxidized`, V³⁺,
-# and the number of `electrons` the reaction transfers, which the charges of
-# the ions must match, with the standard rate constant $k_0$ and the formal
-# potential $E_0$ of its kinetics. Discharge oxidizes V²⁺ in this negative
-# half-cell; the positive half-cell of the battery, with the couple
-# VO²⁺/VO₂⁺, reduces its couple on discharge, which reverses the current:
+# {eq}`half-cell-kinetics`. It names the reduced ion, $\mathrm{V^{2+}}$, the
+# oxidized ion, $\mathrm{V^{3+}}$, and the number of electrons, which the
+# charges of the ions must match. Its kinetics take the standard rate constant
+# $k_0$ and the formal potential $E_0$, and keep the default transfer
+# coefficients. Discharge oxidizes $\mathrm{V^{2+}}$ in this negative
+# half-cell, so `oxidation_on_discharge` is true. The positive half-cell of the
+# battery reduces its couple, $\mathrm{VO^{2+}/VO_2^+}$, on discharge, so it
+# would set `oxidation_on_discharge` to false. The kinetics take a smooth
+# positive part of the vanadium concentrations, which stays positive where the
+# concentrations undershoot zero:
 
 couple = RedoxCouple(
     reduced="V2",
@@ -233,9 +257,10 @@ couple = RedoxCouple(
 )
 
 # {py:class}`RedoxHalfCell <sumfem.electrochemistry.RedoxHalfCell>` sums the
-# models of {eq}`half-cell` for the couple. The other ions take no part in
-# the reaction; they carry current and keep the electrolyte neutral. The
-# concentrations of the reservoir are Dirichlet conditions at the membrane:
+# models of {eq}`half-cell` for the couple. The other ions, $\mathrm{H^+}$,
+# $\mathrm{HSO_4^-}$ and $\mathrm{SO_4^{2-}}$, take no part in the reaction.
+# They carry current and keep the electrolyte neutral. The concentrations of
+# the reservoir are Dirichlet conditions at the reservoir side:
 
 cell = RedoxHalfCell(domain, ions, reservoir, couple, electrode)
 inlet = cell.inlet_conditions("Membrane")
@@ -254,11 +279,12 @@ cell.initialize(disc)
 
 # ## The charging and discharging schedule
 #
-# The cell is charged, rested and discharged, each with time steps that
-# start short, while the cell responds fast, and then grow. Each operation
-# gives its mode, the magnitude of the current density in A/m², and its time
-# steps, as pairs of a number of steps and their size in seconds. The
-# current of the cell is positive on discharge, so the mode gives its sign:
+# We charge, rest and discharge the electrode galvanostatically. Each stage
+# starts with short time steps, while the electrode responds fast, and then
+# takes longer ones. Each stage gives its mode, the magnitude of the current
+# density in A/m², and its time steps, as pairs of a number of steps and
+# their size in seconds. The mode gives the sign of the current: negative on
+# charge, zero at rest and positive on discharge:
 
 # +
 schedule = (
@@ -271,13 +297,14 @@ sign = {"charge": -1.0, "rest": 0.0, "discharge": 1.0}
 
 # ## Dimensionless groups
 #
-# The model is semi-discrete, so its units are checked on its system alone,
-# see {ref}`units-checking`, with the length of the whole schedule as the
-# reference time of the time derivatives. With the width of the electrode,
-# the scales of the concentration of V²⁺ and of the solid potential,
-# Faraday's constant, the temperature and the diffusivity of V²⁺ as the
-# repeating quantities, {py:func}`pi_groups <sumfem.symbolic.pi_groups>`
-# gives one group for every other quantity of the model:
+# We check the units of the model before we choose a time scheme, see
+# {ref}`units-checking`. The reference time of the time derivatives is the
+# length of the whole schedule. The repeating quantities are the width of the
+# electrode, the scales of the concentration of $\mathrm{V^{2+}}$ and of the
+# solid potential, Faraday's constant, the temperature and the diffusivity of
+# $\mathrm{V^{2+}}$. From them, by the Buckingham Pi theorem,
+# {py:func}`pi_groups <sumfem.symbolic.pi_groups>` gives one dimensionless
+# group for every other quantity of the model:
 
 # +
 duration = sum(count * dt for *_, steps in schedule for count, dt in steps)
@@ -297,37 +324,51 @@ for group in groups:
 
 
 def value_of(name: str) -> float:
-    """The value of the one group of the quantity of a name."""
+    """Return the value of the one group that contains a quantity.
+
+    Args:
+        name: The name of the quantity.
+
+    Returns:
+        The value of the group.
+    """
     (value,) = [g.value for g in groups if name in str(g.expression)]
     return value
 
 
 # -
 
-# Most groups are ratios of like quantities: of the diffusivities and the
-# concentrations of the ions, the porosity and the transfer coefficients.
-# Four describe the behaviour of the cell:
+# Most groups are ratios of like quantities, such as the diffusivities and
+# the concentrations of the ions, or are dimensionless already, such as the
+# porosity and the transfer coefficients. Four combinations of groups
+# describe the electrode:
 #
 # - The group of the reference time is the [mass Fourier
 #   number](https://dimless.org/docs/numbers/mass-fourier/) $D t / W^2$ of
-#   V²⁺ over the whole schedule. It is far below one: the ions diffuse only
-#   a small part of the way across the electrode, so the electrode exchanges
-#   little with the reservoir at the membrane.
+#   $\mathrm{V^{2+}}$ over the whole schedule. It is far below one:
+#   $\mathrm{V^{2+}}$ diffuses only a small part of the way across the
+#   electrode. Migration also carries ions to and from the reservoir.
 # - The groups of the rate constant and the specific area multiply to the
-#   Damköhler number $a k_0 W^2 / D$ {footcite}`Fogler2020`, the rate of the
-#   reaction over that of diffusion across the electrode. Its square root is
-#   the Thiele modulus {footcite}`Thiele1939`, the width of the electrode over
-#   the depth a reactant supplied from the membrane would reach before it
-#   reacts. Both are far above one.
-# - The group of the current of the cell is the current over the limiting
-#   current of diffusion across the electrode, $F D c / W$
-#   {footcite}`NewmanBalsara2021`. Above one, the cell runs on the vanadium
-#   stored in its pores, not on what diffuses in from the reservoir. The
-#   current has no default, so the analysis takes a unit current density,
-#   and the group is scaled with the current of the schedule.
+#   Damköhler number $a k_0 W^2 / D$ {footcite}`Fogler2020`, which compares
+#   the reaction rate with the diffusion rate. Its square root is the
+#   Thiele modulus {footcite}`Thiele1939` of a first-order reaction with
+#   diffusion. Both are far above one, so diffusion can limit the reaction.
+#   Through the Butler-Volmer kinetics, the reaction also depends on the
+#   local concentrations and potentials, which shape where it runs.
+# - The group of the current of the cell is the ratio of the current to the
+#   limiting current of diffusion across the electrode, $F D c / W$
+#   {footcite}`NewmanBalsara2021`, with the concentration of $\mathrm{V^{2+}}$.
+#   Above one, diffusion across the electrode may not sustain the current. The
+#   reaction can also consume the vanadium stored in the pores, and migration
+#   also transports the ions. The current has no default, so the analysis takes
+#   a unit current density, and we scale the group with the current of the
+#   schedule.
 # - The groups of the conductivity of the solid and of the gas constant
-#   multiply to $\sigma R T / (F^2 D c)$, the conductivity of the solid over
-#   that V²⁺ alone would give the electrolyte.
+#   multiply to $\sigma R T / (F^2 D c)$, which compares the conductivity of
+#   the solid with an ionic conductivity scale from the diffusivity and the
+#   concentration of $\mathrm{V^{2+}}$. The conductivity of the electrolyte
+#   sums over all ions, with their charges, effective diffusivities and
+#   concentrations.
 #
 # Neither the Damköhler number nor the Thiele modulus is yet on
 # [dimless.org](https://dimless.org/docs/numbers/):
@@ -340,8 +381,8 @@ current_ratio = value_of("cell.current") * largest_current
 conductivity_ratio = value_of("electrode.conductivity") * value_of("electrolyte.R")
 print(f"Mass Fourier number of the schedule: {fourier:.3g}")
 print(f"Damkoehler number: {damkohler:.3g}, Thiele modulus: {np.sqrt(damkohler):.3g}")
-print(f"Current over the limiting current of diffusion: {current_ratio:.3g}")
-print(f"Conductivity of the solid over that of V2+: {conductivity_ratio:.3g}")
+print(f"Current to limiting current of diffusion: {current_ratio:.3g}")
+print(f"Solid conductivity to ionic conductivity scale: {conductivity_ratio:.3g}")
 assert fourier < 1e-2 and damkohler > 1e2 and current_ratio > 1
 # -
 
@@ -349,8 +390,8 @@ assert fourier < 1e-2 and damkohler > 1e2 and current_ratio > 1
 # backward Euler, checks the units, and solves every time step in
 # dimensionless form, see {ref}`units-scaling`. The steps of the schedule
 # change in size, so the reference time of the time derivatives is the
-# largest of them: a shorter step only makes Newton's absolute tolerance
-# stricter, see {doc}`../cooling_plate`:
+# largest of them. A shorter step then only makes Newton's absolute
+# tolerance stricter, see {doc}`../cooling_plate`:
 
 # +
 largest_step = max(dt for *_, steps in schedule for _, dt in steps)
@@ -370,10 +411,11 @@ simulation = solvers.Simulation(
 
 # ## Charge, rest and discharge
 #
-# Each operation sets the current of the cell, and each part of it the size
-# of the time step, before the simulation takes its steps. After every step,
-# a callback records the time, the mode, the voltage of the half-cell and its
-# state of charge, the share of V²⁺ in the vanadium of the electrode:
+# Each stage sets the current of the cell, and each part of it the size of the
+# time step, before the simulation takes its steps. After every step, a
+# callback records the time, the mode, the potential difference
+# $\Delta \phi$ and the state of charge, the share of $\mathrm{V^{2+}}$ in the
+# vanadium of the electrode:
 
 # +
 records: list[tuple[float, str, float, float]] = []
@@ -393,11 +435,15 @@ voltage = np.array([r[2] for r in records])
 charge = np.array([r[3] for r in records])
 # -
 
-# Charging reduces V³⁺ to V²⁺, so the state of charge grows, and discharging
-# turns it back. At rest only the exchange with the reservoir at the membrane
-# changes the electrode, slowly. The voltage is lower on charge than on
-# discharge, by the overpotentials that drive the reaction either way.
-# Sulfate, which follows from electroneutrality, stays positive, see
+# Charging reduces $\mathrm{V^{3+}}$ to $\mathrm{V^{2+}}$, so the state of
+# charge grows, and discharging turns it back. At rest, the current of the cell
+# is zero, but the ions can still redistribute within the electrode and
+# exchange with the reservoir. The reaction can still run locally, in opposite
+# directions in different parts of the electrode, while its total current is
+# zero. The potential difference $\Delta \phi$ is lower on charge than on
+# discharge, by the overpotentials that drive the reaction either way, the
+# ohmic losses and the changes in the concentrations. Sulfate, which follows
+# from electroneutrality, is positive at the end of the schedule, see
 # {py:meth}`minimum_balanced_concentration
 # <sumfem.electrochemistry.RedoxHalfCell.minimum_balanced_concentration>`:
 
@@ -413,13 +459,13 @@ assert np.isfinite(voltage).all()
 assert cell.minimum_balanced_concentration(disc) > 0
 # -
 
-# The voltage and the state of charge through the schedule:
+# The potential difference and the state of charge through the schedule:
 
 fig, (top, bottom) = plt.subplots(2, 1, sharex=True)
 for mode in ("charge", "rest", "discharge"):
     top.plot(times[modes == mode], 1e3 * voltage[modes == mode], ".", label=mode)
     bottom.plot(times[modes == mode], charge[modes == mode], ".", label=mode)
-top.set_ylabel("Voltage (mV)")
+top.set_ylabel("Potential difference (mV)")
 bottom.set_ylabel("State of charge")
 bottom.set_xlabel("Time (s)")
 top.legend()
