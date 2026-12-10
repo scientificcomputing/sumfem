@@ -237,6 +237,10 @@ electrode = PorousElectrode(
 # contribution to the electrolyte current density, like the
 # concentrations of the other ionic species.
 #
+# The diffusivities of $\mathrm{V^{2+}}$ and $\mathrm{V^{3+}}$
+# were measured in the concentrated vanadium electrolyte of a
+# flow battery {footcite}`MunozPerales2022` (Table I).
+#
 # The RedoxHalfCell class requires exactly one ionic species to
 # be omitted from the reservoir dictionary and determines its
 # concentration from electroneutrality. This species must have

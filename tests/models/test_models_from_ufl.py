@@ -318,14 +318,16 @@ def test_accumulation_by_backward_euler(cell, ufl_functionspace, box, same_assem
         markers={"dx": {1: "LeftHalf"}},
         previous={uh: (un,)},
     )
-    disc_plain = discretize([plain], DomainMaps({DOMAIN: box(cell)}))
+    # One mesh for both, so that their degrees of freedom match on every rank
+    mesh_data = box(cell)
+    disc_plain = discretize([plain], DomainMaps({DOMAIN: mesh_data}))
     disc_plain.set({"plain.dt": 0.1})
 
     u = Field("u", Domain(DOMAIN, cell), ("Lagrange", 2))
     model = Accumulation("a", u, 2.5, markers=("LeftHalf",))
     scheme = BDF(1)
     system = build_system(model, substitutions=scheme.substitutions(model))
-    disc_model = discretize([system], DomainMaps({DOMAIN: box(cell)}))
+    disc_model = discretize([system], DomainMaps({DOMAIN: mesh_data}))
     scheme.set_step(1, 0.1, disc_model)
 
     rng = np.random.default_rng(seed=7 + 100 * disc_plain.comm.rank)

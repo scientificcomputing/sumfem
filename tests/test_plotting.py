@@ -53,3 +53,27 @@ def test_a_function_on_a_submesh_of_facets():
     if MPI.COMM_WORLD.rank == 0:
         assert grid.n_cells == 4
         assert np.allclose(grid.point_data["pressure"], grid.points[:, 1])
+
+
+@pytest.mark.parametrize("shape", [(), (2,)])
+def test_piecewise_constants_are_gathered_as_cell_data(shape):
+    """Piecewise constants have one value in each cell, as cell data, and
+    every cell once. A vector is padded to three components."""
+    mesh = dolfinx.mesh.create_unit_square(MPI.COMM_WORLD, 3, 2)
+    V = dolfinx.fem.functionspace(mesh, ("DG", 0, shape))
+    u = dolfinx.fem.Function(V, name="u")
+    if shape:
+        u.interpolate(lambda x: np.vstack([x[0] + 2 * x[1], -x[1]]))
+    else:
+        u.interpolate(lambda x: x[0] + 2 * x[1])
+    grid = gather_grid(u)
+    if MPI.COMM_WORLD.rank != 0:
+        assert grid is None
+        return
+    assert grid.n_cells == 2 * 3 * 2
+    x, y, _ = grid.cell_centers().points.T
+    values = grid.cell_data["u"]
+    if shape:
+        assert np.allclose(values, np.column_stack([x + 2 * y, -y, 0 * x]))
+    else:
+        assert np.allclose(values, x + 2 * y)
