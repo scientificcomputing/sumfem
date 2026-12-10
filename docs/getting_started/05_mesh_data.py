@@ -261,7 +261,7 @@ assert error(solution, disc[exact]) < 1e-10
 # that share it, which a term on interior facets needs, e.g. the weighted
 # averages of {py:class}`~sumfem.models.WeightedInteriorPenalty`, with a
 # diffusivity that jumps between the halves in
-# {doc}`../tutorials/13_weighted_averages`. The two values differ only on the
+# {doc}`../high_peclet/02_weighted_averages`. The two values differ only on the
 # facets between the halves, so the squared jump integrates to the squared
 # difference of $K_L$ and $K_R$ times the length of the interface, the height
 # $H$ of the rectangle:
