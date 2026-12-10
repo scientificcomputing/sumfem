@@ -189,8 +189,11 @@ electrode = PorousElectrode(
 # $$ (sulfate)
 #
 # It enters the conductivity and the diffusion current of the electrolyte
-# like the concentrations of the other ions. The half-cell checks that the
-# reservoir lacks exactly one ion, and that this ion is charged:
+# like the concentrations of the other ions. The diffusivities of
+# $\mathrm{V^{2+}}$ and $\mathrm{V^{3+}}$ were measured in the concentrated
+# vanadium electrolyte of a flow battery {footcite}`MunozPerales2022`
+# (Table I). The half-cell checks that the reservoir lacks exactly one ion,
+# and that this ion is charged:
 
 # +
 diffusivity = syu.m**2 / syu.second

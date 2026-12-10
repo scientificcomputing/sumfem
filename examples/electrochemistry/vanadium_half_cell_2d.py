@@ -25,8 +25,12 @@
 # - Couple the half-cell to the flow, which carries the ions in at the inlet
 #   and out at the outlet, and limits the kinetics by mass transfer to the
 #   fibres
-# - Name the dimensionless numbers of the flow from the expressions of the
-#   model
+# - Discretize the concentrations with piecewise constants, the upwind finite
+#   volume scheme, which keeps them within their bounds
+# - Compute the dimensionless numbers of the flow from the expressions of
+#   the model
+# - Compare continuous and piecewise constant concentrations near the end of
+#   a charge
 # - Run the half-cell through a charging and discharging schedule, and plot
 #   its local state of charge
 #
@@ -59,19 +63,21 @@
 # {py:func}`kozeny_carman <sumfem.models.kozeny_carman>`.
 #
 # The half-cell is that of {eq}`half-cell` in {doc}`vanadium_half_cell_1d`,
-# with three changes. The Nernst-Planck fluxes carry the ions with
-# $\mathbf{u}$. The concentrations of the reservoir hold at the inlet
-# instead of the membrane, the ions leave with the flow at the outlet, and
-# the membrane passes the current of the cell as protons. The reaction takes
-# the concentrations at the surface of the fibres, which mass transfer from
-# the pores, at the rate $k_m (c - c_s)$, ties to the concentrations $c$ of
-# the pores, with a mass-transfer coefficient $k_m$ from the correlation of
-# {footcite}`Krishnamurthy2011`, see
-# {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`. These are the
-# boundary conditions and kinetics of {footcite}`Aghabarari2026` (Sections II B 4
-# and II C).
-# The flow is steady and does not depend on the electrochemistry, so it is
-# solved once, first.
+# with three changes:
+#
+# - The Nernst-Planck fluxes carry the ions with $\mathbf{u}$. The flow
+#   brings the concentrations of the reservoir in at the inlet, instead of
+#   the membrane, and carries the ions out at the outlet.
+# - The membrane passes the current of the cell as protons.
+# - The reaction uses the concentrations $c_s$ at the surface of the fibres.
+#   Mass transfer at the rate $k_m (c - c_s)$ ties them to the
+#   concentrations $c$ in the pores. The mass-transfer coefficient $k_m$
+#   follows from the correlation of {footcite}`Krishnamurthy2011`, see
+#   {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`.
+#
+# These are the boundary conditions and kinetics of
+# {footcite}`Aghabarari2026` (Sections II B 4 and II C). The flow is steady
+# and does not depend on the electrochemistry, so we solve it once, first.
 #
 # We import the relevant packages:
 
@@ -87,17 +93,25 @@ import sympy.physics.units as syu
 import ufl
 
 from sumfem import discrete, solvers, symbolic
-from sumfem.electrochemistry import Ion, PorousElectrode, RedoxCouple, RedoxHalfCell
+from sumfem.electrochemistry import (
+    FiniteVolumeHalfCell,
+    HalfCell,
+    Ion,
+    PorousElectrode,
+    RedoxCouple,
+    RedoxHalfCell,
+)
 from sumfem.models import BoundaryFlux, Darcy
 from sumfem.plotting import gather_grid
+from sumfem.post_processing import function_range
 
 # -
 
 # ## The electrode
 #
-# The cell is a rectangle of quadrilaterals, with its sides marked. They are
-# located with a tolerance relative to the height, see
-# {ref}`units-length-scale`:
+# We mesh the half-cell as a rectangle of triangles, since the piecewise constant
+# concentrations below need simplices. We mark its sides, located with a
+# tolerance relative to the height, see {ref}`units-length-scale`:
 
 # +
 width, height, cells = 2.5e-3, 1e-2, (25, 100)
@@ -106,7 +120,7 @@ rectangle = dolfinx.mesh.create_rectangle(
     MPI.COMM_WORLD,
     np.array([[0.0, 0.0], [width, height]]),
     list(cells),
-    cell_type=dolfinx.mesh.CellType.quadrilateral,
+    cell_type=dolfinx.mesh.CellType.triangle,
     dtype=dtype,
 )
 tolerance = 100 * float(np.finfo(dtype).eps) * height
@@ -125,11 +139,11 @@ marked = discrete.MeshData.from_locators(
 domain = symbolic.Domain.from_mesh("cell", rectangle, length_scale=width)
 # -
 
-# The porous electrode is the carbon felt of {doc}`vanadium_half_cell_1d`,
-# whose fibres of several micrometres {footcite}`Barzegari2026` now matter: their
-# diameter sets the permeability and the mass transfer. RFBniCS
-# {footcite}`Aghabarari2026` uses a diameter far below that range, kept in a
-# comment:
+# The porous electrode is the carbon felt of {doc}`vanadium_half_cell_1d`.
+# Its fibres, several micrometres thick {footcite}`Barzegari2026`, now
+# matter: their diameter sets the permeability and the mass transfer.
+# RFBniCS {footcite}`Aghabarari2026` uses a diameter far below that range,
+# which we keep in a comment:
 
 electrode = PorousElectrode(
     "electrode",
@@ -144,11 +158,13 @@ electrode = PorousElectrode(
 
 # ## The flow
 #
-# The density and the viscosity of the electrolyte are parameters that the
-# flow and the half-cell share, as are the inlet velocity and the outlet
-# pressure. The flow depends on the gradient of the pressure alone, so the
-# pressure is the gauge pressure, zero at the outlet: an offset as large as
-# the atmospheric pressure would cost the small pressure drop its digits.
+# The flow and the half-cell share the density and the viscosity of the
+# electrolyte, the inlet velocity and the outlet pressure as parameters. The
+# inlet velocity is about that of the lowest flow rate of the experiments of
+# {footcite}`MunozPerales2022`, whose electrode is as thick as this one. The
+# flow depends only on the gradient of the pressure, so we take the gauge
+# pressure, zero at the outlet. An offset as large as the atmospheric
+# pressure would cost the small pressure drop its digits.
 
 # +
 viscosity = symbolic.Parameter(
@@ -168,7 +184,7 @@ density = symbolic.Parameter(
 inlet_velocity = symbolic.Parameter(
     "flow.inlet_velocity",
     domain,
-    default=1e-7 * syu.m / syu.second,
+    default=1e-3 * syu.m / syu.second,
     unit=syu.m / syu.second,
     doc="Superficial velocity at the inlet",
 )
@@ -181,10 +197,10 @@ outlet_pressure = symbolic.Parameter(
 )
 # -
 
-# The pressure drop $\mu v_{\text{in}} H / K$ of the uniform flow through the
-# electrode is the scale of the pressure.
+# We scale the pressure by the pressure drop $\mu v_{\text{in}} H / K$ of the
+# uniform flow through the electrode.
 # {py:func}`value_at_defaults <sumfem.symbolic.value_at_defaults>` evaluates
-# it, an expression of parameters, at their defaults:
+# this expression of parameters at their defaults:
 
 # +
 pressure_drop = symbolic.value_at_defaults(
@@ -194,8 +210,8 @@ p = symbolic.Field("p", domain, ("Lagrange", 1), unit=syu.pascal, scale=pressure
 # -
 
 # {py:class}`Darcy <sumfem.models.Darcy>` is the flow of {eq}`darcy`, and a
-# {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>` its inflow. Its system
-# is checked for units and solved in dimensionless form, see
+# {py:class}`BoundaryFlux <sumfem.models.BoundaryFlux>` gives its inflow. We
+# check the system for units and solve it in dimensionless form, see
 # {ref}`units-scaling`:
 
 darcy = Darcy("darcy", p, electrode.permeability(), viscosity)
@@ -227,10 +243,18 @@ reservoir = {
 # -
 
 # The half-cell is the negative one of {doc}`vanadium_half_cell_1d`, with its
-# couple. The superficial velocity of the flow carries the ions and drives the mass
-# transfer to the fibres, which a velocity switches on. The flow carries the
-# ions out at the `outlet`, the membrane passes the current as protons with
-# `proton_flux`, and the reservoir concentrations hold at the inlet:
+# couple. Its `velocity` is the superficial velocity of the flow, which
+# carries the ions and drives the mass transfer to the fibres. The ions leave
+# with the flow at the `outlet`, and the membrane passes the current as
+# protons with `proton_flux`.
+#
+# The concentrations are piecewise constants, see
+# {ref}`vanadium-2d-piecewise-constants` for why. A
+# {py:class}`~sumfem.electrochemistry.FiniteVolumeHalfCell` transports each ion
+# by the upwind finite volume scheme of
+# {py:class}`~sumfem.electrochemistry.FiniteVolumeNernstPlanck`. The flow brings
+# the reservoir's concentrations in at the `inlet`, through integrals over the
+# inlet facets:
 
 # +
 couple = RedoxCouple(
@@ -240,7 +264,7 @@ couple = RedoxCouple(
     formal_potential=-0.36 * syu.volt,
     oxidation_on_discharge=True,
 )
-cell = RedoxHalfCell(
+cell = FiniteVolumeHalfCell(
     domain,
     ions,
     reservoir,
@@ -248,20 +272,20 @@ cell = RedoxHalfCell(
     electrode,
     velocity=darcy.superficial_velocity,
     outlet=("Outlet",),
+    inlet=("Inlet",),
     proton_flux=True,
     density=density,
     viscosity=viscosity,
 )
-inlet = cell.inlet_conditions("Inlet")
 # -
 
-# The flow and the half-cell are discretized together, so they share their
-# parameters, with the quadrature degree of the nonlinear kinetics bounded as
-# in {doc}`vanadium_half_cell_1d`. A {py:class}`Solver <sumfem.solvers.Solver>`
-# solves the flow:
+# We discretize the flow and the half-cell together, so that they share
+# their parameters. The quadrature degree of the nonlinear kinetics is
+# bounded as in {doc}`vanadium_half_cell_1d`. A
+# {py:class}`Solver <sumfem.solvers.Solver>` solves the flow:
 
 disc = discrete.discretize(
-    [flow_system, outlet, cell.model, *inlet],
+    [flow_system, outlet, cell.model],
     discrete.DomainMaps({domain: marked}),
     max_quadrature_degree=4,
 )
@@ -269,8 +293,9 @@ solvers.Solver(disc[flow_system], [outlet]).solve()
 
 # With a uniform permeability, the flow is uniform, and the pressure falls
 # linearly from the inlet to the outlet by $\mu v_{\text{in}} H / K$. Linear
-# elements hold it exactly, so the pressure drop and the outflow, the flux of
-# the superficial velocity through the outlet, match it to round-off:
+# elements hold this pressure exactly. The pressure drop and the outflow, the
+# flux of the superficial velocity through the outlet, therefore match their
+# exact values to round-off:
 
 # +
 n = ufl.FacetNormal(domain)
@@ -289,14 +314,15 @@ assert np.isclose(outflow, v_in * width, rtol=1e-8)
 #
 # The flow past the fibres has the [Reynolds
 # number](https://dimless.org/docs/numbers/reynolds/) $\rho |\mathbf{u}| d /
-# \mu$ of the fibre diameter $d$, which the kinetics compute, and sets the
-# [Sherwood number](https://dimless.org/docs/numbers/sherwood/) $k_m d / D$
-# of the mass transfer by the correlation of
-# {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`.
-# Along the electrode, the [mass Péclet
+# \mu$ of the fibre diameter $d$, which the kinetics compute. This Reynolds
+# number sets the [Sherwood number](https://dimless.org/docs/numbers/sherwood/)
+# $k_m d / D$ of the mass transfer by the correlation of
+# {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`. Along the
+# electrode, the [mass Péclet
 # number](https://dimless.org/docs/numbers/mass-peclet/) $v_{\text{in}} H / D$
-# of V²⁺ compares the transport by the flow with diffusion. Their means over
-# the electrode:
+# of V²⁺ compares the transport by the flow with diffusion. We print the
+# means of the Reynolds and Sherwood numbers over the electrode, and the
+# Péclet number:
 
 # +
 reaction = cell.reaction
@@ -315,21 +341,186 @@ assert reynolds < 1 and peclet > 1
 # The flow is creeping, so Darcy's law holds, yet it carries the ions along
 # the electrode faster than they diffuse.
 #
+# (vanadium-2d-piecewise-constants)=
+# ## Continuous concentrations stay positive in a uniform flow
+#
+# Near the end of a charge, the electrolyte holds little V³⁺, and the
+# reaction uses up much of it along the electrode. Continuous concentrations
+# overshoot and undershoot where such a depletion is steeper than the mesh
+# resolves. The mesh Péclet number of a cell $K$ of diameter $h_K$ compares
+# the transport by the flow across the cell with diffusion:
+#
+# $$
+# \begin{aligned}
+#   \mathrm{Pe}_K &= \frac{|\mathbf{u}| h_K}{2 D}.
+# \end{aligned}
+# $$ (mesh-peclet)
+#
+# For steady advection and diffusion in one dimension, continuous linear
+# elements are free of oscillations only where $\mathrm{Pe}_K \le 1$
+# {footcite}`BrooksHughes1982`. We evaluate the largest mesh Péclet number of
+# the cells:
+
+# +
+cell_space = dolfinx.fem.functionspace(rectangle, ("DG", 0))
+mesh_peclet = dolfinx.fem.Function(cell_space)
+speed = ufl.sqrt(ufl.dot(darcy.superficial_velocity, darcy.superficial_velocity))
+mesh_peclet.interpolate(
+    dolfinx.fem.Expression(
+        disc[speed * ufl.CellDiameter(domain) / (2 * d_V2)],
+        cell_space.element.interpolation_points,
+    )
+)
+_, largest_peclet = function_range(mesh_peclet)
+print(f"Largest mesh Peclet number of V2+: {largest_peclet:.3g}")
+assert largest_peclet > 1
+# -
+
+# The mesh Péclet number far exceeds one, so we test whether continuous
+# concentrations fail here. The helper `charge_near_end` starts a half-cell
+# uniform at the state of a reservoir near full charge, which the inlet also
+# brings. It charges the half-cell at the current density of the schedule
+# below. The potentials start at rest, so the current rises over the first
+# steps. After each step, the helper records the smallest V³⁺
+# concentration:
+
+# +
+current_density = 60.0
+end_of_charge = 0.95
+vanadium = reservoir["V2"] + reservoir["V3"]
+near_end = {
+    **reservoir,
+    "V2": end_of_charge * vanadium,
+    "V3": (1 - end_of_charge) * vanadium,
+}
+
+
+def charge_near_end(
+    cls: type[HalfCell], steps: int, dt: float, ramp: int, **options
+) -> list[tuple[float, float]]:
+    """Charge a half-cell from the uniform state of a reservoir near full charge.
+
+    Args:
+        cls: The class of the half-cell.
+        steps: The number of time steps.
+        dt: The time step, in seconds.
+        ramp: The number of steps over which the current rises.
+        options: More arguments of the half-cell.
+
+    Returns:
+        The time and the smallest V3+ concentration, in mol/m^3, after each
+        step.
+    """
+    charged = cls(
+        domain,
+        ions,
+        near_end,
+        couple,
+        electrode,
+        velocity=darcy.superficial_velocity,
+        outlet=("Outlet",),
+        proton_flux=True,
+        density=density,
+        viscosity=viscosity,
+        **options,
+    )
+    conditions = charged.inlet_conditions("Inlet") if cls is RedoxHalfCell else []
+    charged_disc = discrete.discretize(
+        [flow_system, outlet, charged.model, *conditions],
+        discrete.DomainMaps({domain: marked}),
+        max_quadrature_degree=4,
+    )
+    solvers.Solver(charged_disc[flow_system], [outlet]).solve()
+    charged.initialize(charged_disc)
+    v3 = charged_disc.function(charged.concentrations["V3"])
+    simulation = solvers.Simulation(
+        charged_disc,
+        charged.model,
+        conditions,
+        clock=symbolic.Clock(domain, dt=dt),
+        scheme=solvers.BDF(1),
+        petsc_options={"snes_linesearch_type": "bt", "snes_max_it": 100},
+        factorize_equations=True,
+        time_scale=dt,
+    )
+    smallest: list[tuple[float, float]] = []
+    for step in range(steps):
+        fraction = min(1.0, (step + 1) / ramp)
+        charged_disc.set({charged.current: -fraction * current_density})
+        simulation.run(
+            num_steps=1,
+            callback=lambda t, _: smallest.append((t, function_range(v3)[0])),
+        )
+    return smallest
+
+
+# -
+
+# We charge a continuous and a piecewise constant half-cell for longer than
+# the flow takes to cross the electrode:
+
+# +
+crossing = float(disc.value(electrode.porosity)) * height / v_in
+smallest = {
+    "continuous": charge_near_end(RedoxHalfCell, steps=40, dt=0.5, ramp=10),
+    "piecewise constant": charge_near_end(
+        FiniteVolumeHalfCell, steps=40, dt=0.5, ramp=10, inlet=("Inlet",)
+    ),
+}
+lowest = {label: min(c for _, c in values) for label, values in smallest.items()}
+for label, value in lowest.items():
+    print(f"Smallest V3+ of the {label} half-cell: {value:.4g} mol/m3")
+difference = max(abs(a - b) for (_, a), (_, b) in zip(*smallest.values(), strict=True))
+print(f"Largest difference of the smallest V3+: {difference:.3g} mol/m3")
+assert smallest["continuous"][-1][0] > 2 * crossing
+assert min(lowest.values()) > 0
+assert difference < 0.01 * float(near_end["V3"] / concentration)
+# -
+
+# Both half-cells keep V³⁺ positive, and their smallest concentrations
+# agree throughout the charge:
+
+fig, ax = plt.subplots()
+for label, values in smallest.items():
+    times, lows = zip(*values, strict=True)
+    ax.plot(times, lows, label=label)
+ax.set_xlabel("Time (s)")
+ax.set_ylabel("Smallest V3+ (mol/m3)")
+ax.legend()
+plt.show()
+
+# The flow through this electrode is uniform, so the depletion spreads
+# smoothly along it, and the mesh resolves it. In the flow-through electrode
+# of {doc}`vanadium_half_cell_3d`, the flow from a channel enters the
+# electrode beside electrolyte that barely moves. There, continuous
+# concentrations become negative, so we use piecewise constants in both
+# demos.
+#
+# No linear scheme of higher order keeps the concentrations within their
+# bounds. Godunov's theorem {footcite}`Godunov1959` states that a linear
+# scheme for advection that creates no new extrema is at most first-order
+# accurate. We therefore accept first order, and use the piecewise constant
+# concentrations of
+# {py:class}`~sumfem.electrochemistry.FiniteVolumeHalfCell`:
+#
+# - The upwind flux of the drift creates no new extrema.
+# - Each ion is conserved in every cell.
+# - The concentrations converge at first order.
+#
 # ## Charge, rest and discharge
 #
-# The schedule of {doc}`vanadium_half_cell_1d`, run by a
-# {py:class}`Simulation <sumfem.solvers.Simulation>` in parts, one for each
-# current and step size. The simulation's model is the half-cell alone: the
-# flow does not depend on the electrochemistry and its inputs are fixed, so
-# every step takes the pressure solved above as known, and the velocity from
-# it, without solving the flow again. The initial state is at rest, and the
+# The half-cell follows the schedule of {doc}`vanadium_half_cell_1d`. A
+# {py:class}`Simulation <sumfem.solvers.Simulation>` runs it in parts, one
+# for each current and step size. Since we solved the flow once, the
+# simulation's model is the half-cell alone, and every step takes the
+# velocity from the pressure solved above. The half-cell starts at rest, and the
 # reference time of the time derivatives is the largest step:
 
 # +
 schedule = (
-    ("charge", 0.5, ((20, 0.1), (10, 1.0), (10, 10.0))),
+    ("charge", current_density, ((20, 0.1), (10, 1.0), (10, 10.0))),
     ("rest", 0.0, ((5, 0.1), (5, 1.0), (10, 10.0))),
-    ("discharge", 0.5, ((20, 0.1), (10, 1.0), (10, 10.0))),
+    ("discharge", current_density, ((20, 0.1), (10, 1.0), (10, 10.0))),
 )
 sign = {"charge": -1.0, "rest": 0.0, "discharge": 1.0}
 largest_step = max(dt for *_, steps in schedule for _, dt in steps)
@@ -338,7 +529,7 @@ clock = symbolic.Clock(domain, dt=schedule[0][2][0][1])
 simulation = solvers.Simulation(
     disc,
     cell.model,
-    inlet,
+    [],
     clock=clock,
     scheme=solvers.BDF(1),
     petsc_options={"snes_linesearch_type": "bt", "snes_max_it": 100},
@@ -349,8 +540,8 @@ simulation = solvers.Simulation(
 # -
 
 # After every step, a callback records the time, the mode, the voltage and
-# the state of charge. At the end of the charge, the local state of charge,
-# the share of V²⁺ in the vanadium at each point, is kept for a plot:
+# the state of charge. At the end of the charge, we keep the local state of
+# charge, the share of V²⁺ in the vanadium at each point, for a plot:
 
 # +
 local = cell.local_state_of_charge()
@@ -377,28 +568,28 @@ voltage = np.array([r[2] for r in records])
 charge = np.array([r[3] for r in records])
 # -
 
-# Charging raises the state of charge and discharging lowers it. The flow
-# now renews the electrolyte, so at rest it carries the charged electrolyte
-# out and brings the reservoir's in: the state of charge falls back towards
-# that of the reservoir. Sulfate, which follows from electroneutrality, stays
-# positive, see
+# Charging raises the state of charge until the flow carries the charged
+# electrolyte out as fast as the current charges it. Discharging lowers the
+# state of charge in the same way. At rest, the flow brings the reservoir's
+# electrolyte back in, and the state of charge returns to that of the
+# reservoir. The voltage is lower on charge than on discharge. Sulfate, which
+# follows from electroneutrality, stays positive, see
 # {py:meth}`minimum_balanced_concentration
-# <sumfem.electrochemistry.RedoxHalfCell.minimum_balanced_concentration>`:
+# <sumfem.electrochemistry.HalfCell.minimum_balanced_concentration>`:
 
 # +
-steps = {mode: np.diff(charge[modes == mode]) for mode in ("charge", "discharge")}
-rest = charge[modes == "rest"]
-print(f"State of charge after charge: {charge[modes == 'charge'][-1]:.6f}")
-print(f"State of charge after rest: {rest[-1]:.6f}")
-print(f"State of charge at the end: {charge[-1]:.6f}")
-assert np.all(steps["charge"] > 0) and np.all(steps["discharge"] < 0)
-assert np.all(np.diff(rest) < 0)
+reservoir_charge = float(reservoir["V2"] / vanadium)
+ends = {mode: charge[modes == mode][-1] for mode in ("charge", "rest", "discharge")}
+for mode, value in ends.items():
+    print(f"State of charge after {mode}: {value:.6f}")
+assert ends["charge"] > reservoir_charge > ends["discharge"]
+assert np.isclose(ends["rest"], reservoir_charge, rtol=1e-6)
 assert voltage[modes == "charge"].mean() < voltage[modes == "discharge"].mean()
 assert np.isfinite(voltage).all()
 assert cell.minimum_balanced_concentration(disc) > 0
 # -
 
-# The voltage and the state of charge through the schedule:
+# We plot the voltage and the state of charge through the schedule:
 
 fig, (top, bottom) = plt.subplots(2, 1, sharex=True)
 for mode in ("charge", "rest", "discharge"):
@@ -410,9 +601,10 @@ bottom.set_xlabel("Time (s)")
 top.legend()
 plt.show()
 
-# The local state of charge at the end of the charge, gathered from all
-# processes with {py:func}`gather_grid <sumfem.plotting.gather_grid>`. The
-# electrode is drawn in millimetres, widened to show its width:
+# We plot the local state of charge at the end of the charge, one value in
+# each cell, gathered from all processes with
+# {py:func}`gather_grid <sumfem.plotting.gather_grid>`. We draw the electrode
+# in millimetres, widened to show its width:
 
 grid = gather_grid(charged)
 if MPI.COMM_WORLD.rank == 0:
