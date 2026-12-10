@@ -47,12 +47,28 @@ class Region:
         r"""Correction factor :math:`f` of the diffusivities, :math:`\varepsilon^b`.
 
         Bruggeman's correction, one in free electrolyte, with porosity one.
+        A measured tortuosity :math:`\tau` gives the factor of the pores
+        instead as
+
+        .. math::
+           :label: region-tortuosity-factor
+
+           f = \frac{\varepsilon}{\tau}.
+
+        For a uniform porosity, the exponent
+
+        .. math::
+           :label: region-tortuosity-exponent
+
+           b = \frac{\ln(\varepsilon / \tau)}{\ln \varepsilon}
+
+        makes :math:`\varepsilon^b` equal to :eq:`region-tortuosity-factor`.
         """
         return bruggeman(1.0, self.porosity, self.bruggeman_exponent)
 
 
 class PorousElectrode:
-    """A porous electrode of carbon fibers, filled with electrolyte.
+    r"""A porous electrode of carbon fibers, filled with electrolyte.
 
     Each property is an expression, used as given, e.g. a field of another
     model such as the porosity of a compressed felt or a conductivity of the
@@ -73,6 +89,9 @@ class PorousElectrode:
         fiber_diameter: The fiber diameter, in m.
         kozeny_carman_constant: The Kozeny-Carman constant.
         pore_length: The characteristic pore length of Ergun's drag, in m.
+        bruggeman_exponent: Exponent :math:`b` of the Bruggeman correction
+            :math:`\varepsilon^b` of transport in the pores, see
+            :attr:`Region.transport`.
     """
 
     _markers: tuple[str, ...]
@@ -96,6 +115,9 @@ class PorousElectrode:
     _pore_length: ufl.core.expr.Expr
     """Characteristic pore length of Ergun's drag."""
 
+    _bruggeman_exponent: float
+    """Exponent of the Bruggeman correction of transport in the pores."""
+
     def __init__(
         self,
         name: str,
@@ -107,8 +129,10 @@ class PorousElectrode:
         fiber_diameter: ExpressionOrDefault = None,
         kozeny_carman_constant: ExpressionOrDefault = None,
         pore_length: ExpressionOrDefault = None,
+        bruggeman_exponent: float = Region.bruggeman_exponent,
     ):
         self._markers = tuple(markers)
+        self._bruggeman_exponent = bruggeman_exponent
         self._porosity = expression_or_parameter(
             f"{name}.porosity", porosity, domain, doc="Porosity"
         )
@@ -155,7 +179,7 @@ class PorousElectrode:
     @property
     def region(self) -> Region:
         """The electrolyte-filled pores, as a region."""
-        return Region(self._markers, self._porosity)
+        return Region(self._markers, self._porosity, self._bruggeman_exponent)
 
     @property
     def porosity(self) -> ufl.core.expr.Expr:
