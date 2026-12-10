@@ -146,9 +146,11 @@ from sumfem.electrochemistry import Ion, PorousElectrode, RedoxCouple, RedoxHalf
 
 # ## The electrode
 #
-# Across the electrode, from the current collector at $x = 0$ to the
-# membrane at $x = W$, the cell is an interval. Its ends are located with a
-# tolerance relative to the width, see {ref}`units-length-scale`:
+# The computational domain is an interval extending across the
+# porous electrode from the current collector at $x = 0$ to the
+# electrolyte-reservoir boundary at $x = W$. We locate the two
+# boundaries using a tolerance relative to the electrode width,
+# see {ref}`units-length-scale`:
 
 # +
 width, num_cells = 2.5e-3, 250
@@ -170,16 +172,17 @@ marked = discrete.MeshData.from_locators(
 domain = symbolic.Domain.from_mesh("cell", interval, length_scale=width)
 # -
 
-# The porous electrode, which fills the interval, is a carbon felt, a mat of
-# carbon fibres, with its porosity, the conductivity of its fibres, their
-# specific area and diameter, see
+# The porous electrode is a carbon felt occupying the entire
+# computational domain. Its properties include the porosity,
+# the intrinsic electronic conductivity of the carbon fibres,
+# the specific interfacial surface area, and the fibre diameter,
+# see
 # {py:class}`PorousElectrode <sumfem.electrochemistry.PorousElectrode>`.
-# The fibres of commercial carbon felts, papers and cloths share a diameter
-# of several micrometres {footcite}`Barzegari2026`; RFBniCS
-# {footcite}`Aghabarari2026` uses a diameter far below that range, kept in a
-# comment. The diameter and the
-# constants of the permeability of the pores and of the inertial drag matter
-# only with flow, and this demo has none:
+# We prescribe a fibre diameter of $8\,\mu\mathrm{m}$.
+# The specific interfacial surface area is prescribed independently
+# of the fibre diameter. Since electrolyte flow is neglected in
+# this example, the fibre diameter, the Kozeny-Carman constant,
+# and the characteristic pore length do not affect the solution:
 
 electrode = PorousElectrode(
     "electrode",
@@ -187,31 +190,36 @@ electrode = PorousElectrode(
     porosity=0.94,
     conductivity=3402.1 * syu.siemens / syu.m,
     specific_area=2.3e4 / syu.m,
-    fiber_diameter=8.0 * syu.micrometer,  # RFBniCS: 0.5 micrometre
+    fiber_diameter=8.0 * syu.micrometer, 
     kozeny_carman_constant=5.55,
     pore_length=100.0 * syu.micrometer,
 )
 
 
-# ## The half-cell
+# ## The electrolyte and electrochemical model
 #
-# The ions of the electrolyte are given with their charges and diffusivities,
-# in their units, which sumfem converts to SI, see {ref}`units-checking`. The
-# kinetics take the positive part of the vanadium concentrations, as they may
-# be depleted. The concentrations of the reservoir name the ions that are
-# transported, each with a field and the equations of {eq}`half-cell`.
-# Sulfate has none: electroneutrality, the last equation of {eq}`half-cell`,
-# {eq}`electroneutrality` with the charges of the ions,
+# We specify the ionic species of the electrolyte, together with
+# their charge numbers and molecular diffusivities in the bulk
+# electrolyte. sumfem converts dimensional quantities to SI units,
+# see {ref}`units-checking`. To avoid evaluating the reaction kinetics with negative
+# concentrations due to numerical undershoots, we use a smooth
+# approximation of the positive part of the vanadium concentrations.
+# The reservoir dictionary specifies the ionic species whose
+# concentrations are solved independently through the species
+# conservation equations in {eq}`half-cell`.
+# The sulfate concentration is not an independent unknown but is
+# determined from the electroneutrality constraint,
+# {eq}`electroneutrality`, which for the considered electrolyte gives
 #
 # $$
 # \begin{aligned}
 #   2 c_{\mathrm{V^{2+}}} + 3 c_{\mathrm{V^{3+}}} + c_{\mathrm{H^+}}
-#   - c_{\mathrm{HSO_4^-}} - 2 c_{\mathrm{SO_4^{2-}}} &= 0,
+#   - c_{\mathrm{HSO_4^-}} - 2 c_{\mathrm{SO_4^{2-}}} &= 0.
 # \end{aligned}
 # $$ (vanadium-electroneutrality)
 #
-# is solved for its concentration, which is then no unknown, but an
-# expression of the others:
+# Rearranging this equation gives the sulfate concentration
+# in terms of the four independently solved concentrations:
 #
 # $$
 # \begin{aligned}
@@ -221,9 +229,15 @@ electrode = PorousElectrode(
 # \end{aligned}
 # $$ (sulfate)
 #
-# It enters the conductivity and the diffusion current of the electrolyte
-# like the concentrations of the other ions. The half-cell checks that the
-# reservoir lacks exactly one ion, and that this ion is charged:
+# Although the sulfate concentration is not solved independently,
+# it contributes to the ionic conductivity and the diffusion
+# contribution to the electrolyte current density, like the
+# concentrations of the other ionic species.
+#
+# The RedoxHalfCell class requires exactly one ionic species to
+# be omitted from the reservoir dictionary and determines its
+# concentration from electroneutrality. This species must have
+# a nonzero charge number:
 
 # +
 diffusivity = syu.m**2 / syu.second
@@ -244,14 +258,23 @@ reservoir = {
 # -
 
 # (vanadium-half-cell-couple)=
-# A {py:class}`RedoxCouple <sumfem.electrochemistry.RedoxCouple>` gives the
-# reaction $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$ of
-# {eq}`half-cell-kinetics`: the ion `reduced`, V²⁺, the ion `oxidized`, V³⁺,
-# and the number of `electrons` the reaction transfers, which the charges of
-# the ions must match, with the standard rate constant $k_0$ and the formal
-# potential $E_0$ of its kinetics. Discharge oxidizes V²⁺ in this negative
-# half-cell; the positive half-cell of the battery, with the couple
-# VO²⁺/VO₂⁺, reduces its couple on discharge, which reverses the current:
+# We define the redox reaction
+# $\mathrm{V^{2+} \rightleftharpoons V^{3+} + e^-}$
+# using
+# {py:class}`RedoxCouple <sumfem.electrochemistry.RedoxCouple>`.
+# We specify the reduced species (V²⁺), the oxidized species
+# (V³⁺), and the number of electrons transferred per reaction.
+# The reaction must satisfy charge conservation.
+# The kinetic parameters are the standard rate constant $k_0$
+# and the formal potential $E_0$ in {eq}`half-cell-kinetics`.
+# The V²⁺/V³⁺ redox couple corresponds to the negative half-cell
+# of a VRFB, where oxidation occurs during discharge.
+# We therefore set `oxidation_on_discharge=True`.
+# In contrast, reduction occurs during discharge in the positive
+# half-cell of a VRFB, so `oxidation_on_discharge=False` would
+# be used for the VO²⁺/VO₂⁺ redox couple.
+# We retain the default anodic and cathodic transfer
+# coefficients, $\alpha_a = \alpha_c = 0.5$:
 
 couple = RedoxCouple(
     reduced="V2",
@@ -262,10 +285,14 @@ couple = RedoxCouple(
     oxidation_on_discharge=True,
 )
 
-# {py:class}`RedoxHalfCell <sumfem.electrochemistry.RedoxHalfCell>` sums the
-# models of {eq}`half-cell` for the couple. The other ions take no part in
-# the reaction; they carry current and keep the electrolyte neutral. The
-# concentrations of the reservoir are Dirichlet conditions at the membrane:
+# We use
+# {py:class}`RedoxHalfCell <sumfem.electrochemistry.RedoxHalfCell>`
+# to assemble the coupled electrochemical model of {eq}`half-cell`.
+# The supporting-electrolyte ions do not participate directly in
+# the Faradaic reaction, but contribute to ionic current and
+# enter the electroneutrality constraint.
+# We prescribe the reservoir concentrations as Dirichlet boundary
+# conditions at the electrolyte-reservoir boundary:
 
 cell = RedoxHalfCell(domain, ions, reservoir, couple, electrode)
 inlet = cell.inlet_conditions("Membrane")
@@ -284,11 +311,17 @@ cell.initialize(disc)
 
 # ## The charging and discharging schedule
 #
-# The cell is charged, rested and discharged, each with time steps that
-# start short, while the cell responds fast, and then grow. Each operation
-# gives its mode, the magnitude of the current density in A/m², and its time
-# steps, as pairs of a number of steps and their size in seconds. The
-# current of the cell is positive on discharge, so the mode gives its sign:
+# We simulate galvanostatic charging and discharging, separated
+# by a zero-current rest period. At the beginning of each stage,
+# we use smaller time steps to resolve rapid transient changes,
+# followed by larger time steps as the response is expected
+# to become slower.
+#
+# For each stage, we specify the operating mode, the magnitude
+# of the applied current density in A/m², and a sequence of
+# pairs defining the number of time steps and their size in
+# seconds. The applied current density is negative during charge,
+# zero during rest, and positive during discharge.
 
 # +
 schedule = (
