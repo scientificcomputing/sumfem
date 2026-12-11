@@ -3,7 +3,7 @@
 A half-cell is a porous electrode filled with an electrolyte that flows
 from a reservoir. The model conserves charge in the solid and the
 electrolyte, transports every ion, and reacts any redox couple of dissolved
-ions at the fibres by Butler-Volmer kinetics. The half-cell is negative or
+ions at the fibers by Butler-Volmer kinetics. The half-cell is negative or
 positive.
 
 - :class:`HalfCell`, an abstract class, holds the model.
@@ -109,7 +109,7 @@ class HalfCell(abc.ABC):
       :math:`\mathbf{u}` of the electrolyte;
     - :math:`i`, the interfacial current density of the couple,
       :eq:`butler-volmer-couple`, at surface concentrations limited by mass
-      transfer, :eq:`mass-transfer-balance`, with flow or a fibre distance;
+      transfer, :eq:`mass-transfer-balance`, with flow or a fiber distance;
     - :math:`\nu_k` and :math:`n`, the coefficient of the ion in the
       reaction of the couple, negative for a reactant, positive for a
       product and zero for an ion that takes no part, and the number of
@@ -194,7 +194,7 @@ class HalfCell(abc.ABC):
       :class:`~sumfem.electrochemistry.ButlerVolmer`,
       :class:`~sumfem.electrochemistry.MassTransferButlerVolmer` with mass
       transfer, or :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`
-      with a fibre distance, which adds the reaction to
+      with a fiber distance, which adds the reaction to
       :eq:`redox-half-cell`;
     - for a galvanostatic cell with collector and membrane markers,
       ``"<name>_collector_current"`` and ``"<name>_membrane_current"``: the
@@ -239,15 +239,15 @@ class HalfCell(abc.ABC):
         electrode: The porous electrode: :math:`\varepsilon`, :math:`a` and
             :math:`\sigma`.
         channels: Cell markers of free channels, open flow channels
-            without fibres. Empty for none.
+            without fibers. Empty for none.
         velocity: The superficial velocity :math:`\mathbf{u}`, or ``None``
             without flow.
-        mass_transfer: Limit the kinetics by mass transfer to the fibres,
+        mass_transfer: Limit the kinetics by mass transfer to the fibers,
             :eq:`mass-transfer-balance`, with the coefficients of the flow's
             correlation, :eq:`mass-transfer-correlation`, which needs a
             velocity. Defaults to whether there is one.
         fiber_distance: The mean distance :math:`\delta` between the
-            fibres, in m or with units. Limits the kinetics by
+            fibers, in m or with units. Limits the kinetics by
             :eq:`mass-transfer-balance` with the piston velocities,
             :eq:`piston-velocity`, instead, with or without flow.
         collector: Facet markers of the electrode's face on its current
@@ -344,7 +344,7 @@ class HalfCell(abc.ABC):
     """Cathodic transfer coefficient of the couple."""
 
     _fiber_distance: ufl.core.expr.Expr | None
-    """Mean distance between the fibres, if the piston velocities limit the
+    """Mean distance between the fibers, if the piston velocities limit the
     kinetics."""
 
     _reaction: ButlerVolmer
@@ -387,7 +387,7 @@ class HalfCell(abc.ABC):
         phi_l: Field | None = None,
         concentrations: typing.Mapping[str, Field] | None = None,
     ):
-        # Mass transfer to the fibres depends on the speed of the flow, so it
+        # Mass transfer to the fibers depends on the speed of the flow, so it
         # is on by default whenever there is one; piston velocities take the
         # place of the flow's correlation
         if mass_transfer is None:
@@ -488,13 +488,13 @@ class HalfCell(abc.ABC):
         """Create the parameters of the cell.
 
         These are the reservoir concentrations, the current density, the
-        area ratio, the kinetic parameters of the couple, the fibre distance
+        area ratio, the kinetic parameters of the couple, the fiber distance
         if one is given, and the applied voltage of a potentiostatic cell.
 
         Args:
             reservoir: The default reservoir concentration of each
                 transported ion.
-            fiber_distance: The default mean distance between the fibres, or
+            fiber_distance: The default mean distance between the fibers, or
                 ``None`` for kinetics without piston velocities, which then
                 has no such parameter.
             applied_voltage: The applied voltage, or its default, or
@@ -562,7 +562,7 @@ class HalfCell(abc.ABC):
                 fiber_distance,
                 domain,
                 unit=syu.m,
-                doc="Mean distance between the fibres",
+                doc="Mean distance between the fibers",
             )
         )
         self._applied_voltage = (
@@ -585,11 +585,11 @@ class HalfCell(abc.ABC):
         Args:
             velocity: The superficial velocity, or ``None`` without flow.
             mass_transfer: Limit the kinetics by the flow's mass-transfer
-                correlation, unless the cell has a fibre distance.
+                correlation, unless the cell has a fiber distance.
 
         Returns:
             The reaction: :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`
-            with a fibre distance, else
+            with a fiber distance, else
             :class:`~sumfem.electrochemistry.MassTransferButlerVolmer` with
             mass transfer, else :class:`~sumfem.electrochemistry.ButlerVolmer`.
         """
@@ -1054,10 +1054,7 @@ class HalfCell(abc.ABC):
         assert e.balanced is not None
         space = discretization.function_space(next(iter(self._concentrations.values())))
         balanced = dolfinx.fem.Function(space)
-        expression = discretization[e.concentration(e.balanced)]
-        balanced.interpolate(
-            dolfinx.fem.Expression(expression, space.element.interpolation_points)
-        )
+        discretization.interpolate(e.concentration(e.balanced), balanced)
         owned = space.dofmap.index_map.size_local * space.dofmap.index_map_bs
         local = balanced.x.array[:owned].min(initial=np.inf)
         return float(space.mesh.comm.allreduce(local, op=MPI.MIN))

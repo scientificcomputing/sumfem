@@ -61,7 +61,7 @@
 # the channels, $\varepsilon = 1$ and the drag vanishes: the flow is
 # Navier-Stokes flow. The velocity is given at the inlet and vanishes on the
 # walls, the current collector and the membrane. The outlet is free of
-# stress. The Forchheimer coefficient is Ergun's, an estimate for fibres,
+# stress. The Forchheimer coefficient is Ergun's, an estimate for fibers,
 # see {py:func}`ergun_coefficient <sumfem.models.ergun_coefficient>`.
 #
 # The half-cell is that of {doc}`vanadium_half_cell_2d`, with the
@@ -431,7 +431,7 @@ assert inflow > 0 and np.isclose(outflow, inflow, rtol=1e-8)
 # ## Continuous concentrations become negative at the inlet channel's opening
 #
 # We repeat the test of {ref}`vanadium-2d-piecewise-constants` on this mesh.
-# We evaluate the mesh Péclet number {eq}`mesh-peclet` at the centre of each
+# We evaluate the mesh Péclet number {eq}`mesh-peclet` at the center of each
 # cell, and take its largest value:
 
 # +

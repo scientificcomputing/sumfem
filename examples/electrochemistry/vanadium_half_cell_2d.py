@@ -24,7 +24,7 @@
 #   solution
 # - Couple the half-cell to the flow, which carries the ions in at the inlet
 #   and out at the outlet, and limits the kinetics by mass transfer to the
-#   fibres
+#   fibers
 # - Discretize the concentrations with piecewise constants, the upwind finite
 #   volume scheme, which keeps them within their bounds
 # - Compute the dimensionless numbers of the flow from the expressions of
@@ -58,7 +58,7 @@
 # pressure gradient and the Darcy drag in the volume-averaged Navier-Stokes
 # equations, whose inertia, viscous diffusion and Forchheimer drag are
 # negligible in the electrode {footcite}`Aghabarari2026` (Section II B 5). The
-# permeability follows from the porosity and the fibre diameter by the
+# permeability follows from the porosity and the fiber diameter by the
 # Kozeny-Carman relation, see
 # {py:func}`kozeny_carman <sumfem.models.kozeny_carman>`.
 #
@@ -69,7 +69,7 @@
 #   brings the concentrations of the reservoir in at the inlet, instead of
 #   the membrane, and carries the ions out at the outlet.
 # - The membrane passes the current of the cell as protons.
-# - The reaction uses the concentrations $c_s$ at the surface of the fibres.
+# - The reaction uses the concentrations $c_s$ at the surface of the fibers.
 #   Mass transfer at the rate $k_m (c - c_s)$ ties them to the
 #   concentrations $c$ in the pores. The mass-transfer coefficient $k_m$
 #   follows from the correlation of {footcite}`Krishnamurthy2011`, see
@@ -141,7 +141,7 @@ domain = symbolic.Domain.from_mesh("cell", rectangle, length_scale=width)
 # -
 
 # The porous electrode is the carbon felt of {doc}`vanadium_half_cell_1d`.
-# Its fibres, several micrometres thick {footcite}`Barzegari2026`, now
+# Its fibers, several micrometres thick {footcite}`Barzegari2026`, now
 # matter: their diameter sets the permeability and the mass transfer.
 # RFBniCS {footcite}`Aghabarari2026` uses a diameter far below that range,
 # which we keep in a comment:
@@ -224,7 +224,7 @@ outlet = symbolic.DirichletBC(p, "Outlet", outlet_pressure)
 #
 # The ions and the reservoir are those of {doc}`vanadium_half_cell_1d`, with
 # sulfate from electroneutrality. The electrolyte takes the density and the
-# viscosity of the flow, which the mass transfer to the fibres uses:
+# viscosity of the flow, which the mass transfer to the fibers uses:
 
 # +
 diffusivity = syu.m**2 / syu.second
@@ -249,7 +249,7 @@ electrolyte = Electrolyte(
 
 # The half-cell is the negative one of {doc}`vanadium_half_cell_1d`, with its
 # couple. Its `velocity` is the superficial velocity of the flow, which
-# carries the ions and drives the mass transfer to the fibres. The ions leave
+# carries the ions and drives the mass transfer to the fibers. The ions leave
 # with the flow at the `outlet`, and the membrane passes the current as
 # protons with `proton_flux`.
 #
@@ -314,9 +314,9 @@ assert np.isclose(outflow, v_in * width, rtol=1e-8)
 
 # ## Dimensionless numbers of the flow
 #
-# The flow past the fibres has the [Reynolds
+# The flow past the fibers has the [Reynolds
 # number](https://dimless.org/docs/numbers/reynolds/) $\rho |\mathbf{u}| d /
-# \mu$ of the fibre diameter $d$. This Reynolds number sets the [Sherwood
+# \mu$ of the fiber diameter $d$. This Reynolds number sets the [Sherwood
 # number](https://dimless.org/docs/numbers/sherwood/)
 # $k_m d / D$ of the mass transfer by the correlation of
 # {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`. Along the
@@ -330,11 +330,11 @@ assert np.isclose(outflow, v_in * width, rtol=1e-8)
 reaction = cell.reaction
 reynolds = disc.assemble_scalar(reaction.reynolds_number() * domain.dx()) / area
 d_V2 = float(disc.value(cell.electrolyte.diffusivity("V2")))
-d_fibre = float(disc.value(electrode.fiber_diameter))
+d_fiber = float(disc.value(electrode.fiber_diameter))
 (k_V2, _) = reaction.mass_transfer_coefficients()
-sherwood = disc.assemble_scalar(k_V2 * domain.dx()) / area * d_fibre / d_V2
+sherwood = disc.assemble_scalar(k_V2 * domain.dx()) / area * d_fiber / d_V2
 peclet = v_in * height / d_V2
-print(f"Reynolds number of the fibres: {reynolds:.3g}")
+print(f"Reynolds number of the fibers: {reynolds:.3g}")
 print(f"Sherwood number of V2+: {sherwood:.3g}")
 print(f"Mass Peclet number of V2+ along the electrode: {peclet:.3g}")
 assert reynolds < 1 and peclet > 1

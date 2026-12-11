@@ -350,7 +350,7 @@ def positive_half_cell(
 
 def test_a_positive_half_cell_produces_protons_and_consumes_water(reference):
     """VO2+ + H2O <-> VO2+ + 2 H+ + e- conserves charge only with its protons,
-    and diffusion between the fibres limits it without flow."""
+    and diffusion between the fibers limits it without flow."""
     domain = Domain("cell", "interval")
     electrode = reference.electrode(domain)
     cell = positive_half_cell(domain, electrode, fiber_distance=10 * syu.micrometer)

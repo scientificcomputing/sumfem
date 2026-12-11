@@ -43,7 +43,7 @@
 #   {eq}`volumes-hybrid-cell-balance`.
 # - $\nabla \lambda_K$: the mean gradient over $K$,
 #   {eq}`volumes-hybrid-mean-gradient` and {eq}`volumes-hybrid-cell-gradient`.
-# - $\mathbf{x}_F$ and $\mathbf{c}_K$: the centre of $F$ and the centroid of
+# - $\mathbf{x}_F$ and $\mathbf{c}_K$: the center of $F$ and the centroid of
 #   $K$, {eq}`volumes-hybrid-centroid-facets`.
 # - $\kappa_K$: the diffusivity in $K$, {eq}`volumes-hybrid-gradient-flux`.
 # - $\delta_{KF}$, $\alpha$ and $W_K$: the distance from $\mathbf{c}_K$ to
@@ -132,7 +132,7 @@ from sumfem.post_processing import norm
 #   \Sigma &:= \{ \boldsymbol\tau \in L^2(\Omega)^d : \boldsymbol\tau|_K
 #     \text{ is constant in each cell } K \}, \\
 #   V &:= \{ v : v|_K \text{ is linear in each cell } K \text{ and }
-#     v \text{ is continuous at the centre of each interior facet} \}, \\
+#     v \text{ is continuous at the center of each interior facet} \}, \\
 #   V_0 &:= \{ v \in V : v(\mathbf{x}_F) = 0
 #     \text{ for each boundary facet } F \}.
 # \end{aligned}
@@ -194,7 +194,7 @@ from sumfem.post_processing import norm
 #
 # In {eq}`volumes-hybrid-hybridized`, $\lambda_F = g(\mathbf{x}_F)$ then holds
 # on the facets of $\Gamma_D$ only, and the test functions $v$ vanish only at
-# the centres of these facets. The outward fluxes on $\Gamma_N$ and
+# the centers of these facets. The outward fluxes on $\Gamma_N$ and
 # $\Gamma_R$ enter the right-hand side of the third equation:
 #
 # $$

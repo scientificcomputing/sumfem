@@ -8,7 +8,7 @@ import dolfinx.fem
 import numpy as np
 import numpy.typing as npt
 
-__all__ = ["Evaluation", "Value", "assign"]
+__all__ = ["Evaluation", "Value", "assign", "interpolate_expression"]
 
 Value = (
     float
@@ -20,6 +20,33 @@ Value = (
 """A value for a function: a number, a constant array, another function, a
 compiled expression, or a callable of the coordinates ``x``, of shape
 ``(3, num_points)``."""
+
+
+def interpolate_expression(
+    function: dolfinx.fem.Function, expression: dolfinx.fem.Expression
+) -> None:
+    """Interpolate a compiled expression into a function on all its cells.
+
+    The expression is evaluated on the cells of the function's mesh, so its
+    coefficients may live on other meshes that its entity maps reach, e.g. a
+    parameter of the parent mesh in an expression on a submesh.
+    ``dolfinx.fem.Function.interpolate`` requires the coefficients of an
+    expression to share one mesh, see
+    https://github.com/FEniCS/dolfinx/pull/4752
+
+    Args:
+        function: The function to set.
+        expression: The expression, compiled at the interpolation points of
+            the function's element.
+    """
+    mesh = function.function_space.mesh
+    cell_map = mesh.topology.index_map(mesh.topology.dim)
+    cells = np.arange(cell_map.size_local + cell_map.num_ghosts, dtype=np.int32)
+    size = expression.value_size
+    values = expression.eval(mesh, cells).reshape(cells.size, -1, size)
+    function._cpp_object.interpolate_f(
+        np.ascontiguousarray(values.transpose(2, 0, 1).reshape(size, -1)), cells
+    )
 
 
 def assign(function: dolfinx.fem.Function, value: Value, factor: float = 1.0) -> None:
@@ -36,9 +63,9 @@ def assign(function: dolfinx.fem.Function, value: Value, factor: float = 1.0) ->
     Raises:
         ValueError: If a constant array has the wrong shape.
     """
-    if isinstance(value, dolfinx.fem.Function | dolfinx.fem.Expression) or callable(
-        value
-    ):
+    if isinstance(value, dolfinx.fem.Expression):
+        interpolate_expression(function, value)
+    elif isinstance(value, dolfinx.fem.Function) or callable(value):
         function.interpolate(value)
     else:
         array = np.asarray(value, dtype=function.x.array.dtype)
@@ -102,5 +129,5 @@ class Evaluation:
 
     def __call__(self) -> None:
         """Evaluate the expression with the current inputs into the function."""
-        self._function.interpolate(self._expression)
+        interpolate_expression(self._function, self._expression)
         self._function.x.scatter_forward()

@@ -14,6 +14,7 @@ import ufl
 from sumfem.discrete import DomainMaps, MeshData, discretize
 from sumfem.electrochemistry import (
     DarcyFlow,
+    Electrolyte,
     FlowSpec,
     FullCell,
     HalfCellSpec,
@@ -74,29 +75,42 @@ ELECTRODE = dict(
 )
 """The carbon felt of both sides, Tables 3 and 5."""
 
-NEGATIVE = HalfCellSpec(
-    ions=create_ions("V2", "V3", (2, 3), 2.4e-10),
-    reservoir={"V2": 27.0 * CONCENTRATION, "V3": 1053.0 * CONCENTRATION, **ACID},
-    couple=RedoxCouple("V2", "V3", 0.68 * 1.75e-7, -0.255, True),
-    **ELECTRODE,
-)
-"""The negative side at 5% state of charge."""
+NEGATIVE_COUPLE = RedoxCouple("V2", "V3", 0.68 * 1.75e-7, -0.255, True)
+"""The couple of the negative side."""
 
-POSITIVE = HalfCellSpec(
-    ions=create_ions("VO", "VO2", (2, 1), 3.9e-10),
-    reservoir={"VO": 1053.0 * CONCENTRATION, "VO2": 27.0 * CONCENTRATION, **ACID},
-    couple=RedoxCouple(
-        "VO",
-        "VO2",
-        0.68 * 3e-9,
-        1.004,
-        False,
-        reactants={"VO": 1, "H2O": 1},
-        products={"VO2": 1, "H": 2},
-    ),
-    **ELECTRODE,
+POSITIVE_COUPLE = RedoxCouple(
+    "VO",
+    "VO2",
+    0.68 * 3e-9,
+    1.004,
+    False,
+    reactants={"VO": 1, "H2O": 1},
+    products={"VO2": 1, "H": 2},
 )
-"""The positive side at 5% state of charge."""
+"""The couple of the positive side."""
+
+
+def create_sides(domain, temperature=298.15, density=1399.8, viscosity=6.963e-3):
+    """The sides of Shah et al.'s cell at 5% state of charge."""
+    props = dict(temperature=temperature, density=density, viscosity=viscosity)
+    ions_neg = create_ions("V2", "V3", (2, 3), 2.4e-10)
+    ions_pos = create_ions("VO", "VO2", (2, 1), 3.9e-10)
+    electrolyte_neg = Electrolyte("negative_electrolyte", domain, ions_neg, **props)
+    electrolyte_pos = Electrolyte("positive_electrolyte", domain, ions_pos, **props)
+    negative = HalfCellSpec(
+        electrolyte=electrolyte_neg,
+        reservoir={"V2": 27.0 * CONCENTRATION, "V3": 1053.0 * CONCENTRATION, **ACID},
+        couple=NEGATIVE_COUPLE,
+        **ELECTRODE,
+    )
+    positive = HalfCellSpec(
+        electrolyte=electrolyte_pos,
+        reservoir={"VO": 1053.0 * CONCENTRATION, "VO2": 27.0 * CONCENTRATION, **ACID},
+        couple=POSITIVE_COUPLE,
+        **ELECTRODE,
+    )
+    return negative, positive
+
 
 MEMBRANE = MembraneSpec(
     fixed_charge=1200.0, proton_diffusivity=1.4e-9, water_diffusivity=5.75e-10
@@ -142,7 +156,7 @@ def create_cell_mesh(comm=MPI.COMM_WORLD) -> MeshData:
 def create_full_cell():
     """The cell of Shah et al. on its domain."""
     domain = Domain("cell", "interval", length_scale=4e-3)
-    return FullCell(domain, NEGATIVE, POSITIVE, membrane=MEMBRANE), domain
+    return FullCell(domain, *create_sides(domain), membrane=MEMBRANE), domain
 
 
 def test_the_full_cell_has_consistent_units_and_shared_fields():
@@ -168,17 +182,35 @@ def test_the_full_cell_has_consistent_units_and_shared_fields():
 )
 def test_the_sides_must_share_protons_and_water(change, message):
     domain = Domain("cell", "interval")
+    negative, positive = create_sides(domain)
+    reservoir = change(positive.reservoir)
     ions = tuple(
-        i for i in POSITIVE.ions if i.name in (*change(POSITIVE.reservoir), "SO4")
+        ion
+        for ion in positive.electrolyte.ions.values()
+        if ion.name in (*reservoir, "SO4")
     )
     with pytest.raises(ValueError, match=message):
-        positive = HalfCellSpec(
-            ions=ions,
-            reservoir=change(POSITIVE.reservoir),
-            couple=POSITIVE.couple,
-            **ELECTRODE,
+        positive = dataclasses.replace(
+            positive,
+            electrolyte=Electrolyte("positive_electrolyte", domain, ions),
+            reservoir=reservoir,
         )
-        FullCell(domain, NEGATIVE, positive, membrane=MEMBRANE)
+        FullCell(domain, negative, positive, membrane=MEMBRANE)
+
+
+def test_the_electrolytes_of_the_sides_must_have_different_names():
+    domain = Domain("cell", "interval")
+    negative, positive = create_sides(domain)
+    positive = dataclasses.replace(
+        positive,
+        electrolyte=Electrolyte(
+            negative.electrolyte.name,
+            domain,
+            tuple(positive.electrolyte.ions.values()),
+        ),
+    )
+    with pytest.raises(ValueError, match="different names"):
+        FullCell(domain, negative, positive, membrane=MEMBRANE)
 
 
 def simulate(current, steps, dt=1.0):
@@ -374,7 +406,7 @@ def create_flowing_mesh(
 def create_flowing_cell(current, dt=1.0, flow=FLOW):
     """The cell of Shah et al. in 2D, with flow and tanks, from rest."""
     domain = Domain("cell", "triangle", length_scale=HEIGHT)
-    sides = [dataclasses.replace(s, **FLOWING) for s in (NEGATIVE, POSITIVE)]
+    sides = [dataclasses.replace(s, **FLOWING) for s in create_sides(domain)]
     cell = FullCell(domain, *sides, membrane=MEMBRANE_FLOW, flow=flow)
     disc = discretize(
         [cell.model, *cell.conditions()],
@@ -528,7 +560,7 @@ def test_any_flow_plugs_into_the_cell():
 def test_inputs_can_be_fields_of_other_models():
     """The inputs of the cell may be expressions of the fields of other
     models: here a temperature, the temperature of the electrolytes and the
-    membrane, which also sets the conductivity of the fibres, an Arrhenius
+    membrane, which also sets the conductivity of the fibers, an Arrhenius
     rate constant and a formal potential that changes with it, and a
     compression, which sets the porosity. The expressions hold parameters
     with units, so that the units stay consistent. Their own parameters are
@@ -548,7 +580,7 @@ def test_inputs_can_be_fields_of_other_models():
     activation = create_parameter("activation", 4e3, syu.kelvin)
     conductivity = create_parameter("conductivity", 500.0, syu.siemens / syu.m)
     sides = []
-    for side, spec in (("negative", NEGATIVE), ("positive", POSITIVE)):
+    for side, spec in zip(("negative", "positive"), create_sides(domain, T)):
         k0 = create_parameter(
             f"{side}_rate", spec.couple.rate_constant, syu.m / syu.second
         )
@@ -568,7 +600,6 @@ def test_inputs_can_be_fields_of_other_models():
                 couple=couple,
                 porosity=0.68 * (1 - 0.1 * strain),
                 conductivity=conductivity * (T / reference),
-                temperature=T,
             )
         )
     membrane = dataclasses.replace(MEMBRANE, temperature=T)

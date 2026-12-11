@@ -47,7 +47,7 @@ class FlowSetup:
             what lies between them, where the pressure lives.
         electrodes: The porous electrodes, by side, ``"negative"`` and
             ``"positive"``, with their cell markers and properties, e.g. the
-            permeability of their fibres.
+            permeability of their fibers.
         subdomains: The subdomain of each electrode, by side, e.g. for a
             velocity field of the electrode.
         viscosities: The dynamic viscosity of each side's electrolyte.
@@ -170,7 +170,7 @@ class DarcyFlow(ElectrodeFlow):
     The pressure :math:`p` lives on :attr:`FlowSetup.electrolyte`, see
     :attr:`ElectrodeFlow.pressure`. In each electrode it follows
     :class:`~sumfem.models.Darcy` flow, ``"<name>_<side>_darcy"``, with the
-    Kozeny-Carman permeability of its fibres,
+    Kozeny-Carman permeability of its fibers,
     :meth:`PorousElectrode.permeability`, and the viscosity of its
     electrolyte.
 

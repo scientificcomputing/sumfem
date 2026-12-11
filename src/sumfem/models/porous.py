@@ -46,8 +46,8 @@ def kozeny_carman(
     """Kozeny-Carman permeability ``d^2 eps^3 / (K (1 - eps)^2)`` of a fibrous medium.
 
     An estimate of the permeability of a fibrous porous electrode, such as a
-    carbon felt, from the diameter of its fibres, with an empirical constant
-    ``K``. The carbon fibres of commercial cloths, papers and felts have
+    carbon felt, from the diameter of its fibers, with an empirical constant
+    ``K``. The carbon fibers of commercial cloths, papers and felts have
     diameters of 7 to 9 micrometres, see `Barzegari et al., 2026
     <https://doi.org/10.26434/chemrxiv.10001658/v1>`_. The estimate is of
     limited use for complex media, whose permeability is best fitted to
@@ -93,7 +93,7 @@ def ergun_coefficient(
     <https://doi.org/10.1021/ie50474a011>`_). For a fibrous electrode, such
     as a carbon felt, it is an estimate only: the model of `Tomadakis and
     Robertson, 2005 <https://doi.org/10.1177/0021998305046438>`_ is made for
-    random fibre structures, and fits to experiments give the coefficient of
+    random fiber structures, and fits to experiments give the coefficient of
     a given electrode, e.g. of the order of Ergun's for the 3D printed
     electrodes of `van der Heijden et al., 2023
     <https://doi.org/10.1002/admt.202300611>`_.
