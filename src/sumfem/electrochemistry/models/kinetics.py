@@ -720,7 +720,7 @@ def _balanced_surface(
 
 
 class PistonVelocityButlerVolmer(ButlerVolmer):
-    r"""Butler-Volmer kinetics limited by diffusion between the fibres.
+    r"""Butler-Volmer kinetics limited by diffusion between the fibers.
 
     The surface concentrations balance the reaction with mass transfer as in
     :eq:`mass-transfer-balance`, with the piston velocities
@@ -734,7 +734,7 @@ class PistonVelocityButlerVolmer(ButlerVolmer):
        \end{aligned}
 
     the diffusivities of the reduced and oxidized ion in free electrolyte
-    over the mean distance :math:`\delta` between the fibres, see equations
+    over the mean distance :math:`\delta` between the fibers, see equations
     23 and 24 of `Shah et al., 2008
     <https://doi.org/10.1016/j.electacta.2008.05.067>`_. Unlike
     :class:`MassTransferButlerVolmer`, the transfer does not depend on the
@@ -747,14 +747,14 @@ class PistonVelocityButlerVolmer(ButlerVolmer):
         electrolyte: See :class:`ButlerVolmer`.
         reduced: See :class:`ButlerVolmer`.
         oxidized: See :class:`ButlerVolmer`.
-        fiber_distance: Mean distance ``delta`` between the fibres.
+        fiber_distance: Mean distance ``delta`` between the fibers.
             Defaults to the parameter ``"<name>.fiber_distance"`` in m.
         transfer_floor: Regularization added to ``gamma``, in m/s.
         **kwargs: The other arguments of :class:`ButlerVolmer`.
     """
 
     _fiber_distance: ufl.core.expr.Expr
-    """Mean distance between the fibres."""
+    """Mean distance between the fibers."""
 
     _transfer_floor: ufl.core.expr.Expr
     """Regularization of the piston velocities."""
@@ -786,7 +786,7 @@ class PistonVelocityButlerVolmer(ButlerVolmer):
             fiber_distance,
             domain=domain,
             unit=syu.m,
-            doc="Mean distance between the fibres",
+            doc="Mean distance between the fibers",
         )
         self._transfer_floor = self.parameter(
             "transfer_floor",

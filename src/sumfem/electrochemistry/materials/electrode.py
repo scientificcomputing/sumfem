@@ -1,8 +1,8 @@
 """Porous electrodes, and the regions of a cell filled with electrolyte.
 
-:class:`PorousElectrode` is an electrode of carbon fibres filled with
-electrolyte: its porosity, the conductivity of its fibres, its specific
-area and the permeability of its fibres to the flow. A :class:`Region` is
+:class:`PorousElectrode` is an electrode of carbon fibers filled with
+electrolyte: its porosity, the conductivity of its fibers, its specific
+area and the permeability of its fibers to the flow. A :class:`Region` is
 a part of a cell filled with electrolyte, the pores of an electrode or a
 free channel, with the porosity that weights storage and corrects
 transport.
@@ -200,7 +200,7 @@ class PorousElectrode:
         r"""Bruggeman's conductivity of the solid.
 
         That is :math:`\sigma_\text{eff} = (1 - \varepsilon)^{3/2} \sigma`, with
-        the conductivity :math:`\sigma` of the fibres and the porosity
+        the conductivity :math:`\sigma` of the fibers and the porosity
         :math:`\varepsilon`.
         """
         return bruggeman(self._conductivity, 1.0 - self._porosity)
@@ -213,6 +213,6 @@ class PorousElectrode:
         )
 
     def forchheimer(self) -> ufl.core.expr.Expr:
-        """Ergun's inertial drag coefficient, an estimate for fibres, see
+        """Ergun's inertial drag coefficient, an estimate for fibers, see
         :func:`~sumfem.models.ergun_coefficient`."""
         return ergun_coefficient(self._porosity, self._pore_length)

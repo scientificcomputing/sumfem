@@ -46,18 +46,18 @@ class HalfCellSpec:
             protons, ``"H"``, must be one of them.
         couple: The redox couple of the side.
         porosity: The porosity of the electrode.
-        conductivity: The conductivity of the electrode's fibres, in S/m or
+        conductivity: The conductivity of the electrode's fibers, in S/m or
             with units.
         specific_area: The specific area of the electrode, in 1/m or with
             units.
-        fiber_distance: The mean distance between the fibres, in m or with
+        fiber_distance: The mean distance between the fibers, in m or with
             units, which limits the kinetics by the piston velocities, see
             :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`.
             ``None`` for kinetics without them, limited by the flow's mass
             transfer with flow.
-        fiber_diameter: The diameter of the electrode's fibres, in m or with
+        fiber_diameter: The diameter of the electrode's fibers, in m or with
             units, for the permeability with flow, and the mass transfer
-            without a fibre distance.
+            without a fiber distance.
         kozeny_carman_constant: The Kozeny-Carman constant of the
             permeability with flow, see
             :func:`~sumfem.models.kozeny_carman`.

@@ -393,7 +393,7 @@ class Domain(ufl.Mesh):
         evaluates, :class:`ufl.classes.CellVertices`: it needs no data, so
         it holds on every mesh the domain is discretized on. On an affine
         simplex, it is the centroid. On a quadrilateral or a hexahedron of
-        a degree-one geometry, it is the image of the centre of the
+        a degree-one geometry, it is the image of the center of the
         reference cell, which is the centroid only on a parallelogram or a
         parallelepiped. Only the vertices enter, not the other nodes of a
         higher-degree geometry. It is cached.

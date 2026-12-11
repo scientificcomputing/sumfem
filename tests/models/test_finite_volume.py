@@ -316,7 +316,7 @@ def test_hybrid_diffusion_is_exact_for_piecewise_linear_solutions(tdim):
     """A solution linear on each side of a jump of the diffusivity at x = 1/2,
     continuous with its flux, on a skewed mesh that fits the jump: the cell
     unknowns are its values at the centroids, and the facet unknowns its
-    values at the centres of the facets, to round-off."""
+    values at the centers of the facets, to round-off."""
     kappa_left, kappa_right = 1.0, 0.1
     domain = Domain("box", "triangle" if tdim == 2 else "tetrahedron")
     kappa = KnownCoefficient("kappa", domain, ("DG", 0))

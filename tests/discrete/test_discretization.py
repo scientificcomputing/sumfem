@@ -408,8 +408,8 @@ def test_the_jacobian_is_the_derivative_of_the_integrated_residual(square, bound
         function.x.array[:] = state + sign * eps * direction.x.array
         differences.append(assemble_residual())
     function.x.array[:] = state
-    centred = (differences[0] - differences[1]) / (2 * eps)
-    error = disc.comm.allreduce(np.sum((action - centred) ** 2))
+    centered = (differences[0] - differences[1]) / (2 * eps)
+    error = disc.comm.allreduce(np.sum((action - centered) ** 2))
     norm = disc.comm.allreduce(np.sum(action**2))
     assert np.sqrt(error / norm) < 1e-8
     if bound is None:
@@ -684,7 +684,7 @@ def create_distorted_box(box, cell):
 def test_the_centroids_are_the_means_of_the_vertices(cell, box):
     """The centroids of the domain, in pure UFL from the vertices of each
     cell, cached; on the distorted quadrilaterals and hexahedra, the image of
-    the centre of the reference cell, as the coordinates interpolated into
+    the center of the reference cell, as the coordinates interpolated into
     piecewise constants are."""
     domain = Domain("box", cell)
     assert domain.centroids is domain.centroids

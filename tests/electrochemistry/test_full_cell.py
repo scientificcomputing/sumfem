@@ -560,7 +560,7 @@ def test_any_flow_plugs_into_the_cell():
 def test_inputs_can_be_fields_of_other_models():
     """The inputs of the cell may be expressions of the fields of other
     models: here a temperature, the temperature of the electrolytes and the
-    membrane, which also sets the conductivity of the fibres, an Arrhenius
+    membrane, which also sets the conductivity of the fibers, an Arrhenius
     rate constant and a formal potential that changes with it, and a
     compression, which sets the porosity. The expressions hold parameters
     with units, so that the units stay consistent. Their own parameters are

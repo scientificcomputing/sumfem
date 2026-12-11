@@ -446,7 +446,7 @@ class HybridStabilization(Functional):
     each cell and :math:`\lambda_F` on each facet. On a simplex :math:`K`, its
     cell gradient and the remainders of its facets :math:`F` are, with the
     outward normals :math:`\mathbf{n}_{KF}`, the centroid
-    :math:`\mathbf{c}_K` and the centres :math:`\mathbf{x}_F` of the facets,
+    :math:`\mathbf{c}_K` and the centers :math:`\mathbf{x}_F` of the facets,
 
     .. math::
        :label: fv-hybrid-gradient
@@ -458,7 +458,7 @@ class HybridStabilization(Functional):
        \end{aligned}
 
     Take :math:`\lambda` of the Crouzeix-Raviart element of degree one,
-    linear in each cell, with the value :math:`\lambda_F` at the centre of
+    linear in each cell, with the value :math:`\lambda_F` at the center of
     each facet. The normals of a cell sum to zero when weighted by the
     areas of its facets, and the divergence theorem integrates the
     gradient of a linear function exactly, so :math:`\nabla_K u` is the
