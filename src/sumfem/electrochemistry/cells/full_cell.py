@@ -1,11 +1,8 @@
 """The full cell of a redox flow battery: two half-cells and a membrane.
 
-:class:`FullCell` builds a cell of two :class:`RedoxHalfCell` and a
-:class:`ProtonExchangeMembrane` between them, with a current collector on
-the outer side of each electrode, on one mesh, each unknown on the part of
-the mesh where it lives. Each side is given by a :class:`HalfCellSpec`, the
-membrane by a :class:`MembraneSpec`, and the flow of the electrolytes from
-their tanks, if any, by a :class:`FlowSpec`.
+:class:`FullCell` couples a :class:`RedoxHalfCell` on each side of a
+:class:`ProtonExchangeMembrane`. It takes a :class:`HalfCellSpec` for each
+side, a :class:`MembraneSpec` and, with flow, a :class:`FlowSpec`.
 """
 
 from __future__ import annotations
@@ -31,7 +28,7 @@ from sumfem.symbolic import (
 )
 from sumfem.symbolic.si import CONCENTRATION, DENSITY, VISCOSITY
 
-from ..materials import PorousElectrode
+from ..materials import Electrolyte, PorousElectrode
 from ..models import ElectrodeFlow, FlowSetup, ProtonExchangeMembrane
 from .half_cell import RedoxHalfCell
 from .specs import PROTONS, WATER, FlowSpec, HalfCellSpec, MembraneSpec
@@ -39,51 +36,66 @@ from .specs import PROTONS, WATER, FlowSpec, HalfCellSpec, MembraneSpec
 __all__ = ["FullCell"]
 
 SIDES = ("negative", "positive")
-"""The sides of the cell, in the order of the cell's layers."""
+"""The sides, from the negative to the positive terminal."""
 
 
 class FullCell:
-    r"""The full cell of a redox flow battery.
+    r"""The full cell of Shah et al., with collectors and membrane as volumes.
 
-    The cell of `Shah et al., 2008
-    <https://doi.org/10.1016/j.electacta.2008.05.067>`_, corrected: from
-    left to right, a current collector, the negative porous electrode, a
-    proton-exchange membrane, the positive porous electrode and a current
-    collector, each a layer of the mesh, see :meth:`mesh_data`. Each unknown
-    lives where it is defined: the potential of each side's solid on its
-    collector and electrode, the electrolyte potential, the water and, with
-    flow, the pressure on both electrodes and the membrane, and the other
-    ions of each side in its electrode.
+    The cell follows `Shah et al. (2008)
+    <https://doi.org/10.1016/j.electacta.2008.05.067>`_. It has four parts:
 
-    The cell is made of:
+    - **The half-cells.** A :class:`HalfCellSpec` gives each side: a
+      :class:`RedoxHalfCell` with its own :class:`Electrolyte`, ions and
+      couple. The electrolytes of the two sides differ in general, e.g. in
+      their redox couples. They share the electrolyte potential and, if
+      transported, the water, which extend through the membrane.
+    - **The membrane.** A :class:`ProtonExchangeMembrane`, given by a
+      :class:`MembraneSpec`, separates the sides. Its protons carry the
+      current through each face, :class:`MembraneProtonFlux`. The ion that
+      follows from electroneutrality, e.g. sulfate, therefore stays on its
+      side.
+    - **The current collectors.** Both conduct by Ohm's law,
+      :class:`~sumfem.models.Conduction`, with the same conductivity. The
+      current density of the cell is prescribed at the positive terminal,
+      and the negative terminal is grounded, see :meth:`conditions`.
+    - **The flow, if any.** A :class:`FlowSpec` gives the flow of the
+      electrolytes through the electrodes, :eq:`full-cell-flow`. The flow
+      is an :class:`~sumfem.electrochemistry.ElectrodeFlow`, such as
+      :class:`~sumfem.electrochemistry.DarcyFlow`, see :attr:`flow`. The
+      inlets and outlets connect to well-mixed tanks, see
+      :meth:`update_tanks`. The pipes between them are not part of the
+      cell.
 
-    - a :class:`RedoxHalfCell` for each side, whose collector and membrane
-      are layers of the mesh;
-    - the :class:`ProtonExchangeMembrane`, whose protons carry the current
-      through each face, :class:`MembraneProtonFlux`, so the ion that
-      follows from electroneutrality, e.g. sulfate, stays on its side. Shah
-      et al. hold the protons at the fixed charge at the faces instead,
-      which lets that ion carry part of the current through them;
-    - Ohmic conduction in the collectors, :class:`~sumfem.models.Conduction`;
-    - the current density of the cell at the positive terminal, with the
-      negative terminal grounded, see :meth:`conditions`;
-    - with flow, the flow of the electrolytes through the electrodes from
-      their inlets to their outlets, :eq:`full-cell-flow`, an
-      :class:`~sumfem.electrochemistry.ElectrodeFlow` such as
-      :class:`~sumfem.electrochemistry.DarcyFlow`, see :attr:`flow`, and
-      tanks, :meth:`update_tanks`.
+    To simulate the cell:
+
+    1. Mark the volumes and facets of the mesh, and add their unions with
+       :meth:`mesh_data`.
+    2. Create the cell on a domain with these markers.
+    3. Discretize :attr:`model` with :meth:`conditions`, and set the state
+       at rest with :meth:`initialize`.
+    4. Set the :attr:`current` and take time steps. With tanks, call
+       :meth:`update_tanks` after each step.
+
+    .. note::
+
+       The condition at the faces of the membrane differs from Shah et
+       al.'s. Shah et al. hold the protons at the fixed charge of the
+       membrane there. Their condition lets the ion that follows from
+       electroneutrality carry part of the current through the faces.
 
     Args:
         domain: The domain of the cell, with the markers of :meth:`mesh_data`.
         negative: The negative side.
         positive: The positive side.
-        membrane: The properties of the membrane. Parameters without
-            defaults by default.
-        collector_conductivity: The conductivity of the collectors: an
-            expression, used as given, e.g. one of the temperature, or the
-            default of the parameter ``"<name>.collector_conductivity"``, in
-            S/m or with units.
-        flow: The flow of the electrolytes, ``None`` for none.
+        membrane: The properties of the membrane. If omitted, only the
+            temperature has a value.
+        collector_conductivity: The conductivity of both collectors, in S/m
+            or with units: an expression, used as given, e.g. a function of
+            the temperature, or the default of the parameter
+            ``"<name>.collector_conductivity"``.
+        flow: The flow of the electrolytes, ``None`` for a cell without
+            flow.
         degree: Degree of the Lagrange elements of the unknowns.
         name: Prefix of the cell's own parameters and models.
 
@@ -131,7 +143,8 @@ class FullCell:
     """The sum of all models of the cell."""
 
     _functionals: types.MappingProxyType[str, ufl.Form]
-    """The integrals of the voltage and the tanks, created once."""
+    """The integrals of the voltage, the amounts and the tanks, created
+    once."""
 
     def __init__(
         self,
@@ -225,7 +238,7 @@ class FullCell:
 
         Args:
             side: ``"negative"`` or ``"positive"``.
-            spec: The side.
+            spec: The specification of the side.
 
         Returns:
             The electrode, on the cells of the side's electrode.
@@ -247,12 +260,12 @@ class FullCell:
     ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
         """Create the density and the viscosity of a side's electrolyte.
 
-        They are parameters of the side's electrolyte, which its half-cell
-        and the flow share.
+        Each is a parameter of the side's electrolyte, or the given
+        expression. The side's half-cell and the flow share them.
 
         Args:
             side: ``"negative"`` or ``"positive"``.
-            spec: The side.
+            spec: The specification of the side.
 
         Returns:
             The density and the viscosity.
@@ -280,7 +293,7 @@ class FullCell:
         properties: typing.Mapping[str, tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]],
         degree: int,
     ) -> None:
-        """Create the inlet velocity and the flow of the flow's specification.
+        """Create the flow of the electrolytes and its inlet velocity, if any.
 
         Args:
             electrodes: The electrodes, by side.
@@ -348,15 +361,16 @@ class FullCell:
 
         Args:
             side: ``"negative"`` or ``"positive"``.
-            spec: The side.
+            spec: The specification of the side.
             element: The element of the unknowns.
             electrode: The electrode of the side.
             density: The density of the side's electrolyte.
             viscosity: The viscosity of the side's electrolyte.
 
         Returns:
-            The half-cell, whose collector and membrane are resolved, with the
-            flow of its electrode and its outlet, if the cell has flow.
+            The half-cell, whose collector and membrane are volumes of the
+            mesh. With flow, it has the flow of its electrode and its
+            outlet.
         """
         prefix = side.capitalize()
         electrode_domain = self._subdomains[f"{prefix}Electrode"]
@@ -366,7 +380,7 @@ class FullCell:
             element,
             unit=syu.volt,
         )
-        fields = {
+        concentrations = {
             ion: Field(
                 f"{side}_c_{ion}",
                 electrode_domain,
@@ -378,11 +392,19 @@ class FullCell:
             if ion != WATER
         }
         if self._water is not None:
-            fields[WATER] = self._water
+            concentrations[WATER] = self._water
         flow = self._flow
-        return RedoxHalfCell(
+        electrolyte = Electrolyte(
+            f"{side}_electrolyte",
             electrode_domain,
             spec.ions,
+            density=density,
+            viscosity=viscosity,
+            temperature=spec.temperature,
+        )
+        return RedoxHalfCell(
+            electrode_domain,
+            electrolyte,
             spec.reservoir,
             spec.couple,
             electrode,
@@ -391,20 +413,16 @@ class FullCell:
             collector=None,
             membrane=None,
             outlet=() if flow is None else (f"{prefix}Outlet",),
-            density=density,
-            viscosity=viscosity,
-            temperature=spec.temperature,
             name=side,
             phi_s=phi_s,
             phi_l=self._phi_l,
-            fields=fields,
-            electrolyte_name=f"{side}_electrolyte",
+            concentrations=concentrations,
             potential_degree=element[1],
             concentration_degree=element[1],
         )
 
     def _create_models(self) -> list[Residual]:
-        """Create the models of the cell, listed in the class documentation.
+        """Create the models of the cell, listed in :attr:`model`.
 
         Returns:
             The models, to be summed.
@@ -424,9 +442,9 @@ class FullCell:
                     markers=(f"{side.capitalize()}Collector",),
                 )
             )
-        # On discharge the positive couple is reduced: the electrons it takes
-        # come in through the terminal, so the current of the cell leaves the
-        # solid there, and enters it on charge
+        # On discharge, the positive couple is reduced, and the electrons it
+        # takes come in through the terminal. The cell current therefore
+        # leaves the solid there. On charge, the current enters the solid there
         positive = self._half_cells["positive"]
         inflow = (
             self._current if positive.couple.oxidation_on_discharge else -self._current
@@ -488,7 +506,7 @@ class FullCell:
         Returns:
             The areas and the potential integrals of the terminals, the
             amount of each ion in each electrode, the volume of electrolyte
-            in its pores, and with flow, the area of its inlet and the
+            in its pores, and, with flow, the area of its inlet and the
             outflow of each ion, by name.
         """
         functionals: dict[str, ufl.Form] = {}
@@ -517,21 +535,27 @@ class FullCell:
 
     @staticmethod
     def mesh_data(marked: MeshData) -> MeshData:
-        """Mesh data with the unions of the layers the cell's unknowns live on.
+        """Mesh data with the unions of the volumes the cell's unknowns live on.
 
-        The cell's mesh has the cell markers of its layers,
-        ``"NegativeCollector"``, ``"NegativeElectrode"``, ``"Membrane"``,
-        ``"PositiveElectrode"`` and ``"PositiveCollector"``, and the facet
-        markers ``"NegativeTerminal"`` and ``"PositiveTerminal"``, the outer
-        faces of the collectors, ``"NegativeFace"`` and ``"PositiveFace"``,
-        the faces of the membrane, and with flow, ``"NegativeInlet"``,
-        ``"NegativeOutlet"``, ``"PositiveInlet"`` and ``"PositiveOutlet"``,
-        the ends of the electrodes. This adds ``"NegativeSolid"`` and
-        ``"PositiveSolid"``, a collector and its electrode, and
+        The cell's mesh has four groups of markers:
+
+        - ``"NegativeCollector"``, ``"NegativeElectrode"``, ``"Membrane"``,
+          ``"PositiveElectrode"`` and ``"PositiveCollector"``: the cells of
+          the volumes, in this order across the cell;
+        - ``"NegativeTerminal"`` and ``"PositiveTerminal"``: the facets of the
+          terminals, which are the outer faces of the collectors;
+        - ``"NegativeFace"`` and ``"PositiveFace"``: the facets of the faces
+          of the membrane;
+        - with flow, ``"NegativeInlet"``, ``"NegativeOutlet"``,
+          ``"PositiveInlet"`` and ``"PositiveOutlet"``: the facets of the
+          ends of the electrodes.
+
+        The mesh data adds the cell markers ``"NegativeSolid"`` and
+        ``"PositiveSolid"``, each a collector and its electrode, and
         ``"Electrolyte"``, the electrodes and the membrane.
 
         Args:
-            marked: Mesh data with the layers and the facet markers.
+            marked: Mesh data with the markers of the volumes and the facets.
 
         Returns:
             The mesh data with the cell markers ``"NegativeSolid"``,
@@ -555,14 +579,18 @@ class FullCell:
     def model(self) -> Residual:
         """The sum of all models of the cell.
 
-        These are the models of the half-cells, ``"negative_<model>"`` and
-        ``"positive_<model>"``, of the membrane, ``"<name>_membrane_<model>"``,
-        the conduction in the collectors, ``"<name>_<side>_collector"``, the
-        current at the positive terminal, ``"<name>_terminal_current"``, the
-        proton fluxes at the faces, ``"<name>_<side>_protons"``, and with
-        flow, the models of the flow, e.g. those of :class:`DarcyFlow
-        <sumfem.electrochemistry.DarcyFlow>`, and the inflow of each ion of
-        each electrode, ``"<name>_<side>_inflow_<ion>"``.
+        The sum holds these models:
+
+        - the models of the half-cells, ``"negative_<model>"`` and
+          ``"positive_<model>"``;
+        - the models of the membrane, ``"<name>_membrane_<model>"``;
+        - the conduction in the collectors, ``"<name>_<side>_collector"``;
+        - the current at the positive terminal, ``"<name>_terminal_current"``;
+        - the proton fluxes at the faces, ``"<name>_<side>_protons"``;
+        - with flow, the models of the flow, e.g. those of
+          :class:`DarcyFlow <sumfem.electrochemistry.DarcyFlow>`, and the
+          inflow of each ion of each electrode,
+          ``"<name>_<side>_inflow_<ion>"``.
         """
         return self._model
 
@@ -593,8 +621,10 @@ class FullCell:
 
     @property
     def pressure(self) -> Field | None:
-        """The pressure of the flow over the electrodes and the membrane,
-        ``None`` without flow."""
+        """The pressure of the flow, ``None`` without flow.
+
+        The pressure lives on the electrodes and the membrane.
+        """
         return None if self._flow is None else self._flow.pressure
 
     @property
@@ -603,15 +633,26 @@ class FullCell:
         return self._current
 
     def subdomain(self, marker: str) -> Subdomain:
-        """The subdomain of a cell marker of the cell, e.g. ``"Membrane"``."""
+        """The subdomain of a cell marker of the cell.
+
+        Args:
+            marker: A cell marker of :meth:`mesh_data`, e.g. ``"Membrane"``.
+
+        Returns:
+            The subdomain of the marker.
+        """
         return self._subdomains[marker]
 
     def conditions(self) -> list[DirichletBC]:
         """The Dirichlet conditions of the cell.
 
-        These are the negative terminal at zero potential, which fixes the
-        potentials, and with flow, those of the flow, e.g. the outlet
-        pressure of :class:`DarcyFlow <sumfem.electrochemistry.DarcyFlow>`.
+        Grounding the negative terminal at zero potential sets the reference
+        of the potentials. A cell with flow adds the conditions of the flow, e.g.
+        the outlet pressure of
+        :class:`DarcyFlow <sumfem.electrochemistry.DarcyFlow>`.
+
+        Returns:
+            The conditions.
         """
         conditions = [
             DirichletBC(self._half_cells["negative"].phi_s, "NegativeTerminal", 0.0)
@@ -621,19 +662,26 @@ class FullCell:
         return conditions
 
     def initialize(self, discretization: Discretization) -> None:
-        """Set a state at rest, as Shah et al. start.
+        """Set a state at rest, the state Shah et al. start from.
 
-        The concentrations start at the reservoir values of the sides, the
-        defaults of their parameters ``"<side>.c0_<ion>"``, the electrolyte
-        potential at zero, the solid of each side at the equilibrium
-        potential of its couple at those concentrations, by Nernst's
-        equation, so that no current flows, and the flow as it initializes
-        itself, see :meth:`ElectrodeFlow.initialize
-        <sumfem.electrochemistry.ElectrodeFlow.initialize>`.
+        The state has these values:
+
+        - the concentrations at the reservoir values of the sides, the
+          defaults of their parameters ``"<side>.c0_<ion>"``;
+        - the electrolyte potential at zero;
+        - the solid of each side at the equilibrium potential of its couple
+          at those concentrations, by Nernst's equation, so that no current
+          flows;
+        - the flow, which initializes itself, see
+          :meth:`ElectrodeFlow.initialize
+          <sumfem.electrochemistry.ElectrodeFlow.initialize>`.
+
+        Args:
+            discretization: The discretization of the cell.
 
         Raises:
             ValueError: If the sides start with different water
-                concentrations, which one water field cannot hold.
+                concentrations. One water field holds one value.
         """
         values: dict[str | ufl.Coefficient, float] = {self._phi_l: 0.0}
         for cell in self._half_cells.values():
@@ -654,8 +702,17 @@ class FullCell:
             self._flow.initialize(discretization)
 
     def voltage(self, discretization: Discretization) -> float:
-        """The cell voltage in V: the mean potential of the positive terminal
-        minus that of the negative terminal."""
+        """The cell voltage in V.
+
+        The voltage is the mean potential of the positive terminal minus
+        that of the negative terminal.
+
+        Args:
+            discretization: The discretization of the cell.
+
+        Returns:
+            The voltage.
+        """
         assemble = discretization.assemble_scalar
         f = self._functionals
         means = {
@@ -665,12 +722,18 @@ class FullCell:
         return means["positive"] - means["negative"]
 
     def tank_volume(self, discretization: Discretization, side: str) -> float:
-        """The volume of a side's tank, per unit of the dimensions the mesh
-        lacks, e.g. per metre of depth for a 2D cell.
+        """The volume of a side's tank.
+
+        The volume is per unit of the dimensions the mesh lacks, e.g. per
+        metre of depth for a 2D cell.
 
         Args:
             discretization: The discretization of the cell.
             side: ``"negative"`` or ``"positive"``.
+
+        Returns:
+            :attr:`FlowSpec.tank_ratio` times the volume of the pores of the
+            side's electrode.
 
         Raises:
             ValueError: For a cell without flow, or without tanks.
@@ -689,11 +752,11 @@ class FullCell:
         Args:
             discretization: The discretization of the cell.
             side: ``"negative"`` or ``"positive"``.
-            ion: The name of an ion of the side with a field. The water of
-                the membrane is in neither side's amount.
+            ion: The name of a transported ion of the side. Neither side's
+                amount includes the water in the membrane.
 
         Returns:
-            The amount in mol, that of the tank included with tanks.
+            The amount in mol, with that of the tank if the cell has tanks.
         """
         cell = self._half_cells[side]
         amount = discretization.assemble_scalar(
@@ -712,8 +775,9 @@ class FullCell:
             side: ``"negative"`` or ``"positive"``.
 
         Returns:
-            The share of the ion that charging makes: the reduced ion of a
-            couple oxidized on discharge, the oxidized ion of one reduced on
+            The amount of the ion that charging makes, as a share of both
+            ions of the couple. Charging makes the reduced ion of a couple
+            oxidized on discharge, and the oxidized ion of one reduced on
             discharge.
         """
         couple = self._half_cells[side].couple
@@ -729,8 +793,8 @@ class FullCell:
         r"""Take a step of the tanks after a time step of the cell.
 
         Each tank, of volume :math:`V`, mixes what the outlet of its
-        electrode returns, Shah et al.'s eq. 33 with the fluxes of the
-        outlet and the inlet,
+        electrode returns. Its balance is Shah et al.'s eq. 33, written with
+        the fluxes of the outlet and the inlet:
 
         .. math::
            :label: full-cell-tank
@@ -742,12 +806,17 @@ class FullCell:
                - v_\text{in} \int_\text{inlet} c_k^\text{in} \,\mathrm{d}s,
            \end{aligned}
 
-        see :eq:`full-cell-flow`. The step takes the outflow of the cell's
-        new state and the inflow of the inlet concentrations the cell took
-        its step with, so the cell and its tanks together conserve every
-        ion. The concentrations of the tanks are the reservoir parameters of
-        the half-cells, ``"<side>.c0_<ion>"``. A cell without tanks keeps
-        them.
+        where :math:`c_k` is the concentration of ion :math:`k` in the
+        electrode, :math:`c_k^\text{in}` that of the tank, :math:`\mathbf{n}`
+        the outward normal, and :math:`\mathbf{u}` and :math:`v_\text{in}`
+        the velocities of :eq:`full-cell-flow`.
+
+        The step takes the outflow from the cell's new state. It takes the
+        inflow from the inlet concentrations that the cell used in its step.
+        The cell and its tanks together therefore conserve every ion. The
+        concentrations of the tanks are the reservoir parameters of the
+        half-cells, ``"<side>.c0_<ion>"``. A cell without tanks leaves them
+        unchanged.
 
         Args:
             discretization: The discretization of the cell, after the step.

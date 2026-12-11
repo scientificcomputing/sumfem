@@ -35,7 +35,7 @@
 #
 # ## The model
 #
-# The cell has five layers, from left to right: the negative current
+# The cell has five layers, in order across the cell: the negative current
 # collector, the negative porous electrode, the membrane, the positive
 # porous electrode and the positive current collector. Each half-cell is
 # that of {doc}`vanadium_half_cell_1d`, {eq}`redox-half-cell`, for its couple:
@@ -147,9 +147,8 @@ domain = symbolic.Domain("cell", "quadrilateral", length_scale=to_si(thickness, 
 # The positive couple, $\mathrm{VO^{2+} + H_2O \rightleftharpoons VO_2^+ +
 # 2 H^+ + e^-}$, also takes up water and gives off protons when it is
 # oxidized, on charge. Its `reactants` and `products` give every species of
-# the reaction with its coefficient, the ions of the couple included, and
-# the couple checks that the reaction conserves charge. The coefficients
-# are those of the sources of the ions in each half-cell,
+# the reaction with its coefficient, the ions of the couple included. The
+# coefficients are those of the sources of the ions in each half-cell,
 # {eq}`redox-half-cell`:
 
 # +

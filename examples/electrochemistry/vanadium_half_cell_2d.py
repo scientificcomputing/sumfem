@@ -94,6 +94,7 @@ import ufl
 
 from sumfem import discrete, solvers, symbolic
 from sumfem.electrochemistry import (
+    Electrolyte,
     FiniteVolumeHalfCell,
     HalfCell,
     Ion,
@@ -222,7 +223,8 @@ outlet = symbolic.DirichletBC(p, "Outlet", outlet_pressure)
 # ## The half-cell
 #
 # The ions and the reservoir are those of {doc}`vanadium_half_cell_1d`, with
-# sulfate from electroneutrality:
+# sulfate from electroneutrality. The electrolyte takes the density and the
+# viscosity of the flow, which the mass transfer to the fibres uses:
 
 # +
 diffusivity = syu.m**2 / syu.second
@@ -240,6 +242,9 @@ reservoir = {
     "H": 1000.0 * concentration,
     "HSO4": 1000.0 * concentration,
 }
+electrolyte = Electrolyte(
+    "electrolyte", domain, ions, density=density, viscosity=viscosity
+)
 # -
 
 # The half-cell is the negative one of {doc}`vanadium_half_cell_1d`, with its
@@ -253,8 +258,7 @@ reservoir = {
 # {py:class}`~sumfem.electrochemistry.FiniteVolumeHalfCell` transports each ion
 # by the upwind finite volume scheme of
 # {py:class}`~sumfem.electrochemistry.FiniteVolumeNernstPlanck`. The flow brings
-# the reservoir's concentrations in at the `inlet`, through integrals over the
-# inlet facets:
+# the reservoir's concentrations in at the `inlet`:
 
 # +
 couple = RedoxCouple(
@@ -266,7 +270,7 @@ couple = RedoxCouple(
 )
 cell = FiniteVolumeHalfCell(
     domain,
-    ions,
+    electrolyte,
     reservoir,
     couple,
     electrode,
@@ -274,8 +278,6 @@ cell = FiniteVolumeHalfCell(
     outlet=("Outlet",),
     inlet=("Inlet",),
     proton_flux=True,
-    density=density,
-    viscosity=viscosity,
 )
 # -
 
@@ -314,8 +316,8 @@ assert np.isclose(outflow, v_in * width, rtol=1e-8)
 #
 # The flow past the fibres has the [Reynolds
 # number](https://dimless.org/docs/numbers/reynolds/) $\rho |\mathbf{u}| d /
-# \mu$ of the fibre diameter $d$, which the kinetics compute. This Reynolds
-# number sets the [Sherwood number](https://dimless.org/docs/numbers/sherwood/)
+# \mu$ of the fibre diameter $d$. This Reynolds number sets the [Sherwood
+# number](https://dimless.org/docs/numbers/sherwood/)
 # $k_m d / D$ of the mass transfer by the correlation of
 # {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`. Along the
 # electrode, the [mass Péclet
@@ -413,15 +415,13 @@ def charge_near_end(
     """
     charged = cls(
         domain,
-        ions,
+        electrolyte,
         near_end,
         couple,
         electrode,
         velocity=darcy.superficial_velocity,
         outlet=("Outlet",),
         proton_flux=True,
-        density=density,
-        viscosity=viscosity,
         **options,
     )
     conditions = charged.inlet_conditions("Inlet") if cls is RedoxHalfCell else []

@@ -18,7 +18,6 @@ positive.
 from __future__ import annotations
 
 import abc
-import dataclasses
 import functools
 import math
 import types
@@ -123,7 +122,7 @@ class HalfCell(abc.ABC):
     The charge equation of the electrolyte is not independent of the ion
     balances. The current is the charge that the ions carry,
     :math:`\mathbf{i}_l = F \sum_k z_k \mathbf{N}_k`, see
-    :eq:`electrolyte-current`. The storage drops out of the weighted sum by
+    :eq:`ion-current`. The storage drops out of the weighted sum by
     electroneutrality, and the sources of the reaction sum to its current
     :math:`a i`, as the reaction conserves charge. The balances of all ions,
     weighted by :math:`z_k F`, therefore sum to the charge equation:
@@ -225,9 +224,8 @@ class HalfCell(abc.ABC):
 
     Args:
         domain: The domain of the cell.
-        ions: The ions of the electrolyte, with their charges :math:`z_k`
-            and diffusivities :math:`D_k`, without fields: the cell creates
-            the field of every ion that has a reservoir concentration.
+        electrolyte: The electrolyte, without concentrations. Mass transfer
+            needs its density and viscosity.
         reservoir: The concentration of each transported ion in the
             reservoir, in mol/m^3 or a quantity with units, the default of
             the parameter ``"<name>.c0_<ion>"``.
@@ -252,10 +250,14 @@ class HalfCell(abc.ABC):
             fibres, in m or with units. Limits the kinetics by
             :eq:`mass-transfer-balance` with the piston velocities,
             :eq:`piston-velocity`, instead, with or without flow.
-        collector: Facet markers of the current collector, or ``None`` for
-            a cell whose collector is resolved, e.g. in a full cell.
-        membrane: Facet markers of the membrane, or ``None`` for a cell
-            whose membrane is resolved.
+        collector: Facet markers of the electrode's face on its current
+            collector, where the cell current passes through the solid, or
+            ``None`` for a collector that is a volume of the mesh, e.g. in a
+            full cell.
+        membrane: Facet markers of the electrode's face on the membrane,
+            where the cell current passes through the electrolyte, or
+            ``None`` for a membrane that is a volume of the mesh, e.g. in a
+            full cell.
         outlet: Facet markers of an outlet. Empty for none.
         proton_flux: Carry the membrane current by protons, the ion ``"H"``,
             through the membrane, the third condition of
@@ -264,14 +266,6 @@ class HalfCell(abc.ABC):
             cell, in V or with units, the default of the parameter
             ``"<name>.applied_voltage"``, or ``None`` for a galvanostatic
             cell.
-        density: Density of the electrolyte, for the mass transfer, see
-            :class:`~sumfem.electrochemistry.Electrolyte`. Pass the
-            parameter of a flow model to share it.
-        viscosity: Dynamic viscosity of the electrolyte, given like the
-            density.
-        temperature: The temperature of the electrolyte, an expression, e.g.
-            the field of a heat equation, or the default of its parameter, in
-            K, see :class:`~sumfem.electrochemistry.Electrolyte`.
         potential_degree: Degree of the Lagrange elements of the potentials.
         name: Prefix of the cell's own parameters, ``"<name>.<parameter>"``,
             and of the names of its models, ``"<name>_<model>"``. The
@@ -282,18 +276,17 @@ class HalfCell(abc.ABC):
             domain otherwise.
         phi_l: The potential :math:`\phi_l` of the electrolyte, if it exists,
             e.g. over the electrodes and the membrane of a full cell.
-        fields: Existing fields of transported ions, by name, e.g. of water
-            shared with a membrane. The others are created on the domain.
-        electrolyte_name: Prefix of the parameters of the electrolyte, see
-            :class:`~sumfem.electrochemistry.Electrolyte`.
+        concentrations: Existing concentration fields of transported ions,
+            by ion name, e.g. of water shared with a membrane. The cell
+            creates the others on the domain.
 
     Raises:
         ValueError: For mass transfer or an outlet without a velocity, a
             proton flux without membrane markers, an applied voltage
             without collector or membrane markers or with a proton flux, a
-            reservoir concentration
-            of an ion that the electrolyte does not have, a reservoir that
-            lacks not exactly one ion, an ion of the reaction without one, a
+            reservoir concentration of an ion that the electrolyte does not
+            have, an electrolyte with concentrations, a reservoir that lacks
+            not exactly one ion, an ion of the reaction without one, a
             reaction that does not conserve charge, or a balanced ion
             without charge.
     """
@@ -361,10 +354,12 @@ class HalfCell(abc.ABC):
     """The sum of all models of the cell."""
 
     _collector: tuple[str, ...] | None
-    """Facet markers of the current collector, if not resolved."""
+    """Facet markers of the electrode's face on its current collector, if
+    the collector is not a volume of the mesh."""
 
     _membrane: tuple[str, ...] | None
-    """Facet markers of the membrane, if not resolved."""
+    """Facet markers of the electrode's face on the membrane, if the
+    membrane is not a volume of the mesh."""
 
     _functionals: types.MappingProxyType[str, ufl.Form]
     """The integrals behind the cell's diagnostics, created once so that a
@@ -373,7 +368,7 @@ class HalfCell(abc.ABC):
     def __init__(
         self,
         domain: Domain,
-        ions: typing.Sequence[Ion],
+        electrolyte: Electrolyte,
         reservoir: typing.Mapping[str, float | sympy.Expr],
         couple: RedoxCouple,
         electrode: PorousElectrode,
@@ -386,15 +381,11 @@ class HalfCell(abc.ABC):
         outlet: tuple[str, ...] = (),
         proton_flux: bool = False,
         applied_voltage: ExpressionOrDefault = None,
-        density: ExpressionOrDefault = 1399.8,
-        viscosity: ExpressionOrDefault = 6.963e-3,
-        temperature: ExpressionOrDefault = 298.15,
         potential_degree: int = 1,
         name: str = "cell",
         phi_s: Field | None = None,
         phi_l: Field | None = None,
-        fields: typing.Mapping[str, Field] | None = None,
-        electrolyte_name: str = "electrolyte",
+        concentrations: typing.Mapping[str, Field] | None = None,
     ):
         # Mass transfer to the fibres depends on the speed of the flow, so it
         # is on by default whenever there is one; piston velocities take the
@@ -416,6 +407,7 @@ class HalfCell(abc.ABC):
             raise ValueError(
                 "A potentiostatic cell has no given current for the protons to carry."
             )
+        ions = tuple(electrolyte.ions.values())
         _check_reservoir(ions, reservoir, couple)
 
         self._domain = domain
@@ -432,10 +424,10 @@ class HalfCell(abc.ABC):
             regions.append(("_channels", Region(tuple(channels))))
         self._regions = tuple(regions)
 
-        self._create_fields(ions, reservoir, potential_degree, phi_s, phi_l, fields)
-        self._electrolyte = self._create_electrolyte(
-            ions, electrolyte_name, density, viscosity, temperature
+        self._create_fields(
+            ions, reservoir, potential_degree, phi_s, phi_l, concentrations
         )
+        self._electrolyte = electrolyte.with_concentrations(self._concentrations)
         self._create_parameters(reservoir, fiber_distance, applied_voltage)
         self._reaction = self._create_reaction(velocity, mass_transfer)
         self._model = ResidualSum(
@@ -450,7 +442,7 @@ class HalfCell(abc.ABC):
         potential_degree: int,
         phi_s: Field | None,
         phi_l: Field | None,
-        fields: typing.Mapping[str, Field] | None,
+        concentrations: typing.Mapping[str, Field] | None,
     ) -> None:
         """Create the unknowns of the cell.
 
@@ -467,13 +459,13 @@ class HalfCell(abc.ABC):
                 :meth:`_concentration_element` returns.
             phi_s: The potential of the solid, or ``None`` to create it.
             phi_l: The potential of the electrolyte, or ``None`` to create it.
-            fields: Existing concentration fields, by ion name, used as
-                given.
+            concentrations: Existing concentration fields, by ion name,
+                used as given.
         """
         domain = self._domain
         element = ("Lagrange", potential_degree)
         species = self._concentration_element()
-        existing = dict(fields or {})
+        existing = dict(concentrations or {})
         self._phi_s = phi_s or Field("phi_s", domain, element, unit=syu.volt)
         self._phi_l = phi_l or Field("phi_l", domain, element, unit=syu.volt)
         self._concentrations = types.MappingProxyType(
@@ -485,44 +477,6 @@ class HalfCell(abc.ABC):
                 for ion in ions
                 if ion.name in reservoir
             }
-        )
-
-    def _create_electrolyte(
-        self,
-        ions: typing.Sequence[Ion],
-        name: str,
-        density: ExpressionOrDefault,
-        viscosity: ExpressionOrDefault,
-        temperature: ExpressionOrDefault,
-    ) -> Electrolyte:
-        """Create the electrolyte, with the fields of the transported ions.
-
-        Args:
-            ions: The ions of the electrolyte. The one without a field
-                follows from electroneutrality.
-            name: Prefix of the electrolyte's parameters.
-            density: Density of the electrolyte, a value or a shared
-                expression.
-            viscosity: Dynamic viscosity of the electrolyte, a value or a
-                shared expression.
-            temperature: Temperature of the electrolyte, a value or an
-                expression.
-
-        Returns:
-            The electrolyte.
-        """
-        return Electrolyte(
-            name,
-            self._domain,
-            [
-                dataclasses.replace(
-                    ion, concentration=self._concentrations.get(ion.name)
-                )
-                for ion in ions
-            ],
-            density=density,
-            viscosity=viscosity,
-            temperature=temperature,
         )
 
     def _create_parameters(
@@ -873,7 +827,7 @@ class HalfCell(abc.ABC):
 
     @property
     def electrolyte(self) -> Electrolyte:
-        """The electrolyte."""
+        """The electrolyte with the cell's concentrations."""
         return self._electrolyte
 
     @property
@@ -1139,7 +1093,7 @@ class RedoxHalfCell(HalfCell):
 
     Args:
         domain: The domain of the cell.
-        ions: The ions of the electrolyte, see :class:`HalfCell`.
+        electrolyte: The electrolyte, see :class:`HalfCell`.
         reservoir: The reservoir concentrations, see :class:`HalfCell`.
         couple: The redox couple, see :class:`HalfCell`.
         electrode: The porous electrode, see :class:`HalfCell`.
@@ -1157,7 +1111,7 @@ class RedoxHalfCell(HalfCell):
     def __init__(
         self,
         domain: Domain,
-        ions: typing.Sequence[Ion],
+        electrolyte: Electrolyte,
         reservoir: typing.Mapping[str, float | sympy.Expr],
         couple: RedoxCouple,
         electrode: PorousElectrode,
@@ -1171,7 +1125,7 @@ class RedoxHalfCell(HalfCell):
                 f"got {concentration_degree}."
             )
         self._concentration_degree = concentration_degree
-        super().__init__(domain, ions, reservoir, couple, electrode, **options)
+        super().__init__(domain, electrolyte, reservoir, couple, electrode, **options)
 
     def _concentration_element(self) -> ElementSpec:
         """Return the Lagrange element of the concentration degree.
@@ -1260,7 +1214,7 @@ class FiniteVolumeHalfCell(HalfCell):
 
     Args:
         domain: The domain of the cell, of simplices.
-        ions: The ions of the electrolyte, see :class:`HalfCell`.
+        electrolyte: The electrolyte, see :class:`HalfCell`.
         reservoir: The reservoir concentrations, see :class:`HalfCell`.
         couple: The redox couple, see :class:`HalfCell`.
         electrode: The porous electrode, see :class:`HalfCell`.
@@ -1287,7 +1241,7 @@ class FiniteVolumeHalfCell(HalfCell):
     def __init__(
         self,
         domain: Domain,
-        ions: typing.Sequence[Ion],
+        electrolyte: Electrolyte,
         reservoir: typing.Mapping[str, float | sympy.Expr],
         couple: RedoxCouple,
         electrode: PorousElectrode,
@@ -1306,7 +1260,7 @@ class FiniteVolumeHalfCell(HalfCell):
         self._inlet_markers = inlet
         self._walls = walls
         self._outlet = tuple(options.get("outlet", ()))
-        super().__init__(domain, ions, reservoir, couple, electrode, **options)
+        super().__init__(domain, electrolyte, reservoir, couple, electrode, **options)
 
     def _concentration_element(self) -> ElementSpec:
         """Return the element of piecewise constants.
@@ -1458,7 +1412,7 @@ class DiscontinuousHalfCell(HalfCell):
 
     Args:
         domain: The domain of the cell.
-        ions: The ions of the electrolyte, see :class:`HalfCell`.
+        electrolyte: The electrolyte, see :class:`HalfCell`.
         reservoir: The reservoir concentrations, see :class:`HalfCell`.
         couple: The redox couple, see :class:`HalfCell`.
         electrode: The porous electrode, see :class:`HalfCell`.
@@ -1486,7 +1440,7 @@ class DiscontinuousHalfCell(HalfCell):
     def __init__(
         self,
         domain: Domain,
-        ions: typing.Sequence[Ion],
+        electrolyte: Electrolyte,
         reservoir: typing.Mapping[str, float | sympy.Expr],
         couple: RedoxCouple,
         electrode: PorousElectrode,
@@ -1507,7 +1461,7 @@ class DiscontinuousHalfCell(HalfCell):
         self._concentration_degree = concentration_degree
         self._inlet_markers = inlet
         self._penalty_default = penalty
-        super().__init__(domain, ions, reservoir, couple, electrode, **options)
+        super().__init__(domain, electrolyte, reservoir, couple, electrode, **options)
 
     def _concentration_element(self) -> ElementSpec:
         """Return the discontinuous element of the concentration degree.

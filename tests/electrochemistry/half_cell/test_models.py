@@ -13,6 +13,7 @@ import sympy.physics.units as syu
 from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
     DiscontinuousHalfCell,
+    Electrolyte,
     FiniteVolumeHalfCell,
     HalfCell,
     Ion,
@@ -155,7 +156,34 @@ def test_half_cell_errors(reference):
     with pytest.raises(TypeError, match="abstract"):
         HalfCell(
             domain,
-            reference.IONS,
+            Electrolyte("electrolyte", domain, reference.IONS),
+            reference.RESERVOIR,
+            reference.COUPLE,
+            reference.electrode(domain),
+        )
+
+
+def test_the_cell_binds_its_concentrations_to_a_copy_of_the_electrolyte(reference):
+    """Two cells may share one electrolyte, and with it its parameters."""
+    domain = Domain("cell", "interval")
+    electrolyte = Electrolyte("electrolyte", domain, reference.IONS)
+    first, second = (
+        RedoxHalfCell(
+            domain,
+            electrolyte,
+            reference.RESERVOIR,
+            reference.COUPLE,
+            reference.electrode(domain),
+        )
+        for _ in range(2)
+    )
+    assert first.electrolyte is not electrolyte
+    assert first.electrolyte.T is electrolyte.T is second.electrolyte.T
+    assert first.electrolyte.concentration("V2") is first.concentrations["V2"]
+    with pytest.raises(ValueError, match="already"):
+        RedoxHalfCell(
+            domain,
+            first.electrolyte,
             reference.RESERVOIR,
             reference.COUPLE,
             reference.electrode(domain),
@@ -218,7 +246,7 @@ def test_the_reservoir_names_ions_of_the_electrolyte(reference):
     with pytest.raises(ValueError, match="no ions"):
         RedoxHalfCell(
             domain,
-            reference.IONS,
+            Electrolyte("electrolyte", domain, reference.IONS),
             {**reference.RESERVOIR, "Cl": 1.0},
             reference.COUPLE,
             reference.electrode(domain),
@@ -268,7 +296,7 @@ def test_the_reservoir_lacks_exactly_one_ion(reference, missing):
     with pytest.raises(ValueError, match="all ions but one"):
         RedoxHalfCell(
             domain,
-            reference.IONS,
+            Electrolyte("electrolyte", domain, reference.IONS),
             reservoir,
             reference.COUPLE,
             reference.electrode(domain),
@@ -310,10 +338,13 @@ POSITIVE_COUPLE = RedoxCouple(
 """VO2+ + H2O <-> VO2+ + 2 H+ + e- of Shah et al., reduced on discharge."""
 
 
-def positive_half_cell(domain, electrode, couple=POSITIVE_COUPLE, **kwargs):
+def positive_half_cell(
+    domain, electrode, couple=POSITIVE_COUPLE, electrolyte_name="electrolyte", **kwargs
+):
     """The positive half-cell of Shah et al."""
+    electrolyte = Electrolyte(electrolyte_name, domain, POSITIVE_IONS)
     return RedoxHalfCell(
-        domain, POSITIVE_IONS, POSITIVE_RESERVOIR, couple, electrode, **kwargs
+        domain, electrolyte, POSITIVE_RESERVOIR, couple, electrode, **kwargs
     )
 
 
@@ -335,7 +366,11 @@ def test_a_positive_half_cell_produces_protons_and_consumes_water(reference):
         # An electrolyte without water
         RedoxHalfCell(
             domain,
-            tuple(ion for ion in POSITIVE_IONS if ion.name != "H2O"),
+            Electrolyte(
+                "electrolyte",
+                domain,
+                tuple(ion for ion in POSITIVE_IONS if ion.name != "H2O"),
+            ),
             {k: v for k, v in POSITIVE_RESERVOIR.items() if k != "H2O"},
             POSITIVE_COUPLE,
             electrode,
@@ -347,7 +382,9 @@ def test_existing_fields_are_used_as_given(reference):
     phi_s = Field("psi", domain, ("Lagrange", 1), unit=syu.volt)
     phi_l = Field("phi", domain, ("Lagrange", 1), unit=syu.volt)
     protons = Field("c_protons", domain, ("Lagrange", 1), unit=CONCENTRATION_UNIT)
-    cell = reference.half_cell(domain, phi_s=phi_s, phi_l=phi_l, fields={"H": protons})
+    cell = reference.half_cell(
+        domain, phi_s=phi_s, phi_l=phi_l, concentrations={"H": protons}
+    )
     assert cell.phi_s is phi_s and cell.phi_l is phi_l
     assert cell.concentrations["H"] is protons
     assert cell.electrolyte["H"].field is protons
@@ -389,7 +426,6 @@ def test_two_half_cells_share_the_electrolyte_potential_and_water(reference):
             membrane=None,
             fiber_distance=10 * syu.micrometer,
             name=side,
-            electrolyte_name=f"{side}_electrolyte",
         )
         electrode = PorousElectrode(
             f"{side}_electrode",
@@ -405,16 +441,20 @@ def test_two_half_cells_share_the_electrolyte_potential_and_water(reference):
             couple = RedoxCouple("V2", "V3", 0.68 * 1.75e-7, -0.255, True)
             sides[side] = RedoxHalfCell(
                 domain,
-                ions,
+                Electrolyte(f"{side}_electrolyte", domain, ions),
                 reservoir,
                 couple,
                 electrode,
-                fields={**fields, "H2O": water},
+                concentrations={**fields, "H2O": water},
                 **common,
             )
         else:
             sides[side] = positive_half_cell(
-                domain, electrode, fields={**fields, "H2O": water}, **common
+                domain,
+                electrode,
+                electrolyte_name=f"{side}_electrolyte",
+                concentrations={**fields, "H2O": water},
+                **common,
             )
     model = sides["negative"].model + sides["positive"].model
     system = build_system(model, check_units=True)
