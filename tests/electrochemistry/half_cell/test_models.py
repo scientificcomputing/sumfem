@@ -12,7 +12,9 @@ import sympy.physics.units as syu
 
 from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
+    DiscontinuousHalfCell,
     Electrolyte,
+    FiniteVolumeHalfCell,
     HalfCell,
     Ion,
     PistonVelocityButlerVolmer,
@@ -28,8 +30,8 @@ from sumfem.models import (
     NavierStokes,
 )
 from sumfem.post_processing import evaluate_over_line, function_range
-from sumfem.solvers import BDF
-from sumfem.symbolic import Domain, Field, Parameter, build_system
+from sumfem.solvers import BDF, Simulation
+from sumfem.symbolic import Clock, Domain, Field, Parameter, build_system
 
 
 def fluid(domain):
@@ -475,3 +477,96 @@ def test_the_balanced_ion_is_checked_for_its_minimum(reference):
     assert cell.electrolyte.balanced == "SO4"
     expected = (2 * 300.0 + 3 * 300.0 + 1000.0 - 1000.0) / 2
     assert cell.minimum_balanced_concentration(disc) == pytest.approx(expected)
+
+
+def create_simulation(reference, marked, **options):
+    """Create a one-dimensional half-cell at rest, and its simulation.
+
+    Continuous concentrations take the reservoir values at the membrane as
+    Dirichlet conditions, discontinuous ones as the inlet of their options.
+
+    Args:
+        reference: The fixtures of the examples.
+        marked: The marked interval.
+        options: More arguments of the half-cell.
+
+    Returns:
+        The cell, its discretization and its simulation.
+    """
+    domain = Domain.from_mesh("cell", marked.mesh)
+    cell = reference.half_cell(domain, **options)
+    conditions = (
+        cell.inlet_conditions("Membrane") if isinstance(cell, RedoxHalfCell) else []
+    )
+    if cell.applied_voltage is not None:
+        conditions += cell.potential_conditions()
+    disc = discretize(
+        [cell.model, *conditions],
+        DomainMaps({domain: marked}),
+        max_quadrature_degree=reference.QUADRATURE_DEGREE,
+    )
+    cell.initialize(disc)
+    simulation = Simulation(
+        disc,
+        cell.model,
+        conditions,
+        clock=Clock(domain, dt=0.1),
+        scheme=BDF(1),
+        petsc_options={"snes_atol": 1e-8, "snes_rtol": 1e-12, "snes_stol": 1e-14},
+    )
+    return cell, disc, simulation
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"cls": FiniteVolumeHalfCell, "inlet": ("Membrane",)},
+        {"cls": DiscontinuousHalfCell, "inlet": ("Membrane",)},
+    ],
+    ids=["continuous", "finite_volume", "discontinuous"],
+)
+def test_potentiostatic_and_galvanostatic_cells_agree(reference, options):
+    """A step at an applied voltage above the equilibrium potential passes a
+    current, positive on discharge. A step at that current gives back the
+    voltage and the concentrations, as the potentiostatic solution solves
+    the galvanostatic equations too."""
+    marked = reference.interval(num_cells=20)
+    cell, disc, simulation = create_simulation(reference, marked, **options)
+    voltage = cell.equilibrium_potential(disc) + 0.05
+    potentiostatic, disc_p, simulation_p = create_simulation(
+        reference, marked, applied_voltage=voltage, **options
+    )
+    simulation_p.run(num_steps=1)
+    current = potentiostatic.current_density(disc_p)
+    assert current > 0
+    assert potentiostatic.voltage(disc_p) == pytest.approx(voltage, rel=1e-12)
+
+    disc.set({cell.current: current})
+    simulation.run(num_steps=1)
+    # To Newton's tolerance
+    assert cell.voltage(disc) == pytest.approx(voltage, abs=1e-6)
+    assert cell.current_density(disc) == pytest.approx(current, rel=1e-8)
+    for ion, c in cell.concentrations.items():
+        np.testing.assert_allclose(
+            disc.function(c).x.array,
+            disc_p.function(potentiostatic.concentrations[ion]).x.array,
+            rtol=1e-9,
+        )
+
+
+def test_potentiostatic_errors(reference):
+    line = Domain("cell", "interval")
+    with pytest.raises(ValueError, match="no potential conditions"):
+        reference.half_cell(line).potential_conditions()
+    with pytest.raises(ValueError, match="markers of the current collector"):
+        reference.half_cell(line, collector=None, applied_voltage=0.1)
+    with pytest.raises(ValueError, match="no given current for the protons"):
+        reference.half_cell(line, proton_flux=True, applied_voltage=0.1)
+    cell = reference.half_cell(line, applied_voltage=0.1)
+    names = {c.name for c in cell.model.components}
+    assert "cell_collector_current" not in names
+    assert "cell_membrane_current" not in names
+    assert_consistent(cell.model)
+    with pytest.raises(ValueError, match="no given currents"):
+        cell.balance_currents(None)

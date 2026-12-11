@@ -35,7 +35,7 @@
 #
 # ## The model
 #
-# The cell has five layers, from left to right: the negative current
+# The cell has five layers, in order across the cell: the negative current
 # collector, the negative porous electrode, the membrane, the positive
 # porous electrode and the positive current collector. Each half-cell is
 # that of {doc}`vanadium_half_cell_1d`, {eq}`redox-half-cell`, for its couple:
