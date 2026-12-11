@@ -53,7 +53,14 @@ from sumfem.symbolic import (
 from sumfem.symbolic.elements import ElementSpec
 from sumfem.symbolic.si import CONCENTRATION
 
-from ..materials import Electrolyte, Ion, PorousElectrode, RedoxCouple, Region
+from ..materials import (
+    Electrolyte,
+    Ion,
+    PorousElectrode,
+    RedoxCouple,
+    Region,
+    SupportedElectrolyte,
+)
 from ..models import (
     ButlerVolmer,
     DiscontinuousNernstPlanck,
@@ -225,10 +232,14 @@ class HalfCell(abc.ABC):
     Args:
         domain: The domain of the cell.
         electrolyte: The electrolyte, without concentrations. Mass transfer
-            needs its density and viscosity.
+            needs its density and viscosity. A
+            :class:`~sumfem.electrochemistry.SupportedElectrolyte` makes the
+            charge equation independent of the balances of the ions.
         reservoir: The concentration of each transported ion in the
             reservoir, in mol/m^3 or a quantity with units, the default of
-            the parameter ``"<name>.c0_<ion>"``.
+            the parameter ``"<name>.c0_<ion>"``. With a
+            :class:`~sumfem.electrochemistry.SupportedElectrolyte`, every ion
+            is transported.
         couple: The redox couple and its reaction: the coefficients
             :math:`\nu_k`, :math:`n` and :math:`s`, and the kinetics
             :eq:`butler-volmer-couple`, whose parameters are those of the
@@ -286,7 +297,8 @@ class HalfCell(abc.ABC):
             without collector or membrane markers or with a proton flux, a
             reservoir concentration of an ion that the electrolyte does not
             have, an electrolyte with concentrations, a reservoir that lacks
-            not exactly one ion, an ion of the reaction without one, a
+            not exactly one ion, or with a supported electrolyte any ion, an
+            ion of the reaction without one, a
             reaction that does not conserve charge, or a balanced ion
             without charge.
     """
@@ -408,7 +420,9 @@ class HalfCell(abc.ABC):
                 "A potentiostatic cell has no given current for the protons to carry."
             )
         ions = tuple(electrolyte.ions.values())
-        _check_reservoir(ions, reservoir, couple)
+        _check_reservoir(
+            ions, reservoir, couple, isinstance(electrolyte, SupportedElectrolyte)
+        )
 
         self._domain = domain
         self._name = name
@@ -1049,9 +1063,14 @@ class HalfCell(abc.ABC):
         Returns:
             The minimum over the nodes of the concentrations' space, over all
             processes.
+
+        Raises:
+            ValueError: If no ion follows from electroneutrality, e.g. in a
+                :class:`~sumfem.electrochemistry.SupportedElectrolyte`.
         """
         e = self._electrolyte
-        assert e.balanced is not None
+        if e.balanced is None:
+            raise ValueError("The electrolyte has no ion given by electroneutrality.")
         space = discretization.function_space(next(iter(self._concentrations.values())))
         balanced = dolfinx.fem.Function(space)
         discretization.interpolate(e.concentration(e.balanced), balanced)
@@ -1545,9 +1564,13 @@ class DiscontinuousHalfCell(HalfCell):
 
         Returns:
             The terms on the interior facets, and with an inlet those at the
-            inlet.
+            inlet. None in a
+            :class:`~sumfem.electrochemistry.SupportedElectrolyte`, whose ions
+            carry no current.
         """
         name, e, inlet = self._name, self._electrolyte, self._inlet_markers
+        if isinstance(e, SupportedElectrolyte):
+            return []
         transport = self._domain.piecewise(
             {region.markers: region.transport for _, region in self._regions},
             cover=True,
@@ -1607,15 +1630,19 @@ def _check_reservoir(
     ions: typing.Sequence[Ion],
     reservoir: typing.Mapping[str, float | sympy.Expr],
     couple: RedoxCouple,
+    supported: bool = False,
 ) -> None:
     """Check the reaction and the reservoir against the ions.
 
     Args:
         ions: The ions of the electrolyte.
-        reservoir: The reservoir concentrations. They must name all ions
-            but one, which follows from electroneutrality, and every ion of
-            the reaction.
+        reservoir: The reservoir concentrations. They must name every ion of
+            the reaction, and all ions but one, which follows from
+            electroneutrality, or in a supported electrolyte all ions.
         couple: The redox couple.
+        supported: Whether the electrolyte is a
+            :class:`~sumfem.electrochemistry.SupportedElectrolyte`, in which no
+            ion follows from electroneutrality.
 
     Raises:
         ValueError: If the reaction or the reservoir does not match the ions.
@@ -1625,7 +1652,12 @@ def _check_reservoir(
     if unknown:
         raise ValueError(f"The electrolyte has no ions {unknown}.")
     balanced = [ion.name for ion in ions if ion.name not in reservoir]
-    if len(balanced) != 1:
+    if supported and balanced:
+        raise ValueError(
+            "In a supported electrolyte, the reservoir must give the "
+            f"concentrations of all ions; it lacks {balanced}."
+        )
+    if not supported and len(balanced) != 1:
         raise ValueError(
             "The reservoir must give the concentrations of all ions but one, "
             "whose concentration follows from electroneutrality; it lacks "

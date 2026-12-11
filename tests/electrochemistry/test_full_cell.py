@@ -21,6 +21,7 @@ from sumfem.electrochemistry import (
     Ion,
     MembraneSpec,
     RedoxCouple,
+    SupportedElectrolyte,
 )
 from sumfem.models import Accumulation, Diffusion
 from sumfem.solvers import BDF, Simulation
@@ -210,6 +211,20 @@ def test_the_electrolytes_of_the_sides_must_have_different_names():
         ),
     )
     with pytest.raises(ValueError, match="different names"):
+        FullCell(domain, negative, positive, membrane=MEMBRANE)
+
+
+def test_the_protons_must_migrate_through_the_membrane():
+    domain = Domain("cell", "interval")
+    negative, positive = create_sides(domain)
+    supported = SupportedElectrolyte(
+        "positive_electrolyte",
+        domain,
+        tuple(positive.electrolyte.ions.values()),
+        conductivity=34.84,
+    )
+    positive = dataclasses.replace(positive, electrolyte=supported)
+    with pytest.raises(ValueError, match="must migrate"):
         FullCell(domain, negative, positive, membrane=MEMBRANE)
 
 

@@ -21,6 +21,9 @@
 .. autoclass:: Ion
    :members:
 
+.. autoclass:: SupportedElectrolyte
+   :members:
+
 .. autofunction:: check_balance
 
 .. autofunction:: check_transported

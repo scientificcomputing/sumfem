@@ -3,8 +3,8 @@ r"""Models of electrochemistry, built on :mod:`sumfem.models`.
 The package has three layers, each importing only from those before it:
 
 - :mod:`~sumfem.electrochemistry.materials`, what the cells are made of:
-  :class:`Electrolyte` of :class:`Ion`, :class:`RedoxCouple`,
-  :class:`PorousElectrode` and :class:`Region`.
+  :class:`Electrolyte` and :class:`SupportedElectrolyte` of :class:`Ion`,
+  :class:`RedoxCouple`, :class:`PorousElectrode` and :class:`Region`.
 - :mod:`~sumfem.electrochemistry.models`, the equations: charge and
   transport, :class:`ElectrolyteConduction`, :class:`NernstPlanck` and
   :class:`TransientNernstPlanck`, with the transport of discontinuous
@@ -42,6 +42,7 @@ from .materials import (
     PorousElectrode,
     RedoxCouple,
     Region,
+    SupportedElectrolyte,
     check_balance,
     check_transported,
     complete_by_electroneutrality,
@@ -74,6 +75,7 @@ __all__ = [
     "complete_by_electroneutrality",
     "PorousElectrode",
     "Region",
+    "SupportedElectrolyte",
     "ElectrolyteConduction",
     "NernstPlanck",
     "DiscontinuousNernstPlanck",

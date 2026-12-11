@@ -19,6 +19,7 @@ from sumfem.electrochemistry import (
     NernstPlanck,
     PorousElectrode,
     Region,
+    SupportedElectrolyte,
     TransientNernstPlanck,
 )
 from sumfem.models import Accumulation, Diffusion
@@ -347,3 +348,71 @@ def test_the_temperature_can_be_the_field_of_a_heat_equation(domain):
     system = build_system(model, check_units=True)
     assert "e.T" not in system.parameters
     assert T in system.unknowns
+
+
+KAPPA = 34.84
+"""Conductivity of a supported vanadium electrolyte in S/m, the base liquid
+conductivity of RfbFoam's flow-through case."""
+
+
+def test_a_supported_electrolyte_transports_every_ion(domain):
+    """The supporting ions keep the solution neutral, so no ion follows from
+    electroneutrality: every ion needs a field, given with the ions or by
+    with_concentrations."""
+    ions = vanadium(domain)
+    with pytest.raises(ValueError, match="needs a field"):
+        SupportedElectrolyte("e", domain, ions, conductivity=KAPPA)
+    unbound = [dataclasses.replace(ion, concentration=None) for ion in ions]
+    electrolyte = SupportedElectrolyte("e", domain, unbound, conductivity=KAPPA)
+    fields = {ion.name: ion.concentration for ion in ions[:3]}
+    with pytest.raises(ValueError, match="needs a concentration"):
+        electrolyte.with_concentrations(fields)
+    sulfate = Field("so4", domain, ("Lagrange", 1), unit=CONCENTRATION)
+    bound = electrolyte.with_concentrations({**fields, "SO4": sulfate})
+    assert isinstance(bound, SupportedElectrolyte)
+    assert bound.balanced is None
+    assert bound.conductivity() == electrolyte.conductivity()
+
+
+def test_a_supported_electrode_has_consistent_units(domain, square):
+    """Conduction, transport without migration and kinetics with mass
+    transfer of V2+ and V3+ in a supporting electrolyte. The conductivity is
+    the solution's, times the correction."""
+    c2, c3 = (
+        Field(name, domain, ("Lagrange", 1), unit=CONCENTRATION)
+        for name in ("c2", "c3")
+    )
+    ions = [Ion("V2", 2, 2.4e-10, c2), Ion("V3", 3, 2.4e-10, c3)]
+    electrolyte = SupportedElectrolyte(
+        "e",
+        domain,
+        ions,
+        conductivity=KAPPA * syu.siemens / syu.m,
+        density=1e3,
+        viscosity=1e-3,
+    )
+    electrode = PorousElectrode(
+        "electrode", domain, porosity=0.9, specific_area=1e4, fiber_diameter=1e-5
+    )
+    phi_s, phi_l = potentials(domain)
+    u = Field("u", domain, ("Lagrange", 1, (2,)), unit=syu.m / syu.second)
+    region = electrode.region
+    model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
+    for ion in ions:
+        model += NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity=u)
+    model += MassTransferButlerVolmer(
+        "reaction",
+        phi_s,
+        phi_l,
+        electrolyte,
+        "V2",
+        "V3",
+        velocity=u,
+        specific_area=electrode.specific_area,
+        fiber_diameter=electrode.fiber_diameter,
+    )
+    build_system(model, check_units=True)
+    disc = discretize([model], DomainMaps({domain: square()}))
+    correction = 0.37
+    conductivity = mean(disc, domain, electrolyte.conductivity(correction))
+    assert conductivity == pytest.approx(correction * KAPPA)

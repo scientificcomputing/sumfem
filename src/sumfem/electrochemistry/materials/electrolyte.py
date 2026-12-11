@@ -1,4 +1,10 @@
-"""Dilute electrolyte solutions: ions, conductivity and current density."""
+"""Electrolyte solutions: ions, conductivity and current density.
+
+:class:`Electrolyte` is a dilute solution, whose ions carry the current.
+:class:`SupportedElectrolyte` is a solution with an excess of supporting
+electrolyte, which carries the current in their place. Both take a name, a
+domain for their parameters and the ions.
+"""
 
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ from sumfem.symbolic.si import CONCENTRATION, DIFFUSIVITY, to_si
 __all__ = [
     "Electrolyte",
     "Ion",
+    "SupportedElectrolyte",
     "check_balance",
     "check_transported",
     "complete_by_electroneutrality",
@@ -573,6 +580,40 @@ class Electrolyte:
         )
         return self._F * correction * total
 
+    def migration_velocity(
+        self,
+        name: str,
+        diffusivity: ufl.core.expr.Expr,
+        potential: ufl.core.expr.Expr,
+    ) -> ufl.core.expr.Expr:
+        r"""The velocity of an ion's migration in the electric field.
+
+        The Nernst-Einstein relation gives the mobility of ion :math:`k` from
+        its effective diffusivity :math:`D_\text{eff}`. The field then moves
+        the ion with the velocity
+
+        .. math::
+           :label: migration-velocity
+
+           \begin{aligned}
+             \mathbf{v}_k &= -\frac{z_k F}{R T} D_\text{eff} \nabla \phi,
+           \end{aligned}
+
+        and the migration flux of :eq:`nernst-planck-flux` is
+        :math:`\mathbf{v}_k c_k`.
+
+        Args:
+            name: Name of the ion.
+            diffusivity: The effective diffusivity :math:`D_\text{eff}` of the
+                ion.
+            potential: The electrolyte potential :math:`\phi`.
+
+        Returns:
+            The velocity of migration.
+        """
+        factor = self._ions[name].charge * self._F / (self._R * self._T)
+        return -factor * diffusivity * ufl.grad(potential)
+
     def current_density(
         self,
         potential: ufl.core.expr.Expr,
@@ -598,6 +639,167 @@ class Electrolyte:
         return -self.conductivity(correction) * ufl.grad(
             potential
         ) - self.diffusion_current(correction, gradients)
+
+
+class SupportedElectrolyte(Electrolyte):
+    r"""An electrolyte whose excess of supporting electrolyte carries the current.
+
+    The supporting ions, e.g. those of an acid, conduct far better than the
+    ions of the electrolyte and carry nearly all of the current. In the
+    limit, the ions of the electrolyte neither migrate nor carry current.
+    Each ion :math:`k` then only diffuses and moves with the solvent:
+
+    .. math::
+       :label: supported-flux
+
+       \begin{aligned}
+         \mathbf{N}_k &= -f D_k \nabla c_k + \mathbf{u} c_k.
+       \end{aligned}
+
+    The current density follows Ohm's law, with the conductivity
+    :math:`\kappa` of the solution:
+
+    .. math::
+       :label: supported-current
+
+       \begin{aligned}
+         \mathbf{i}_l &= -f \kappa \nabla \phi.
+       \end{aligned}
+
+    The correction factor :math:`f` applies to both, as in
+    :eq:`electrolyte-current`. The supporting ions keep the solution
+    neutral, so every ion has a concentration field, and none follows from
+    :eq:`electroneutrality`.
+
+    Args:
+        name: Prefix of the parameter names.
+        domain: The domain of the parameters.
+        ions: The ions, each with a field or none with one.
+        conductivity: The conductivity :math:`\kappa` of the solution: an
+            expression in S/m, or the default value of the parameter
+            ``"<name>.conductivity"``.
+        options: The temperature, density, viscosity and concentration
+            floor, see :class:`Electrolyte`.
+
+    Raises:
+        ValueError: If some ions have a field and others not, or for the
+            reasons of :class:`Electrolyte`.
+    """
+
+    _conductivity: ufl.core.expr.Expr
+    """Conductivity of the solution."""
+
+    _dimension: int
+    """Geometric dimension of the domain, the size of the zero currents."""
+
+    def __init__(
+        self,
+        name: str,
+        domain: Domain,
+        ions: typing.Sequence[Ion] = (),
+        conductivity: ExpressionOrDefault = None,
+        **options: typing.Any,
+    ):
+        _check_all_transported(ions, name)
+        super().__init__(name, domain, ions, **options)
+        self._conductivity = expression_or_parameter(
+            f"{name}.conductivity",
+            conductivity,
+            domain,
+            unit=syu.siemens / syu.m,
+            doc="Conductivity of the solution",
+        )
+        self._dimension = domain.gdim
+
+    def with_concentrations(
+        self, concentrations: typing.Mapping[str, Field]
+    ) -> typing.Self:
+        """Return a copy with the concentrations of all ions.
+
+        Args:
+            concentrations: The concentration field of each ion, by name.
+
+        Returns:
+            The copy with the concentrations, see
+            :meth:`Electrolyte.with_concentrations`.
+
+        Raises:
+            ValueError: If an ion has no concentration, or for the reasons of
+                :meth:`Electrolyte.with_concentrations`.
+        """
+        missing = [name for name in self._ions if name not in concentrations]
+        if missing:
+            raise ValueError(
+                f"Every ion of the supported electrolyte {self._name!r} needs a "
+                f"concentration; {missing} have none."
+            )
+        return super().with_concentrations(concentrations)
+
+    def conductivity(
+        self, correction: ufl.core.expr.Expr | float = 1.0
+    ) -> ufl.core.expr.Expr:
+        r"""The conductivity :math:`f \kappa` of :eq:`supported-current`.
+
+        Args:
+            correction: The correction factor :math:`f`, e.g. Bruggeman's in
+                a porous electrode.
+
+        Returns:
+            The corrected conductivity of the solution.
+        """
+        return correction * self._conductivity
+
+    def diffusion_current(
+        self,
+        correction: ufl.core.expr.Expr | float = 1.0,
+        gradients: typing.Mapping[str, ufl.core.expr.Expr] | None = None,
+    ) -> ufl.core.expr.Expr:
+        """No current of diffusion, as the ions carry no current.
+
+        Args:
+            correction: Unused.
+            gradients: Unused.
+
+        Returns:
+            The zero vector.
+        """
+        return ufl.zero(self._dimension)
+
+    def migration_velocity(
+        self,
+        name: str,
+        diffusivity: ufl.core.expr.Expr,
+        potential: ufl.core.expr.Expr,
+    ) -> ufl.core.expr.Expr:
+        """No migration, as the supporting ions screen the field.
+
+        Args:
+            name: Unused.
+            diffusivity: Unused.
+            potential: Unused.
+
+        Returns:
+            The zero vector.
+        """
+        return ufl.zero(self._dimension)
+
+
+def _check_all_transported(ions: typing.Sequence[Ion], name: str) -> None:
+    """Check that either every ion of a supported electrolyte has a field or none.
+
+    Args:
+        ions: The ions.
+        name: Name of the electrolyte, for the error message.
+
+    Raises:
+        ValueError: If some ions have a field and others not.
+    """
+    missing = [ion.name for ion in ions if ion.concentration is None]
+    if missing and len(missing) < len(ions):
+        raise ValueError(
+            f"Every ion of the supported electrolyte {name!r} needs a field, as "
+            f"none follows from electroneutrality; {missing} have none."
+        )
 
 
 def check_balance(ions: typing.Sequence[Ion]) -> Ion | None:

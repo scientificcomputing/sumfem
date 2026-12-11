@@ -94,7 +94,11 @@ class NernstPlanck(IonTransport):
     f D`. The diffusivity :math:`D` is the ion's. The correction factor
     :math:`f`, :attr:`~sumfem.electrochemistry.Region.transport`, takes the
     value of each region in its cells, by
-    :meth:`~sumfem.symbolic.Domain.piecewise`. For transient transport, see
+    :meth:`~sumfem.symbolic.Domain.piecewise`. The second term is the
+    migration of the ion, from the electrolyte's
+    :meth:`~sumfem.electrochemistry.Electrolyte.migration_velocity`, which
+    vanishes in a :class:`~sumfem.electrochemistry.SupportedElectrolyte`.
+    For transient transport, see
     :class:`TransientNernstPlanck`, and for discontinuous concentrations,
     :class:`DiscontinuousNernstPlanck` and :class:`FiniteVolumeNernstPlanck`.
 
@@ -189,8 +193,8 @@ class NernstPlanck(IonTransport):
         e, s = self._electrolyte, self._ion
         c = s.field
         D = self._diffusivity
-        migration = D * s.charge * e.F * c / (e.R * e.T) * ufl.grad(self._potential)
-        return -D * ufl.grad(c) - migration + self._velocity * c
+        migration = e.migration_velocity(s.name, D, self._potential)
+        return -D * ufl.grad(c) + (migration + self._velocity) * c
 
     def residual(self) -> ufl.Form:
         r"""The weak form of the transport.
@@ -263,8 +267,7 @@ def _create_drift(
     Returns:
         The drift.
     """
-    e = electrolyte
-    drift = -ion.charge * e.F / (e.R * e.T) * diffusivity * ufl.grad(potential)
+    drift = electrolyte.migration_velocity(ion.name, diffusivity, potential)
     return drift if velocity is None else drift + as_expr(velocity)
 
 
@@ -275,7 +278,7 @@ def _create_drift_models(
     velocity: ufl.core.expr.Expr | None,
     inlet: tuple[str, ...],
     inlet_value: ufl.core.expr.Expr | None,
-) -> ResidualSum:
+) -> ResidualSum | None:
     """Create the models of the drift of an ion on the facets.
 
     Args:
@@ -288,8 +291,12 @@ def _create_drift_models(
 
     Returns:
         The sum of the upwind flux of the drift, with an inlet the upwind flux
-        through it, and with a flow the correction of the divergence.
+        through it, and with a flow the correction of the divergence. ``None``
+        for a drift that vanishes, e.g. without flow in a
+        :class:`~sumfem.electrochemistry.SupportedElectrolyte`.
     """
+    if isinstance(drift, ufl.constantvalue.Zero):
+        return None
     c = ion.field
     models: list[Residual] = [UpwindFlux(f"{name}_drift", c, drift)]
     if inlet:
@@ -352,6 +359,10 @@ class DiscontinuousNernstPlanck(ResidualSum, IonTransport):
     :math:`D` times the correction factor :math:`f`,
     :attr:`~sumfem.electrochemistry.Region.transport`, which takes the value
     of each region in its cells, by :meth:`~sumfem.symbolic.Domain.piecewise`.
+    The migration term of :math:`\boldsymbol{\beta}` comes from the
+    electrolyte's
+    :meth:`~sumfem.electrochemistry.Electrolyte.migration_velocity`, and
+    vanishes in a :class:`~sumfem.electrochemistry.SupportedElectrolyte`.
     At an inlet of value :math:`g`, the drift carries :math:`g` where it
     enters and :math:`c` where it leaves, e.g. for an ion that migration
     drives out.
@@ -374,7 +385,7 @@ class DiscontinuousNernstPlanck(ResidualSum, IonTransport):
     - ``"<name>_cells"``: the terms in the cells, a :class:`NernstPlanck`;
     - ``"<name>_drift"``: the upwind flux of the drift,
       :class:`~sumfem.models.UpwindFlux`, in conservative form, as the drift of
-      migration has divergence;
+      migration has divergence, unless the drift vanishes;
     - ``"<name>_diffusion"``: the weighted interior penalty of the diffusion,
       :class:`~sumfem.models.WeightedInteriorPenalty`;
     - with an inlet, ``"<name>_inlet"``: the inlet value of the diffusion,
@@ -467,7 +478,8 @@ class DiscontinuousNernstPlanck(ResidualSum, IonTransport):
                 )
             )
         facets = _create_drift_models(name, ion, drift, velocity, inlet, value)
-        super().__init__([cells, *diffusion, facets], name=name)
+        drifts = [] if facets is None else [facets]
+        super().__init__([cells, *diffusion, *drifts], name=name)
         self._ion = ion
         self._regions = tuple(regions)
         self._diffusivity = diffusivity
@@ -509,7 +521,7 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
     an unknown of its own. The model sums:
 
     - ``"<name>_drift"``: the upwind flux of the drift,
-      :class:`~sumfem.models.UpwindFlux`;
+      :class:`~sumfem.models.UpwindFlux`, unless the drift vanishes;
     - ``"<name>_diffusion"``: the two-point fluxes,
       :class:`~sumfem.models.TwoPointFlux`, and ``"<name>_correction"``: their
       correction, :class:`~sumfem.models.NonOrthogonalCorrection`;
@@ -632,8 +644,9 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
         if walls:
             misfit = misfit + LeastSquaresNeumannMisfit(f"{name}_fit_walls", G, walls)
         facets = _create_drift_models(name, ion, drift, velocity, inlet, value)
+        drifts = [] if facets is None else [facets]
         fit = misfit.to_residual(components, name=f"{name}_gradient")
-        super().__init__([*diffusion, fit, facets], name=name)
+        super().__init__([*diffusion, fit, *drifts], name=name)
         self._ion = ion
         self._regions = tuple(regions)
         self._diffusivity = diffusivity

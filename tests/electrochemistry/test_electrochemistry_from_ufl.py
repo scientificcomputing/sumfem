@@ -2,7 +2,8 @@
 
 Only the models that the demo ``examples/electrochemistry/porous_electrode.py``
 does not compare with plain UFL: the conduction and transport of an
-electrolyte of ions in a porous region, the kinetics of a redox couple, with
+electrolyte of ions in a porous region, also with an excess of supporting
+electrolyte, the kinetics of a redox couple, with
 and without mass transfer, and the facets of discontinuous concentrations in
 a porous half and a free half. Each test writes the terms as the UFL file of
 a DOLFINx C++ demo would and compares the assembled residual, Jacobian and
@@ -27,6 +28,7 @@ from sumfem.electrochemistry import (
     PistonVelocityButlerVolmer,
     PorousElectrode,
     Region,
+    SupportedElectrolyte,
 )
 from sumfem.models import (
     Diffusion,
@@ -119,6 +121,24 @@ def create_model_regions(domain):
     """
     porous = PorousElectrode("el", domain, ("LeftHalf",), porosity=POROSITY)
     return [porous.region, Region(("RightHalf",))]
+
+
+def create_v2_electrolyte(domain, concentration, supported):
+    """Create the electrolyte of V2+ of the comparisons of its transport.
+
+    Args:
+        domain: The domain of the electrolyte.
+        concentration: The field of V2+.
+        supported: Whether a supporting electrolyte carries the current.
+
+    Returns:
+        V2+ with SO4 2- by electroneutrality, or V2+ alone in a supporting
+        electrolyte, which neither migrates nor carries current.
+    """
+    v2 = Ion("V2", 2, 2.4e-10, concentration)
+    if supported:
+        return SupportedElectrolyte("e", domain, [v2], conductivity=1.0)
+    return Electrolyte("e", domain, [v2, Ion("SO4", -2, 1.065e-9)])
 
 
 @pytest.mark.parametrize("tortuosity", [None, 1.42])
@@ -215,6 +235,64 @@ def test_conduction_and_transport_in_a_porous_region(cell, tortuosity, box, comp
         "DH": 9.3e-9,
         "DS": 1.065e-9,
     }
+    compare(
+        plain,
+        plain.unknowns,
+        model,
+        [potential, *fields],
+        box(cell),
+        [(constants(values), {})],
+    )
+
+
+@pytest.mark.parametrize("cell", CELLS)
+def test_conduction_and_transport_in_a_supporting_electrolyte(cell, box, compare):
+    """Conduction of a supporting electrolyte, and transport of V2+ and V3+,
+    with advection of V2+, in the pores of an electrode on the left half.
+
+    The conductivity is the solution's, and Bruggeman's correction of the
+    porosity applies to it as to every diffusivity. The ions neither migrate
+    nor carry current.
+    """
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh = ufl.Mesh(element("Lagrange", cell, 1, shape=(gdim,)))
+    V = ufl.FunctionSpace(mesh, element("Lagrange", cell, 1))
+    W = ufl.MixedFunctionSpace(V, V, V)
+    phi, c2, c3 = (ufl.Coefficient(V) for _ in range(3))
+    v_phi, w2, w3 = ufl.TestFunctions(W)
+    kappa, eps, D2, D3 = (ufl.Constant(mesh) for _ in range(4))
+    correction = eps**1.5
+    u = velocity(gdim)
+    dx = ufl.Measure("dx", mesh)(1)
+    residual = (
+        ufl.inner(correction * kappa * ufl.grad(phi), ufl.grad(v_phi)) * dx
+        - ufl.inner(-correction * D2 * ufl.grad(c2) + u * c2, ufl.grad(w2)) * dx
+        - ufl.inner(-correction * D3 * ufl.grad(c3), ufl.grad(w3)) * dx
+    )
+    names = {
+        DOMAIN: mesh,
+        **{n: c for n, c in zip(("phi", "c2", "c3"), (phi, c2, c3))},
+        **dict(kappa=kappa, eps=eps, D2=D2, D3=D3),
+    }
+    plain = UFLResidual(
+        "plain",
+        residual,
+        [phi, c2, c3],
+        names=names,
+        markers={"dx": {1: "LeftHalf"}},
+    )
+
+    domain = Domain(DOMAIN, cell)
+    potential = Field("phi", domain, ("Lagrange", 1))
+    fields = [Field(name, domain, ("Lagrange", 1)) for name in ("c2", "c3")]
+    ions = [Ion("V2", 2, 2.4e-10, fields[0]), Ion("V3", 3, 1.65e-11, fields[1])]
+    electrolyte = SupportedElectrolyte("e", domain, ions, conductivity=34.84)
+    region = PorousElectrode("el", domain, ("LeftHalf",), porosity=0.8).region
+    model = ElectrolyteConduction("charge", potential, electrolyte, region)
+    model += NernstPlanck("V2", ions[0], electrolyte, potential, (region,), velocity=u)
+    model += NernstPlanck("V3", ions[1], electrolyte, potential, (region,))
+
+    values = {"kappa": 34.84, "eps": 0.8, "D2": 2.4e-10, "D3": 1.65e-11}
     compare(
         plain,
         plain.unknowns,
@@ -536,13 +614,15 @@ def test_mass_transfer_takes_the_properties_of_the_electrolyte():
     assert not {"bv.density", "bv.viscosity"} & names
 
 
+@pytest.mark.parametrize("supported", [False, True], ids=["dilute", "supported"])
 @pytest.mark.parametrize("cell", SIMPLICES)
-def test_finite_volume_nernst_planck(cell, box, compare):
+def test_finite_volume_nernst_planck(cell, supported, box, compare):
     """The transport of piecewise constant V2+ matches its plain UFL.
 
     V2+ fills a porous half and a free half. The terms are:
 
-    - the upwind flux of its drift, by a diverging flow and migration;
+    - the upwind flux of its drift, by a diverging flow and, without a
+      supporting electrolyte, migration;
     - the corrected two-point fluxes of its diffusion;
     - its least-squares gradient, a second unknown, with the inlet value on
       the left side and walls on the others;
@@ -562,7 +642,7 @@ def test_finite_volume_nernst_planck(cell, box, compare):
     area = ufl.FacetArea(mesh)
     u = create_diverging_velocity(x)
     De = t * D
-    beta = u - 2 * F / (R * T) * De * ufl.grad(phi)
+    beta = u if supported else u - 2 * F / (R * T) * De * ufl.grad(phi)
     normal = ufl.dot(ufl.avg(beta), n("+"))
     upwind = normal * ufl.avg(c) + 0.5 * abs(normal) * ufl.jump(c)
     delta = gdim / (gdim + 1) * ufl.CellVolume(mesh) / area
@@ -595,7 +675,9 @@ def test_finite_volume_nernst_planck(cell, box, compare):
     walls = (2, 3, 4)
     misfit += ufl.dot(G, n) ** 2 / (2 * area) * ufl.ds(walls)
     residual += ufl.derivative(misfit, G, v)
-    names = dict(F=F, R=R, T=T, D=D, phi=phi, t=t, centroids=centroids)
+    names = dict(D=D, t=t, centroids=centroids)
+    if not supported:
+        names.update(F=F, R=R, T=T, phi=phi)
     plain = UFLResidual(
         "plain",
         residual,
@@ -609,12 +691,11 @@ def test_finite_volume_nernst_planck(cell, box, compare):
     gradient = Field("G", domain, ("DG", 0, (gdim,)))
     potential = Field("phi", domain, ("Lagrange", 1))
     model_centroids = KnownCoefficient("centroids", domain, ("DG", 0, (gdim,)))
-    ions = [Ion("V2", 2, 2.4e-10, concentration), Ion("SO4", -2, 1.065e-9)]
-    electrolyte = Electrolyte("e", domain, ions)
+    electrolyte = create_v2_electrolyte(domain, concentration, supported)
     y = ufl.SpatialCoordinate(domain)
     model = FiniteVolumeNernstPlanck(
         "V2",
-        ions[0],
+        electrolyte["V2"],
         electrolyte,
         potential,
         create_model_regions(domain),
@@ -626,19 +707,22 @@ def test_finite_volume_nernst_planck(cell, box, compare):
         walls=tuple(SIDES[i] for i in walls),
     )
     xh = ufl.SpatialCoordinate(plain.unknowns[0].domain)
-    values = {
-        "F": electrolyte.F.default_si,
-        "R": electrolyte.R.default_si,
-        "T": electrolyte.T.default_si,
-        "D": 2.4e-10,
-    }
+    values = {"D": 2.4e-10}
+    if not supported:
+        values.update(
+            F=electrolyte.F.default_si,
+            R=electrolyte.R.default_si,
+            T=electrolyte.T.default_si,
+        )
     plain_values = {
         **constants(values),
-        "plain.phi": create_potential(xh),
         "plain.t": create_correction(xh),
         "plain.centroids": xh,
     }
-    model_values = {potential: create_potential(y), model_centroids: y}
+    model_values = {model_centroids: y}
+    if not supported:
+        plain_values["plain.phi"] = create_potential(xh)
+        model_values[potential] = create_potential(y)
     compare(
         plain,
         plain.unknowns,
@@ -649,8 +733,9 @@ def test_finite_volume_nernst_planck(cell, box, compare):
     )
 
 
+@pytest.mark.parametrize("supported", [False, True], ids=["dilute", "supported"])
 @pytest.mark.parametrize("cell", SIMPLICES)
-def test_discontinuous_nernst_planck(cell, box, compare):
+def test_discontinuous_nernst_planck(cell, supported, box, compare):
     """The transport of V2+ of degree one matches its plain UFL.
 
     V2+ fills a porous half and a free half. The terms are:
@@ -671,7 +756,7 @@ def test_discontinuous_nernst_planck(cell, box, compare):
     x, n = ufl.SpatialCoordinate(mesh), ufl.FacetNormal(mesh)
     u = create_diverging_velocity(x)
     De = t * D
-    beta = u - 2 * F / (R * T) * De * ufl.grad(phi)
+    beta = u if supported else u - 2 * F / (R * T) * De * ufl.grad(phi)
     normal = ufl.dot(ufl.avg(beta), n("+"))
     upwind = normal * ufl.avg(c) + 0.5 * abs(normal) * ufl.jump(c)
     kp, km = De("+"), De("-")
@@ -695,7 +780,9 @@ def test_discontinuous_nernst_planck(cell, box, compare):
     residual += (nitsche + inflow * w) * ufl.ds(1)
     residual -= c * ufl.div(u) * w * ufl.dx
     residual -= ufl.inner(-De * ufl.grad(c) + beta * c, ufl.grad(w)) * ufl.dx
-    names = dict(F=F, R=R, T=T, D=D, phi=phi, t=t)
+    names = dict(D=D, t=t)
+    if not supported:
+        names.update(F=F, R=R, T=T, phi=phi)
     plain = UFLResidual(
         "plain",
         residual,
@@ -707,12 +794,11 @@ def test_discontinuous_nernst_planck(cell, box, compare):
     domain = Domain(DOMAIN, cell)
     concentration = Field("c", domain, ("DG", 1))
     potential = Field("phi", domain, ("Lagrange", 1))
-    ions = [Ion("V2", 2, 2.4e-10, concentration), Ion("SO4", -2, 1.065e-9)]
-    electrolyte = Electrolyte("e", domain, ions)
+    electrolyte = create_v2_electrolyte(domain, concentration, supported)
     y = ufl.SpatialCoordinate(domain)
     model = DiscontinuousNernstPlanck(
         "V2",
-        ions[0],
+        electrolyte["V2"],
         electrolyte,
         potential,
         create_model_regions(domain),
@@ -722,24 +808,25 @@ def test_discontinuous_nernst_planck(cell, box, compare):
         inlet_value=INLET,
     )
     xh = ufl.SpatialCoordinate(plain.unknowns[0].domain)
-    values = {
-        "F": electrolyte.F.default_si,
-        "R": electrolyte.R.default_si,
-        "T": electrolyte.T.default_si,
-        "D": 2.4e-10,
-    }
-    plain_values = {
-        **constants(values),
-        "plain.phi": create_potential(xh),
-        "plain.t": create_correction(xh),
-    }
+    values = {"D": 2.4e-10}
+    if not supported:
+        values.update(
+            F=electrolyte.F.default_si,
+            R=electrolyte.R.default_si,
+            T=electrolyte.T.default_si,
+        )
+    plain_values = {**constants(values), "plain.t": create_correction(xh)}
+    model_values = {}
+    if not supported:
+        plain_values["plain.phi"] = create_potential(xh)
+        model_values[potential] = create_potential(y)
     compare(
         plain,
         plain.unknowns,
         model,
         [concentration],
         box(cell),
-        [(plain_values, {potential: create_potential(y)})],
+        [(plain_values, model_values)],
     )
 
 
