@@ -85,6 +85,7 @@ import ufl
 
 from sumfem import discrete, solvers, symbolic
 from sumfem.electrochemistry import (
+    Electrolyte,
     FiniteVolumeHalfCell,
     HalfCell,
     Ion,
@@ -341,8 +342,9 @@ flow_bcs = [
 
 # ## The half-cell
 #
-# The ions, the reservoir and the half-cell are those of
-# {doc}`vanadium_half_cell_2d`, with the `channels` added to the half-cell.
+# The ions, the reservoir, the electrolyte with the flow's density and
+# viscosity, and the half-cell are those of {doc}`vanadium_half_cell_2d`, with
+# the `channels` added to the half-cell.
 # The channels partly cover the current collector, so the membrane is larger
 # than the collector. The cell's current density, given at the membrane, is
 # therefore scaled at the collector by the ratio of their areas.
@@ -369,6 +371,9 @@ reservoir = {
     "H": 1000.0 * concentration,
     "HSO4": 1000.0 * concentration,
 }
+electrolyte = Electrolyte(
+    "electrolyte", domain, ions, density=density, viscosity=viscosity
+)
 couple = RedoxCouple(
     reduced="V2",
     oxidized="V3",
@@ -378,7 +383,7 @@ couple = RedoxCouple(
 )
 cell = FiniteVolumeHalfCell(
     domain,
-    ions,
+    electrolyte,
     reservoir,
     couple,
     electrode,
@@ -388,8 +393,6 @@ cell = FiniteVolumeHalfCell(
     inlet=("Inlet",),
     walls=("Walls",),
     proton_flux=True,
-    density=density,
-    viscosity=viscosity,
 )
 # -
 
@@ -489,7 +492,7 @@ def charge_near_end(
     """
     half = cls(
         domain,
-        ions,
+        electrolyte,
         near_end,
         couple,
         electrode,
@@ -497,8 +500,6 @@ def charge_near_end(
         velocity=u,
         outlet=("Outlet",),
         proton_flux=True,
-        density=density,
-        viscosity=viscosity,
         **options,
     )
     conditions = half.inlet_conditions("Inlet") if cls is RedoxHalfCell else []

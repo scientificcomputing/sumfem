@@ -126,7 +126,13 @@ import numpy as np
 import sympy.physics.units as syu
 
 from sumfem import discrete, solvers, symbolic
-from sumfem.electrochemistry import Ion, PorousElectrode, RedoxCouple, RedoxHalfCell
+from sumfem.electrochemistry import (
+    Electrolyte,
+    Ion,
+    PorousElectrode,
+    RedoxCouple,
+    RedoxHalfCell,
+)
 
 # -
 
@@ -210,8 +216,7 @@ electrode = PorousElectrode(
 # $$ (sulfate)
 #
 # Sulfate enters the conductivity and the diffusion current of the
-# electrolyte like every other ion. The half-cell checks that the reservoir
-# lacks exactly one ion, and that this ion has a charge:
+# electrolyte like every other ion:
 
 # +
 diffusivity = syu.m**2 / syu.second
@@ -231,6 +236,12 @@ reservoir = {
 }
 # -
 
+# An {py:class}`Electrolyte <sumfem.electrochemistry.Electrolyte>` holds the
+# ions, the physical constants and the properties of the solution, e.g. its
+# temperature:
+
+electrolyte = Electrolyte("electrolyte", domain, ions)
+
 # ## The reaction and the half-cell
 #
 # (vanadium-half-cell-couple)=
@@ -243,9 +254,7 @@ reservoir = {
 # coefficients. Discharge oxidizes $\mathrm{V^{2+}}$ in this negative
 # half-cell, so `oxidation_on_discharge` is true. The positive half-cell of the
 # battery reduces its couple, $\mathrm{VO^{2+}/VO_2^+}$, on discharge, so it
-# would set `oxidation_on_discharge` to false. The kinetics take a smooth
-# positive part of the vanadium concentrations, which stays positive where the
-# concentrations undershoot zero:
+# would set `oxidation_on_discharge` to false.
 
 couple = RedoxCouple(
     reduced="V2",
@@ -262,7 +271,7 @@ couple = RedoxCouple(
 # They carry current and keep the electrolyte neutral. The concentrations of
 # the reservoir are Dirichlet conditions at the reservoir side:
 
-cell = RedoxHalfCell(domain, ions, reservoir, couple, electrode)
+cell = RedoxHalfCell(domain, electrolyte, reservoir, couple, electrode)
 inlet = cell.inlet_conditions("Membrane")
 
 # The discretization bounds the quadrature degree of the nonlinear kinetics,

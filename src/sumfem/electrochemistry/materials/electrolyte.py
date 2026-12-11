@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import types
 import typing
@@ -72,13 +73,15 @@ class Ion:
 class Electrolyte:
     r"""A dilute electrolyte solution: its ions, temperature and constants.
 
-    An electrolyte is a solution of ions in a solvent, e.g. vanadium ions,
-    protons and sulfate in water. In a dilute solution the ions do not
-    interact with each other: each ion :math:`k`, of charge number
-    :math:`z_k`, concentration :math:`c_k` and diffusivity :math:`D_k`,
-    moves by diffusion, by migration in the electric field and with the
-    solvent, with the Nernst-Planck flux :math:`\mathbf{N}_k` of
-    :eq:`nernst-planck-flux`. The solution is electroneutral:
+    An electrolyte is a solution of ions in a solvent. In a dilute solution
+    the ions exert no forces on each other: each ion :math:`k`, of charge
+    number :math:`z_k`, concentration :math:`c_k` and diffusivity
+    :math:`D_k`, moves by diffusion, by migration in the electric field and
+    with the solvent, with the Nernst-Planck flux :math:`\mathbf{N}_k` of
+    :eq:`nernst-planck-flux`. The ions still couple through the electric
+    field, which moves every ion and depends on all of them, and through
+    reactions, e.g. of a redox couple at an electrode, which enter their
+    equations as sources. The solution is electroneutral:
 
     .. math::
        :label: electroneutrality
@@ -87,82 +90,59 @@ class Electrolyte:
          \sum_k z_k c_k &= 0.
        \end{aligned}
 
-    The state of the solution is the concentrations of its ions and the
-    temperature :math:`T`. Its properties are the diffusivities of the ions
-    and the density and viscosity of the solution.
+    The current density of the electrolyte is the charge that the fluxes of
+    the ions carry:
 
-    The electrolyte gives the quantities of dilute-solution theory that the
-    models of a solution share. These are the concentration of each ion,
-    :meth:`concentration`, and the charge the ions carry, the current
-    density :meth:`current_density`:
+    .. math::
+       :label: ion-current
+
+       \begin{aligned}
+         \mathbf{i}_l &= F \sum_k z_k \mathbf{N}_k.
+       \end{aligned}
+
+    Inserting the Nernst-Planck fluxes, with the electrolyte potential
+    :math:`\phi`, the velocity :math:`\mathbf{u}` and a correction factor
+    :math:`f` of every diffusivity, e.g. Bruggeman's in a porous electrode,
+    gives the sums of diffusion, migration and advection:
+
+    .. math::
+       :label: ion-current-expanded
+
+       \begin{aligned}
+         \mathbf{i}_l &= -F \sum_k z_k f D_k \nabla c_k
+           - \frac{F^2}{R T} \sum_k z_k^2 f D_k c_k \nabla \phi
+           + F \mathbf{u} \sum_k z_k c_k.
+       \end{aligned}
+
+    The advective sum is zero by :eq:`electroneutrality`, so the current
+    density, :meth:`current_density`, is that of diffusion and migration:
 
     .. math::
        :label: electrolyte-current
 
        \begin{aligned}
-         \mathbf{i}_l &= F \sum_k z_k \mathbf{N}_k \\
-           &= -\kappa \nabla \phi - F \sum_k z_k f D_k \nabla c_k, \\
-         \kappa &= \frac{F^2}{R T} \sum_k z_k^2 f D_k c_k,
+         \mathbf{i}_l &= -\kappa \nabla \phi - F \sum_k z_k f D_k \nabla c_k.
        \end{aligned}
 
-    with the electrolyte potential :math:`\phi`, the ionic
-    :meth:`conductivity` :math:`\kappa`, the current of diffusion,
-    :meth:`diffusion_current`, and a correction factor :math:`f` of every
-    diffusivity, e.g. Bruggeman's in a porous electrode. The first equality
-    defines the current as the charge that the ions carry. Inserting the
-    Nernst-Planck fluxes gives the second, as advection carries no charge by
-    :eq:`electroneutrality`. :meth:`current_density` computes the second
-    form. The transport, conduction and reaction models, e.g.
-    :class:`~sumfem.electrochemistry.NernstPlanck`,
-    :class:`~sumfem.electrochemistry.ElectrolyteConduction` and
-    :class:`~sumfem.electrochemistry.ButlerVolmer`, build their terms from
-    one electrolyte, so they agree on these quantities.
-
-    The transported ions have a field: their concentrations are unknowns,
-    each with a transport equation, e.g.
-    :class:`~sumfem.electrochemistry.NernstPlanck`, see
-    :func:`check_transported`. At most one ion :math:`b` has no field, see
-    :attr:`balanced`. Its concentration follows from
-    :eq:`electroneutrality`:
+    The migration sum defines the ionic :meth:`conductivity`:
 
     .. math::
-       :label: balanced-ion
+       :label: ionic-conductivity
 
        \begin{aligned}
-         c_b &= -\frac{1}{z_b} \sum_{k \neq b} z_k c_k.
+         \kappa &= \frac{F^2}{R T} \sum_k z_k^2 f D_k c_k.
        \end{aligned}
 
-    Its gradient is the same combination of the other ions' gradients:
+    Each transported ion has a concentration field, an unknown with a
+    transport equation. At most one ion, :attr:`balanced`, has none and
+    follows from :eq:`electroneutrality`. The fields come with the ``ions``,
+    see :attr:`Ion.concentration`, or later from :meth:`with_concentrations`.
+    Without ions, the electrolyte has a uniform composition.
 
-    .. math::
-       :label: balanced-ion-gradient
-
-       \begin{aligned}
-         \nabla c_b &= -\frac{1}{z_b} \sum_{k \neq b} z_k \nabla c_k.
-       \end{aligned}
-
-    :meth:`diffusion_charge` and :meth:`concentration_gradient` also apply
-    these equations to given quantities of the transported ions, in place of
-    their fields, see :func:`complete_by_electroneutrality`.
-
-    .. note::
-
-       Nothing keeps :math:`c_b` positive. Choose as :math:`b` the most
-       abundant ion of the supporting electrolyte, e.g. sulfate in a vanadium
-       electrolyte, and never an ion of a reaction. Check its minimum, e.g.
-       with
-       :meth:`~sumfem.electrochemistry.HalfCell.minimum_balanced_concentration`.
-
-    Without ions, the electrolyte has a uniform composition, and only
-    provides the constants, the temperature and the properties of the
-    solution.
-
-    Its constants, temperature and properties of the solution, and the
-    diffusivity of each ion, see :meth:`diffusivity`, are parameters named
-    ``"<name>.<parameter>"``, e.g. the temperature ``"<name>.T"``. Models
-    that share an electrolyte share these parameters. The temperature,
-    density and viscosity may instead be given as expressions, e.g. fields
-    of a heat equation or of a flow, which couples the models to them.
+    Its constants, the diffusivity of each ion, see :meth:`diffusivity`,
+    and, unless given as expressions, its temperature, density and
+    viscosity are parameters named ``"<name>.<parameter>"``, e.g. the
+    temperature ``"<name>.T"``.
 
     Args:
         name: Prefix of the parameter names.
@@ -180,9 +160,9 @@ class Electrolyte:
             concentrations in mol/m^3, see :meth:`positive_part`.
 
     Raises:
-        ValueError: If there are ions but none has a field, more than one
-            ion has none, the ion without one has no charge, or two ions
-            share a name.
+        ValueError: If more than one ion has no field while another has
+            one, the ion without one has no charge, or two ions share a
+            name.
     """
 
     _name: str
@@ -228,7 +208,8 @@ class Electrolyte:
         names = [ion.name for ion in ions]
         if len(set(names)) != len(names):
             raise ValueError(f"Ion names must be unique, got {names}.")
-        check_balance(ions)
+        if any(ion.concentration is not None for ion in ions):
+            check_balance(ions)
         self._name = name
         self._F = Parameter(
             f"{name}.F",
@@ -278,7 +259,66 @@ class Electrolyte:
         fields = {
             ion.name: ion.concentration for ion in ions if ion.concentration is not None
         }
-        self._concentrations = complete_by_electroneutrality(ions, fields, "fields")
+        self._concentrations = (
+            complete_by_electroneutrality(ions, fields, "fields") if fields else {}
+        )
+
+    def with_concentrations(
+        self, concentrations: typing.Mapping[str, Field]
+    ) -> typing.Self:
+        """Return a copy with the concentrations of the transported ions.
+
+        The copy shares every parameter of this electrolyte, e.g. its
+        temperature and diffusivities. The ion without a field follows from
+        :eq:`electroneutrality`.
+
+        Args:
+            concentrations: The concentration field of each transported
+                ion, by ion name.
+
+        Returns:
+            The copy with the concentrations.
+
+        Raises:
+            ValueError: If this electrolyte has concentrations already, a
+                concentration belongs to no ion of it, or the ions without a
+                field are not exactly one ion with a charge, see
+                :func:`check_balance`.
+        """
+        if self._concentrations:
+            raise ValueError(
+                f"The electrolyte {self._name!r} has its concentrations already."
+            )
+        unknown = sorted(set(concentrations) - set(self._ions))
+        if unknown:
+            raise ValueError(
+                f"Concentrations were given for {unknown}, which are not ions of "
+                f"the electrolyte {self._name!r}."
+            )
+        ions = [
+            dataclasses.replace(ion, concentration=concentrations.get(ion.name))
+            for ion in self._ions.values()
+        ]
+        check_balance(ions)
+        bound = copy.copy(self)
+        bound._ions = types.MappingProxyType({ion.name: ion for ion in ions})
+        bound._concentrations = complete_by_electroneutrality(
+            ions, concentrations, "fields"
+        )
+        return bound
+
+    def _check_concentrations(self) -> None:
+        """Check that the electrolyte has its concentrations.
+
+        Raises:
+            ValueError: If the electrolyte has ions but no concentrations, see
+                :meth:`with_concentrations`.
+        """
+        if self._ions and not self._concentrations:
+            raise ValueError(
+                f"The electrolyte {self._name!r} has no concentrations. "
+                "Take an electrolyte with them from with_concentrations()."
+            )
 
     @property
     def name(self) -> str:
@@ -292,7 +332,40 @@ class Electrolyte:
 
     @property
     def balanced(self) -> str | None:
-        """Name of the ion that follows from electroneutrality, if any."""
+        r"""Name of the ion that follows from electroneutrality, if any.
+
+        The concentration of this ion :math:`b` solves
+        :eq:`electroneutrality`:
+
+        .. math::
+           :label: balanced-ion
+
+           \begin{aligned}
+             c_b &= -\frac{1}{z_b} \sum_{k \neq b} z_k c_k.
+           \end{aligned}
+
+        Its gradient is the same combination of the other ions' gradients:
+
+        .. math::
+           :label: balanced-ion-gradient
+
+           \begin{aligned}
+             \nabla c_b &= -\frac{1}{z_b} \sum_{k \neq b} z_k \nabla c_k.
+           \end{aligned}
+
+        .. note::
+
+           Nothing keeps :math:`c_b` positive. Choose as :math:`b` the most
+           abundant ion of the supporting electrolyte, e.g. sulfate in a
+           vanadium electrolyte, and never an ion of a reaction. Check its
+           minimum, e.g. with
+           :meth:`~sumfem.electrochemistry.HalfCell.minimum_balanced_concentration`.
+
+        ``None`` if every ion has a field, or the electrolyte has no
+        concentrations.
+        """
+        if not self._concentrations:
+            return None
         for ion in self._ions.values():
             if ion.concentration is None:
                 return ion.name
@@ -354,7 +427,15 @@ class Electrolyte:
 
         Args:
             name: Name of the ion.
+
+        Returns:
+            The concentration of the ion.
+
+        Raises:
+            ValueError: If the electrolyte has no concentrations, see
+                :meth:`with_concentrations`.
         """
+        self._check_concentrations()
         return self._concentrations[name]
 
     def diffusivity(self, name: str) -> Parameter:
@@ -368,7 +449,7 @@ class Electrolyte:
     def conductivity(
         self, correction: ufl.core.expr.Expr | float = 1.0
     ) -> ufl.core.expr.Expr:
-        r"""The ionic conductivity :math:`\kappa` of :eq:`electrolyte-current`.
+        r"""The ionic conductivity :math:`\kappa` of :eq:`ionic-conductivity`.
 
         Args:
             correction: The correction factor :math:`f` of every diffusivity, e.g.
@@ -403,7 +484,8 @@ class Electrolyte:
             The gradient.
 
         Raises:
-            ValueError: If a transported ion has no gradient.
+            ValueError: If a transported ion has no gradient, or the
+                electrolyte has no concentrations.
 
         Example:
             Here the vanadium ions and protons have piecewise constant
@@ -415,6 +497,7 @@ class Electrolyte:
                      for name in ("V2", "V3", "H")}
                 grad_sulfate = electrolyte.concentration_gradient("SO4", G)
         """
+        self._check_concentrations()
         if gradients is None:
             return ufl.grad(self.concentration(name))
         return complete_by_electroneutrality(
@@ -439,7 +522,8 @@ class Electrolyte:
             The charge of diffusion.
 
         Raises:
-            ValueError: If a transported ion has no value.
+            ValueError: If a transported ion has no value, or the
+                electrolyte has no concentrations.
 
         Example:
             At an inlet, the values of the vanadium ions depend on the state
@@ -451,6 +535,7 @@ class Electrolyte:
                     {"V2": 1000.0 * soc, "V3": 1000.0 * (1 - soc), "H": 4000.0}
                 )
         """
+        self._check_concentrations()
         concentrations = (
             self._concentrations
             if values is None

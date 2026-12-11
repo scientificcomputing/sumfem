@@ -1,6 +1,8 @@
 """An electrolyte of ions: the ions as given, what the electrolyte derives
 from them, and the models of a vanadium electrode built on it."""
 
+import dataclasses
+
 import pytest
 import sympy.physics.units as syu
 import ufl
@@ -168,13 +170,48 @@ def test_the_current_is_the_charge_the_ions_carry(domain, square):
             lambda c: [Ion("H", 1, 1.0, c), Ion("A", -1, 1.0), Ion("B", -1, 1.0)],
             "At most",
         ),
-        (lambda c: [Ion("A", -1, 1.0)], "at least one"),
     ],
 )
 def test_invalid_ions_are_rejected(domain, ions, message):
     c = Field("c", domain, ("Lagrange", 1), unit=CONCENTRATION)
     with pytest.raises(ValueError, match=message):
         Electrolyte("e", domain, ions(c))
+
+
+def test_an_electrolyte_without_concentrations_takes_them_in_a_copy(domain):
+    """The copy shares the parameters, and the original keeps no concentrations."""
+    ions = [dataclasses.replace(ion, concentration=None) for ion in vanadium(domain)]
+    electrolyte = Electrolyte("e", domain, ions, temperature=300.0)
+    assert electrolyte.balanced is None
+    for undefined in (
+        lambda e: e.concentration("V2"),
+        lambda e: e.conductivity(1.0),
+        lambda e: e.diffusion_charge(),
+    ):
+        with pytest.raises(ValueError, match="no concentrations"):
+            undefined(electrolyte)
+
+    concentrations = {ion.name: ion.concentration for ion in vanadium(domain)}
+    del concentrations["SO4"]
+    bound = electrolyte.with_concentrations(concentrations)
+    assert type(bound) is Electrolyte and bound is not electrolyte
+    assert bound.balanced == "SO4"
+    assert bound.concentration("V2") is concentrations["V2"]
+    for shared in ("F", "R", "T", "floor", "density", "viscosity"):
+        assert getattr(bound, shared) is getattr(electrolyte, shared)
+    assert bound.diffusivity("H") is electrolyte.diffusivity("H")
+    assert electrolyte["V2"].concentration is None
+    with pytest.raises(ValueError, match="no concentrations"):
+        electrolyte.concentration("V2")
+
+    with pytest.raises(ValueError, match="already"):
+        bound.with_concentrations(concentrations)
+    with pytest.raises(ValueError, match="not ions of"):
+        electrolyte.with_concentrations({**concentrations, "Cl": concentrations["H"]})
+    with pytest.raises(ValueError, match="At most"):
+        electrolyte.with_concentrations({"V2": concentrations["V2"]})
+    with pytest.raises(ValueError, match="at least one"):
+        Electrolyte("e", domain, [Ion("A", -1, 1.0)]).with_concentrations({})
 
 
 def test_transport_needs_a_transported_ion_of_the_electrolyte(domain):

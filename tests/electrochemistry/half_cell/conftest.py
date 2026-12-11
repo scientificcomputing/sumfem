@@ -24,6 +24,7 @@ import ufl
 
 from sumfem.discrete import MeshData
 from sumfem.electrochemistry import (
+    Electrolyte,
     HalfCell,
     Ion,
     PorousElectrode,
@@ -416,12 +417,22 @@ COUPLE = RedoxCouple(
 
 
 def half_cell(
-    domain: Domain, porous=None, couple=None, cls=RedoxHalfCell, **kwargs
+    domain: Domain,
+    porous=None,
+    couple=None,
+    cls=RedoxHalfCell,
+    density=PARAMETERS["rho"],
+    viscosity=PARAMETERS["mu"],
+    **kwargs,
 ) -> HalfCell:
-    """The negative half-cell of the examples, by default with their couple."""
+    """The negative half-cell of the examples, by default with their couple and
+    the density and viscosity of their electrolyte."""
+    electrolyte = Electrolyte(
+        "electrolyte", domain, IONS, density=density, viscosity=viscosity
+    )
     return cls(
         domain,
-        IONS,
+        electrolyte,
         RESERVOIR,
         COUPLE if couple is None else couple,
         electrode(domain) if porous is None else porous,
