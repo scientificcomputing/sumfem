@@ -106,6 +106,7 @@ import sympy.physics.units as syu
 from sumfem import discrete, solvers, symbolic
 from sumfem.electrochemistry import (
     DarcyFlow,
+    Electrolyte,
     FlowSpec,
     FullCell,
     HalfCellSpec,
@@ -216,18 +217,37 @@ acid = {
 }
 # -
 
+# Each side has its own
+# {py:class}`Electrolyte <sumfem.electrochemistry.Electrolyte>` on the domain
+# of the cell. The electrolytes have the viscosity of water, as theirs:
+
+# +
+viscosity = 1e-3 * syu.pascal * syu.second
+negative_electrolyte = Electrolyte(
+    "negative_electrolyte",
+    domain,
+    create_ions("V2", "V3", (2, 3), 2.4e-10 * diffusivity),
+    viscosity=viscosity,
+)
+positive_electrolyte = Electrolyte(
+    "positive_electrolyte",
+    domain,
+    create_ions("VO", "VO2", (2, 1), 3.9e-10 * diffusivity),
+    viscosity=viscosity,
+)
+# -
+
 # A {py:class}`HalfCellSpec <sumfem.electrochemistry.HalfCellSpec>` gathers
-# what a side of the cell is made of: the ions of its electrolyte and their
-# initial concentrations, its couple, and the properties of its electrode.
+# what a side of the cell is made of: its electrolyte and the initial
+# concentrations of its ions, its couple, and the properties of its electrode.
 # The full cell makes a
 # {py:class}`RedoxHalfCell <sumfem.electrochemistry.RedoxHalfCell>` of each
 # side, see {doc}`vanadium_half_cell_1d`. Both electrodes are the carbon
-# felt of Shah et al.'s Tables 3 and 5: its porosity, the conductivity of
-# its fibres and their specific area, the distance between the fibres,
+# felt of Shah et al.'s Tables 3 and 5: its porosity, its specific area,
+# the conductivity of its fibers, the distance between the fibers,
 # which sets the piston velocities, {eq}`piston-velocity`, and their
 # diameter and the Kozeny-Carman constant, which set the permeability of the
-# flow, {py:func}`kozeny_carman <sumfem.models.kozeny_carman>`. The electrolytes have
-# the viscosity of water, as theirs:
+# flow, {py:func}`kozeny_carman <sumfem.models.kozeny_carman>`:
 
 # +
 carbon_felt = dict(
@@ -237,16 +257,15 @@ carbon_felt = dict(
     fiber_distance=10.0 * syu.micrometer,
     fiber_diameter=10.0 * syu.micrometer,
     kozeny_carman_constant=5.55,
-    viscosity=1e-3 * syu.pascal * syu.second,
 )
 negative = HalfCellSpec(
-    ions=create_ions("V2", "V3", (2, 3), 2.4e-10 * diffusivity),
+    electrolyte=negative_electrolyte,
     reservoir={"V2": charged, "V3": discharged, **acid},
     couple=negative_couple,
     **carbon_felt,
 )
 positive = HalfCellSpec(
-    ions=create_ions("VO", "VO2", (2, 1), 3.9e-10 * diffusivity),
+    electrolyte=positive_electrolyte,
     reservoir={"VO": discharged, "VO2": charged, **acid},
     couple=positive_couple,
     **carbon_felt,
@@ -558,9 +577,7 @@ for mode, density_of_mode, steps in schedule:
         if stop:
             break
     if mode == "charge":
-        local_charge.interpolate(
-            dolfinx.fem.Expression(disc[local], space.element.interpolation_points)
-        )
+        disc.interpolate(local, local_charge)
 times = np.array([r[0] for r in records])
 modes = np.array([r[1] for r in records])
 voltage = np.array([r[2] for r in records])

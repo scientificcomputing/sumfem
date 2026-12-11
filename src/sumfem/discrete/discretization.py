@@ -56,7 +56,7 @@ from ..symbolic.transfer import Transfer
 from . import expressions  # noqa: F401  (registers expressions)
 from .counterpart import counterpart
 from .domain_maps import DomainMaps
-from .values import Value, assign
+from .values import Value, assign, interpolate_expression
 
 __all__ = ["Discretization", "discretize"]
 
@@ -496,6 +496,26 @@ class Discretization:
                 assign(function, typing.cast(Value, value), si_factor(unit))
             if isinstance(terminal, Parameter):
                 self._unset.discard(terminal)
+
+    def interpolate(
+        self, expr: ufl.core.expr.Expr, function: dolfinx.fem.Function
+    ) -> None:
+        """Interpolate a symbolic expression into a function.
+
+        The expression may combine terminals of a subdomain and of its
+        parent, e.g. the concentrations of an electrode and the parameters
+        of the whole cell, see :meth:`compile_expression`.
+
+        Args:
+            expr: The expression.
+            function: The function to set, e.g. for output.
+
+        Raises:
+            ValueError: If the expression's shape is not the function's.
+        """
+        interpolate_expression(
+            function, self.compile_expression(expr, function.function_space)
+        )
 
     def compile_expression(
         self, expr: ufl.core.expr.Expr, space: dolfinx.fem.FunctionSpace

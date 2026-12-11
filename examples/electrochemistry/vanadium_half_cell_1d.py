@@ -21,7 +21,7 @@
 # not flow, and a reservoir at one side of the electrode holds the
 # concentrations constant, which lets it supply reactants and remove
 # products. The demo shows how sumfem solves the coupled equations of charge
-# and of the ions with the reaction at the fibres, not the operation of a
+# and of the ions with the reaction at the fibers, not the operation of a
 # real flow battery.
 #
 # The electrode runs galvanostatically: we prescribe the current density,
@@ -48,7 +48,7 @@
 # The electrode, of porosity $\varepsilon$, holds two phases that overlap
 # everywhere:
 #
-# - the solid, a mat of carbon fibres, of potential $\phi_s$;
+# - the solid, a mat of carbon fibers, of potential $\phi_s$;
 # - the electrolyte, which fills the pores, of potential $\phi_l$.
 #
 # The electrolyte holds five ions, $\mathrm{V^{2+}}$, $\mathrm{V^{3+}}$,
@@ -166,8 +166,8 @@ domain = symbolic.Domain.from_mesh("cell", interval, length_scale=width)
 # -
 
 # The porous electrode, which fills the interval, is a carbon felt, a mat
-# of carbon fibres. We give its porosity, the conductivity of its fibres,
-# their specific area and their diameter, see
+# of carbon fibers. We give its porosity, its specific area, the
+# conductivity of its fibers and their diameter, see
 # {py:class}`PorousElectrode <sumfem.electrochemistry.PorousElectrode>`.
 # The specific area is given independently of the diameter. The diameter,
 # the Kozeny-Carman constant and the pore length of Ergun's drag matter only
@@ -193,10 +193,11 @@ electrode = PorousElectrode(
 # $\mathrm{V^{3+}}$ were measured in the concentrated vanadium electrolyte
 # of a flow battery {footcite}`MunozPerales2022` (Table I).
 #
-# The reservoir names the transported ions, whose concentrations are
-# unknowns with the balances of {eq}`half-cell`. Sulfate is not among them.
-# Its concentration follows from electroneutrality, {eq}`electroneutrality`,
-# which for this electrolyte reads
+# The reservoir gives the ions whose concentrations are unknowns, each with
+# a balance of {eq}`half-cell`. Sulfate moves as well, but its
+# concentration follows from electroneutrality, {eq}`electroneutrality`,
+# instead of a balance of its own. For this electrolyte, electroneutrality
+# reads
 #
 # $$
 # \begin{aligned}

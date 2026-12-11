@@ -735,3 +735,32 @@ def test_an_indicator_needs_its_markers_on_the_mesh(square):
     model = Source("source", u, domain.indicator("Electrode"))
     with pytest.raises(KeyError, match="Electrode"):
         discretize([model], DomainMaps({domain: square()}))
+
+
+@pytest.mark.parametrize("element", [("Lagrange", 3), ("N1curl", 2)])
+def test_expressions_of_a_subdomain_and_its_parent_are_interpolated(element):
+    """A field of the electrode set from a parameter of the whole rectangle,
+    and an expression of both interpolated into a function of the
+    electrode's mesh, as for output."""
+    domain = Domain("rectangle", "triangle")
+    electrode = Subdomain("electrode", domain, 2, "Electrode")
+    c = Field("c", electrode, ("Lagrange", 3))
+    k = Parameter("k", domain, default=2.0)
+    disc = discretize([c, k], DomainMaps({domain: create_split_rectangle()}))
+    x = ufl.SpatialCoordinate(electrode)
+    disc.set({c: k * x[0] ** 3 + x[1] ** 2})
+    mesh = disc.function(c).function_space.mesh
+    X = ufl.SpatialCoordinate(mesh)
+    exact = 2.0 * X[0] ** 3 + X[1] ** 2
+    assert norm(disc.function(c) - exact) < 1e-12
+    if element[0] == "Lagrange":
+        expr, expected = c / (c + k), exact / (exact + 2.0)
+    else:
+        expr, expected = k * ufl.grad(c), 2.0 * ufl.grad(exact)
+    space = dolfinx.fem.functionspace(mesh, element)
+    function, interpolant = dolfinx.fem.Function(space), dolfinx.fem.Function(space)
+    disc.interpolate(expr, function)
+    interpolant.interpolate(
+        dolfinx.fem.Expression(expected, space.element.interpolation_points)
+    )
+    assert norm(function - interpolant) < 1e-12

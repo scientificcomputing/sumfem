@@ -14,7 +14,7 @@ import sympy
 
 from sumfem.symbolic import ExpressionOrDefault
 
-from ..materials import Ion, RedoxCouple
+from ..materials import Electrolyte, RedoxCouple
 from ..models import DarcyFlow, ElectrodeFlow, FlowSetup
 
 __all__ = ["FlowSpec", "HalfCellSpec", "MembraneSpec"]
@@ -30,17 +30,17 @@ PROTONS = "H"
 class HalfCellSpec:
     """One side of a full cell: its electrolyte, its couple and its electrode.
 
-    The properties of the electrode and the electrolyte, from the porosity
-    on, are each an expression, used as given, e.g. a field of another model
-    such as the porosity of a compressed felt or a viscosity of the
-    temperature, or the default of the parameter the cell creates, see
-    :func:`~sumfem.symbolic.expression_or_parameter`. The reservoir
-    concentrations are values: with flow, the tanks change them.
+    The properties of the electrode, from the porosity on, are each an
+    expression, used as given, e.g. a field of another model such as the
+    porosity of a compressed felt, or the default of the parameter the cell
+    creates, see :func:`~sumfem.symbolic.expression_or_parameter`. The
+    reservoir concentrations are values: with flow, the tanks change them.
 
     Attributes:
-        ions: The ions of the electrolyte, see :class:`RedoxHalfCell`.
-            Water, ``"H2O"``, if transported, must be an ion of both sides,
-            since the water moves through the membrane.
+        electrolyte: The electrolyte of the side, see :class:`RedoxHalfCell`,
+            on the domain of the cell. Its density and viscosity are also
+            those of the flow. Water, ``"H2O"``, if transported, must be an
+            ion of both sides, since the water moves through the membrane.
         reservoir: The initial concentration of each transported ion, see
             :class:`RedoxHalfCell`, and with flow, that of its tank. The
             protons, ``"H"``, must be one of them.
@@ -61,17 +61,12 @@ class HalfCellSpec:
         kozeny_carman_constant: The Kozeny-Carman constant of the
             permeability with flow, see
             :func:`~sumfem.models.kozeny_carman`.
-        density: The density of the electrolyte, in kg/m^3 or with units.
-        viscosity: The dynamic viscosity of the electrolyte, in Pa s or with
-            units, which the flow and the mass transfer share.
-        temperature: The temperature of the electrolyte, in K, e.g. the field
-            of a heat equation.
 
     Raises:
         ValueError: If the side does not transport protons.
     """
 
-    ions: tuple[Ion, ...]
+    electrolyte: Electrolyte
     reservoir: typing.Mapping[str, float | sympy.Expr]
     couple: RedoxCouple
     porosity: ExpressionOrDefault
@@ -80,9 +75,6 @@ class HalfCellSpec:
     fiber_distance: ExpressionOrDefault = None
     fiber_diameter: ExpressionOrDefault = None
     kozeny_carman_constant: ExpressionOrDefault = None
-    density: ExpressionOrDefault = 1399.8
-    viscosity: ExpressionOrDefault = 6.963e-3
-    temperature: ExpressionOrDefault = 298.15
 
     def __post_init__(self) -> None:
         if PROTONS not in self.reservoir:

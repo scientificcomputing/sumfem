@@ -142,7 +142,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 #   and linear in each cell.
 # ```
 #
-# The degree of freedom of $\lambda$ on a facet is its value at the centre
+# The degree of freedom of $\lambda$ on a facet is its value at the center
 # $\mathbf{x}_F$. As $\lambda$ is linear in each cell, this value is its
 # mean over the facet, as in {eq}`volumes-hybrid-means`:
 #
@@ -208,7 +208,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # $\mathbf{n} = \mathbf{n}_{K^+F}$ for the normal out of $K^+$, as in the
 # two-point scheme. We write $\lambda^\pm$ for the restrictions
 # $\lambda_{K^\pm}$ of $\lambda$. Both take the shared value $\lambda_F$ at
-# the centre of $F$, but their gradients differ. The facet balance
+# the center of $F$, but their gradients differ. The facet balance
 # {eq}`volumes-hybrid-facet-balance` then makes the normal diffusive flux of
 # $\lambda$ continuous across $F$:
 #
@@ -311,7 +311,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # For a linear $u$, both replacements are exact, and $p_K = u$.
 #
 # We define the remainder of a facet as the misfit between the facet mean
-# $\lambda_F$ and the expansion $p_K$ at the centre $\mathbf{x}_F$ of the
+# $\lambda_F$ and the expansion $p_K$ at the center $\mathbf{x}_F$ of the
 # facet:
 #
 # $$
@@ -322,9 +322,9 @@ from sumfem.post_processing import evaluate_over_line, norm
 # $$ (volumes-hybrid-misfit)
 #
 # For the means of a smooth $u$, the remainder is of second order. The
-# centre $\mathbf{x}_F$ is the mean of the coordinates over $F$, so the
+# center $\mathbf{x}_F$ is the mean of the coordinates over $F$, so the
 # linear term of the Taylor expansion of $u$ about $\mathbf{x}_F$ has zero
-# mean over $F$, and the facet mean is the value at the centre up to
+# mean over $F$, and the facet mean is the value at the center up to
 # second-order terms:
 #
 # $$
@@ -355,7 +355,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # The remainder measures the part of $u$ that the linear $p_K$ leaves out.
 #
 # The linear $\lambda_K$ equals its Taylor expansion about $\mathbf{c}_K$.
-# At the centre $\mathbf{x}_F$, where it takes the value $\lambda_F$, the
+# At the center $\mathbf{x}_F$, where it takes the value $\lambda_F$, the
 # expansion reads:
 #
 # $$
@@ -365,7 +365,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-hybrid-taylor)
 #
-# With $\nabla_K u = \nabla \lambda_K$, the centres of the facets drop out of
+# With $\nabla_K u = \nabla \lambda_K$, the centers of the facets drop out of
 # {eq}`volumes-hybrid-misfit`, and every remainder of the cell is the same:
 #
 # $$
@@ -375,7 +375,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # $$ (volumes-hybrid-remainder)
 #
 # On an affine simplex, each vertex lies on $d$ of the $d + 1$ facets, so the
-# centroid is the mean of the centres of the facets:
+# centroid is the mean of the centers of the facets:
 #
 # $$
 # \begin{aligned}
@@ -384,8 +384,8 @@ from sumfem.post_processing import evaluate_over_line, norm
 # $$ (volumes-hybrid-centroid-facets)
 #
 # At $\mathbf{c}_K$, a linear function takes the mean of its values at the
-# centres of the facets. The linear $\lambda_K$ takes the value $\lambda_F$
-# at the centre of each facet, by {eq}`volumes-hybrid-crouzeix-raviart`, so
+# centers of the facets. The linear $\lambda_K$ takes the value $\lambda_F$
+# at the center of each facet, by {eq}`volumes-hybrid-crouzeix-raviart`, so
 # $\lambda_K(\mathbf{c}_K)$ is the mean of the facet unknowns of $K$. The
 # remainder is the mean of the facet unknowns of $K$ minus $u_K$:
 #
@@ -560,7 +560,7 @@ from sumfem.post_processing import evaluate_over_line, norm
 # $$ (volumes-hybrid-energy-cell)
 #
 # The basis function $\varphi_F$ of a facet unknown is dual to the degrees
-# of freedom: it is one at the centre of $F$ and zero at the centres of the
+# of freedom: it is one at the center of $F$ and zero at the centers of the
 # other facets. It is linear in each cell, so these are its means over the
 # facets. For each cell $K$ of $F$, the divergence theorem gives the integral
 # of its gradient over $K$, as in {eq}`volumes-hybrid-mean-gradient`. Its

@@ -26,7 +26,7 @@ from sumfem.symbolic import (
     Subdomain,
     expression_or_parameter,
 )
-from sumfem.symbolic.si import CONCENTRATION, DENSITY, VISCOSITY
+from sumfem.symbolic.si import CONCENTRATION
 
 from ..materials import Electrolyte, PorousElectrode
 from ..models import ElectrodeFlow, FlowSetup, ProtonExchangeMembrane
@@ -100,7 +100,8 @@ class FullCell:
         name: Prefix of the cell's own parameters and models.
 
     Raises:
-        ValueError: If only one side transports water.
+        ValueError: If only one side transports water, or if the
+            electrolytes of the two sides have the same name.
     """
 
     _domain: Domain
@@ -163,6 +164,11 @@ class FullCell:
                 f"Water, {WATER!r}, moves through the membrane, so both sides or "
                 "neither must transport it."
             )
+        if negative.electrolyte.name == positive.electrolyte.name:
+            raise ValueError(
+                "The electrolytes of the two sides must have different names, "
+                f"got {negative.electrolyte.name!r} for both."
+            )
         self._domain = domain
         self._name = name
         self._spec = flow
@@ -190,15 +196,14 @@ class FullCell:
         electrodes = {
             side: self._create_electrode(side, spec) for side, spec in specs.items()
         }
-        properties = {
-            side: self._create_properties(side, spec) for side, spec in specs.items()
-        }
-        self._create_flow(electrodes, properties, degree)
+        self._create_flow(
+            electrodes,
+            {side: spec.electrolyte for side, spec in specs.items()},
+            degree,
+        )
         self._half_cells = types.MappingProxyType(
             {
-                side: self._create_half_cell(
-                    side, spec, element, electrodes[side], *properties[side]
-                )
+                side: self._create_half_cell(side, spec, element, electrodes[side])
                 for side, spec in specs.items()
             }
         )
@@ -255,50 +260,17 @@ class FullCell:
             kozeny_carman_constant=spec.kozeny_carman_constant,
         )
 
-    def _create_properties(
-        self, side: str, spec: HalfCellSpec
-    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-        """Create the density and the viscosity of a side's electrolyte.
-
-        Each is a parameter of the side's electrolyte, or the given
-        expression. The side's half-cell and the flow share them.
-
-        Args:
-            side: ``"negative"`` or ``"positive"``.
-            spec: The specification of the side.
-
-        Returns:
-            The density and the viscosity.
-        """
-        domain = self._subdomains[f"{side.capitalize()}Electrode"]
-        density = expression_or_parameter(
-            f"{side}_electrolyte.density",
-            spec.density,
-            domain,
-            unit=DENSITY,
-            doc="Density",
-        )
-        viscosity = expression_or_parameter(
-            f"{side}_electrolyte.viscosity",
-            spec.viscosity,
-            domain,
-            unit=VISCOSITY,
-            doc="Dynamic viscosity",
-        )
-        return density, viscosity
-
     def _create_flow(
         self,
         electrodes: typing.Mapping[str, PorousElectrode],
-        properties: typing.Mapping[str, tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]],
+        electrolytes: typing.Mapping[str, Electrolyte],
         degree: int,
     ) -> None:
         """Create the flow of the electrolytes and its inlet velocity, if any.
 
         Args:
             electrodes: The electrodes, by side.
-            properties: The density and the viscosity of each side's
-                electrolyte.
+            electrolytes: The electrolytes, by side.
             degree: The degree of the Lagrange elements of the unknowns.
         """
         spec, name, domain = self._spec, self._name, self._domain
@@ -331,10 +303,10 @@ class FullCell:
                 }
             ),
             viscosities=types.MappingProxyType(
-                {side: viscosity for side, (_, viscosity) in properties.items()}
+                {side: e.viscosity for side, e in electrolytes.items()}
             ),
             densities=types.MappingProxyType(
-                {side: density for side, (density, _) in properties.items()}
+                {side: e.density for side, e in electrolytes.items()}
             ),
             inlets=types.MappingProxyType(
                 {side: f"{side.capitalize()}Inlet" for side in SIDES}
@@ -354,8 +326,6 @@ class FullCell:
         spec: HalfCellSpec,
         element: tuple[str, int],
         electrode: PorousElectrode,
-        density: ufl.core.expr.Expr,
-        viscosity: ufl.core.expr.Expr,
     ) -> RedoxHalfCell:
         """Create the half-cell of a side, with its unknowns on their subdomains.
 
@@ -364,8 +334,6 @@ class FullCell:
             spec: The specification of the side.
             element: The element of the unknowns.
             electrode: The electrode of the side.
-            density: The density of the side's electrolyte.
-            viscosity: The viscosity of the side's electrolyte.
 
         Returns:
             The half-cell, whose collector and membrane are volumes of the
@@ -394,17 +362,9 @@ class FullCell:
         if self._water is not None:
             concentrations[WATER] = self._water
         flow = self._flow
-        electrolyte = Electrolyte(
-            f"{side}_electrolyte",
-            electrode_domain,
-            spec.ions,
-            density=density,
-            viscosity=viscosity,
-            temperature=spec.temperature,
-        )
         return RedoxHalfCell(
             electrode_domain,
-            electrolyte,
+            spec.electrolyte,
             spec.reservoir,
             spec.couple,
             electrode,

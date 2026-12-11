@@ -1054,10 +1054,7 @@ class HalfCell(abc.ABC):
         assert e.balanced is not None
         space = discretization.function_space(next(iter(self._concentrations.values())))
         balanced = dolfinx.fem.Function(space)
-        expression = discretization[e.concentration(e.balanced)]
-        balanced.interpolate(
-            dolfinx.fem.Expression(expression, space.element.interpolation_points)
-        )
+        discretization.interpolate(e.concentration(e.balanced), balanced)
         owned = space.dofmap.index_map.size_local * space.dofmap.index_map_bs
         local = balanced.x.array[:owned].min(initial=np.inf)
         return float(space.mesh.comm.allreduce(local, op=MPI.MIN))
