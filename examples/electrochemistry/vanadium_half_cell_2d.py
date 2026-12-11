@@ -71,9 +71,10 @@
 # - The membrane passes the current of the cell as protons.
 # - The reaction uses the concentrations $c_s$ at the surface of the fibers.
 #   Mass transfer at the rate $k_m (c - c_s)$ ties them to the
-#   concentrations $c$ in the pores. The mass-transfer coefficient $k_m$
-#   follows from the correlation of {footcite}`Krishnamurthy2011`, see
-#   {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`.
+#   concentrations $c$ in the pores, {eq}`mass-transfer-balance`. The
+#   mass-transfer coefficient $k_m$ follows from the correlation of
+#   {footcite}`Krishnamurthy2011`, {eq}`mass-transfer-correlation`, see
+#   {py:class}`~sumfem.electrochemistry.FiberCorrelation`.
 #
 # These are the boundary conditions and kinetics of
 # {footcite}`Aghabarari2026` (Sections II B 4 and II C). The flow is steady
@@ -95,6 +96,7 @@ import ufl
 from sumfem import discrete, solvers, symbolic
 from sumfem.electrochemistry import (
     Electrolyte,
+    FiberCorrelation,
     FiniteVolumeHalfCell,
     HalfCell,
     Ion,
@@ -249,7 +251,8 @@ electrolyte = Electrolyte(
 
 # The half-cell is the negative one of {doc}`vanadium_half_cell_1d`, with its
 # couple. Its `velocity` is the superficial velocity of the flow, which
-# carries the ions and drives the mass transfer to the fibers. The ions leave
+# carries the ions and drives the `mass_transfer` to the fibers, a
+# {py:class}`~sumfem.electrochemistry.FiberCorrelation`. The ions leave
 # with the flow at the `outlet`, and the membrane passes the current as
 # protons with `proton_flux`.
 #
@@ -268,6 +271,7 @@ couple = RedoxCouple(
     formal_potential=-0.36 * syu.volt,
     oxidation_on_discharge=True,
 )
+mass_transfer = FiberCorrelation()
 cell = FiniteVolumeHalfCell(
     domain,
     electrolyte,
@@ -275,6 +279,7 @@ cell = FiniteVolumeHalfCell(
     couple,
     electrode,
     velocity=darcy.superficial_velocity,
+    mass_transfer=mass_transfer,
     outlet=("Outlet",),
     inlet=("Inlet",),
     proton_flux=True,
@@ -318,8 +323,8 @@ assert np.isclose(outflow, v_in * width, rtol=1e-8)
 # number](https://dimless.org/docs/numbers/reynolds/) $\rho |\mathbf{u}| d /
 # \mu$ of the fiber diameter $d$. This Reynolds number sets the [Sherwood
 # number](https://dimless.org/docs/numbers/sherwood/)
-# $k_m d / D$ of the mass transfer by the correlation of
-# {py:class}`~sumfem.electrochemistry.MassTransferButlerVolmer`. Along the
+# $k_m d / D$ of the mass transfer by the correlation
+# {eq}`mass-transfer-correlation`. Along the
 # electrode, the [mass Péclet
 # number](https://dimless.org/docs/numbers/mass-peclet/) $v_{\text{in}} H / D$
 # of V²⁺ compares the transport by the flow with diffusion. We print the
@@ -328,7 +333,8 @@ assert np.isclose(outflow, v_in * width, rtol=1e-8)
 
 # +
 reaction = cell.reaction
-reynolds = disc.assemble_scalar(reaction.reynolds_number() * domain.dx()) / area
+reynolds_number = mass_transfer.reynolds_number(reaction)
+reynolds = disc.assemble_scalar(reynolds_number * domain.dx()) / area
 d_V2 = float(disc.value(cell.electrolyte.diffusivity("V2")))
 d_fiber = float(disc.value(electrode.fiber_diameter))
 (k_V2, _) = reaction.mass_transfer_coefficients()
@@ -420,6 +426,7 @@ def charge_near_end(
         couple,
         electrode,
         velocity=darcy.superficial_velocity,
+        mass_transfer=mass_transfer,
         outlet=("Outlet",),
         proton_flux=True,
         **options,

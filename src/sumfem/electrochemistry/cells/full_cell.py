@@ -376,7 +376,7 @@ class FullCell:
             spec.couple,
             electrode,
             velocity=None if flow is None else flow.velocity(side),
-            fiber_distance=spec.fiber_distance,
+            mass_transfer=spec.mass_transfer,
             collector=None,
             membrane=None,
             outlet=() if flow is None else (f"{prefix}Outlet",),

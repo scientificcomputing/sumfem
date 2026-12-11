@@ -15,7 +15,7 @@ import sympy
 from sumfem.symbolic import ExpressionOrDefault
 
 from ..materials import Electrolyte, RedoxCouple
-from ..models import DarcyFlow, ElectrodeFlow, FlowSetup
+from ..models import DarcyFlow, ElectrodeFlow, FlowSetup, MassTransfer
 
 __all__ = ["FlowSpec", "HalfCellSpec", "MembraneSpec"]
 
@@ -50,14 +50,12 @@ class HalfCellSpec:
             with units.
         specific_area: The specific area of the electrode, in 1/m or with
             units.
-        fiber_distance: The mean distance between the fibers, in m or with
-            units, which limits the kinetics by the piston velocities, see
-            :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`.
-            ``None`` for kinetics without them, limited by the flow's mass
-            transfer with flow.
+        mass_transfer: The mass transfer to the fibers that limits the
+            kinetics, see :class:`RedoxHalfCell`, or ``None`` for kinetics
+            without it.
         fiber_diameter: The diameter of the electrode's fibers, in m or with
-            units, for the permeability with flow, and the mass transfer
-            without a fiber distance.
+            units, for the permeability with flow, and a mass transfer that
+            needs it.
         kozeny_carman_constant: The Kozeny-Carman constant of the
             permeability with flow, see
             :func:`~sumfem.models.kozeny_carman`.
@@ -72,7 +70,7 @@ class HalfCellSpec:
     porosity: ExpressionOrDefault
     conductivity: ExpressionOrDefault
     specific_area: ExpressionOrDefault
-    fiber_distance: ExpressionOrDefault = None
+    mass_transfer: MassTransfer | None = None
     fiber_diameter: ExpressionOrDefault = None
     kozeny_carman_constant: ExpressionOrDefault = None
 

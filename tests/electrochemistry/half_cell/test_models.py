@@ -14,10 +14,12 @@ from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
     DiscontinuousHalfCell,
     Electrolyte,
+    FiberCorrelation,
     FiniteVolumeHalfCell,
     HalfCell,
     Ion,
-    PistonVelocityButlerVolmer,
+    MassTransferButlerVolmer,
+    PistonVelocity,
     PorousElectrode,
     RedoxCouple,
     RedoxHalfCell,
@@ -81,6 +83,7 @@ def test_half_cells_have_consistent_units(reference):
         rect,
         electrode,
         velocity=darcy.superficial_velocity,
+        mass_transfer=FiberCorrelation(),
         outlet=("Outlet",),
         proton_flux=True,
         density=density,
@@ -114,6 +117,7 @@ def test_half_cells_have_consistent_units(reference):
         electrode,
         channels=channels,
         velocity=u,
+        mass_transfer=FiberCorrelation(),
         outlet=("Outlet",),
         proton_flux=True,
         density=density,
@@ -137,6 +141,7 @@ def test_shared_parameters_are_used_by_flow_and_kinetics(reference):
         rect,
         electrode,
         velocity=darcy.superficial_velocity,
+        mass_transfer=FiberCorrelation(),
         density=density,
         viscosity=viscosity,
     )
@@ -148,9 +153,9 @@ def test_shared_parameters_are_used_by_flow_and_kinetics(reference):
 
 def test_half_cell_errors(reference):
     domain = Domain("cell", "interval")
-    with pytest.raises(ValueError, match="need a velocity"):
-        reference.half_cell(domain, mass_transfer=True)
-    with pytest.raises(ValueError, match="need a velocity"):
+    with pytest.raises(ValueError, match="needs a velocity"):
+        reference.half_cell(domain, mass_transfer=FiberCorrelation())
+    with pytest.raises(ValueError, match="needs a velocity"):
         reference.half_cell(domain, outlet=("Outlet",))
     with pytest.raises(ValueError, match="degree of one or higher"):
         reference.half_cell(domain, concentration_degree=0)
@@ -354,8 +359,11 @@ def test_a_positive_half_cell_produces_protons_and_consumes_water(reference):
     and diffusion between the fibers limits it without flow."""
     domain = Domain("cell", "interval")
     electrode = reference.electrode(domain)
-    cell = positive_half_cell(domain, electrode, fiber_distance=10 * syu.micrometer)
-    assert isinstance(cell.reaction, PistonVelocityButlerVolmer)
+    cell = positive_half_cell(
+        domain, electrode, mass_transfer=PistonVelocity(10 * syu.micrometer)
+    )
+    assert isinstance(cell.reaction, MassTransferButlerVolmer)
+    assert isinstance(cell.reaction.mass_transfer, PistonVelocity)
     assert_consistent(cell.model)
     with pytest.raises(ValueError, match="does not conserve charge"):
         positive_half_cell(
@@ -425,7 +433,7 @@ def test_two_half_cells_share_the_electrolyte_potential_and_water(reference):
             phi_l=phi_l,
             collector=None,
             membrane=None,
-            fiber_distance=10 * syu.micrometer,
+            mass_transfer=PistonVelocity(10 * syu.micrometer),
             name=side,
         )
         electrode = PorousElectrode(

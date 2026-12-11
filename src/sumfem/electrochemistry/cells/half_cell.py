@@ -67,9 +67,9 @@ from ..models import (
     ElectrolyteConduction,
     FiniteVolumeNernstPlanck,
     IonTransport,
+    MassTransfer,
     MassTransferButlerVolmer,
     NernstPlanck,
-    PistonVelocityButlerVolmer,
     TransientNernstPlanck,
 )
 
@@ -198,11 +198,9 @@ class HalfCell(abc.ABC):
       :class:`~sumfem.models.Conduction`;
     - ``"<name>_reaction"``: the kinetics :eq:`butler-volmer-couple`, with
       :eq:`mass-transfer-balance` under mass transfer,
-      :class:`~sumfem.electrochemistry.ButlerVolmer`,
+      :class:`~sumfem.electrochemistry.ButlerVolmer`, or
       :class:`~sumfem.electrochemistry.MassTransferButlerVolmer` with mass
-      transfer, or :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`
-      with a fiber distance, which adds the reaction to
-      :eq:`redox-half-cell`;
+      transfer, which adds the reaction to :eq:`redox-half-cell`;
     - for a galvanostatic cell with collector and membrane markers,
       ``"<name>_collector_current"`` and ``"<name>_membrane_current"``: the
       first two conditions of :eq:`redox-half-cell-boundary`,
@@ -253,14 +251,11 @@ class HalfCell(abc.ABC):
             without fibers. Empty for none.
         velocity: The superficial velocity :math:`\mathbf{u}`, or ``None``
             without flow.
-        mass_transfer: Limit the kinetics by mass transfer to the fibers,
-            :eq:`mass-transfer-balance`, with the coefficients of the flow's
-            correlation, :eq:`mass-transfer-correlation`, which needs a
-            velocity. Defaults to whether there is one.
-        fiber_distance: The mean distance :math:`\delta` between the
-            fibers, in m or with units. Limits the kinetics by
-            :eq:`mass-transfer-balance` with the piston velocities,
-            :eq:`piston-velocity`, instead, with or without flow.
+        mass_transfer: The mass transfer to the fibers that limits the
+            kinetics, :eq:`mass-transfer-balance`, e.g.
+            :class:`~sumfem.electrochemistry.FiberCorrelation`, or ``None``
+            for kinetics without it. A mass transfer that depends on the flow
+            needs a velocity. The electrode gives the fiber diameter.
         collector: Facet markers of the electrode's face on its current
             collector, where the cell current passes through the solid, or
             ``None`` for a collector that is a volume of the mesh, e.g. in a
@@ -292,7 +287,8 @@ class HalfCell(abc.ABC):
             creates the others on the domain.
 
     Raises:
-        ValueError: For mass transfer or an outlet without a velocity, a
+        ValueError: For a mass transfer that depends on the flow or an
+            outlet without a velocity, a
             proton flux without membrane markers, an applied voltage
             without collector or membrane markers or with a proton flux, a
             reservoir concentration of an ion that the electrolyte does not
@@ -355,10 +351,6 @@ class HalfCell(abc.ABC):
     _cathodic_transfer: ufl.core.expr.Expr
     """Cathodic transfer coefficient of the couple."""
 
-    _fiber_distance: ufl.core.expr.Expr | None
-    """Mean distance between the fibers, if the piston velocities limit the
-    kinetics."""
-
     _reaction: ButlerVolmer
     """The reaction in the electrode."""
 
@@ -386,8 +378,7 @@ class HalfCell(abc.ABC):
         electrode: PorousElectrode,
         channels: tuple[str, ...] = (),
         velocity: ufl.core.expr.Expr | None = None,
-        mass_transfer: bool | None = None,
-        fiber_distance: ExpressionOrDefault = None,
+        mass_transfer: MassTransfer | None = None,
         collector: tuple[str, ...] | None = ("CurrentCollector",),
         membrane: tuple[str, ...] | None = ("Membrane",),
         outlet: tuple[str, ...] = (),
@@ -399,15 +390,8 @@ class HalfCell(abc.ABC):
         phi_l: Field | None = None,
         concentrations: typing.Mapping[str, Field] | None = None,
     ):
-        # Mass transfer to the fibers depends on the speed of the flow, so it
-        # is on by default whenever there is one; piston velocities take the
-        # place of the flow's correlation
-        if mass_transfer is None:
-            mass_transfer = velocity is not None
-        if fiber_distance is not None:
-            mass_transfer = False
-        if velocity is None and (mass_transfer or outlet):
-            raise ValueError("Mass transfer and an outlet need a velocity.")
+        if velocity is None and outlet:
+            raise ValueError("An outlet needs a velocity.")
         if proton_flux and membrane is None:
             raise ValueError("A proton flux through the membrane needs its markers.")
         if applied_voltage is not None and (collector is None or membrane is None):
@@ -442,7 +426,7 @@ class HalfCell(abc.ABC):
             ions, reservoir, potential_degree, phi_s, phi_l, concentrations
         )
         self._electrolyte = electrolyte.with_concentrations(self._concentrations)
-        self._create_parameters(reservoir, fiber_distance, applied_voltage)
+        self._create_parameters(reservoir, applied_voltage)
         self._reaction = self._create_reaction(velocity, mass_transfer)
         self._model = ResidualSum(
             self._create_models(velocity, outlet, proton_flux), name=name
@@ -496,21 +480,17 @@ class HalfCell(abc.ABC):
     def _create_parameters(
         self,
         reservoir: typing.Mapping[str, float | sympy.Expr],
-        fiber_distance: ExpressionOrDefault,
         applied_voltage: ExpressionOrDefault,
     ) -> None:
         """Create the parameters of the cell.
 
         These are the reservoir concentrations, the current density, the
-        area ratio, the kinetic parameters of the couple, the fiber distance
-        if one is given, and the applied voltage of a potentiostatic cell.
+        area ratio, the kinetic parameters of the couple, and the applied
+        voltage of a potentiostatic cell.
 
         Args:
             reservoir: The default reservoir concentration of each
                 transported ion.
-            fiber_distance: The default mean distance between the fibers, or
-                ``None`` for kinetics without piston velocities, which then
-                has no such parameter.
             applied_voltage: The applied voltage, or its default, or
                 ``None`` for a galvanostatic cell, which then has no such
                 parameter.
@@ -568,17 +548,6 @@ class HalfCell(abc.ABC):
             domain,
             doc=f"Cathodic transfer coefficient of {pair}",
         )
-        self._fiber_distance = (
-            None
-            if fiber_distance is None
-            else expression_or_parameter(
-                f"{name}.fiber_distance",
-                fiber_distance,
-                domain,
-                unit=syu.m,
-                doc="Mean distance between the fibers",
-            )
-        )
         self._applied_voltage = (
             None
             if applied_voltage is None
@@ -592,20 +561,20 @@ class HalfCell(abc.ABC):
         )
 
     def _create_reaction(
-        self, velocity: ufl.core.expr.Expr | None, mass_transfer: bool
+        self,
+        velocity: ufl.core.expr.Expr | None,
+        mass_transfer: MassTransfer | None,
     ) -> ButlerVolmer:
         """Create the reaction in the electrode, from the cell's parameters.
 
         Args:
             velocity: The superficial velocity, or ``None`` without flow.
-            mass_transfer: Limit the kinetics by the flow's mass-transfer
-                correlation, unless the cell has a fiber distance.
+            mass_transfer: The mass transfer that limits the kinetics, or
+                ``None`` for kinetics without it.
 
         Returns:
-            The reaction: :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`
-            with a fiber distance, else
-            :class:`~sumfem.electrochemistry.MassTransferButlerVolmer` with
-            mass transfer, else :class:`~sumfem.electrochemistry.ButlerVolmer`.
+            The reaction: :class:`~sumfem.electrochemistry.MassTransferButlerVolmer`
+            with mass transfer, else :class:`~sumfem.electrochemistry.ButlerVolmer`.
         """
         name, couple = self._name, self._couple
         common: dict[str, typing.Any] = dict(
@@ -627,19 +596,15 @@ class HalfCell(abc.ABC):
             couple.reduced,
             couple.oxidized,
         )
-        if self._fiber_distance is not None:
-            return PistonVelocityButlerVolmer(
-                *arguments, fiber_distance=self._fiber_distance, **common
-            )
-        if mass_transfer:
-            assert velocity is not None
-            return MassTransferButlerVolmer(
-                *arguments,
-                velocity,
-                fiber_diameter=self._electrode.fiber_diameter,
-                **common,
-            )
-        return ButlerVolmer(*arguments, **common)
+        if mass_transfer is None:
+            return ButlerVolmer(*arguments, **common)
+        return MassTransferButlerVolmer(
+            *arguments,
+            mass_transfer,
+            velocity=velocity,
+            fiber_diameter=self._electrode.fiber_diameter,
+            **common,
+        )
 
     def _create_models(
         self,
