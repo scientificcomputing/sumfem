@@ -112,6 +112,7 @@ from sumfem.electrochemistry import (
     HalfCellSpec,
     Ion,
     MembraneSpec,
+    PistonVelocity,
     RedoxCouple,
 )
 from sumfem.plotting import gather_grid
@@ -245,16 +246,17 @@ positive_electrolyte = Electrolyte(
 # side, see {doc}`vanadium_half_cell_1d`. Both electrodes are the carbon
 # felt of Shah et al.'s Tables 3 and 5: its porosity, its specific area,
 # the conductivity of its fibers, the distance between the fibers,
-# which sets the piston velocities, {eq}`piston-velocity`, and their
-# diameter and the Kozeny-Carman constant, which set the permeability of the
-# flow, {py:func}`kozeny_carman <sumfem.models.kozeny_carman>`:
+# which sets the piston velocities of the mass transfer,
+# {py:class}`PistonVelocity <sumfem.electrochemistry.PistonVelocity>`, and
+# their diameter and the Kozeny-Carman constant, which set the permeability
+# of the flow, {py:func}`kozeny_carman <sumfem.models.kozeny_carman>`:
 
 # +
 carbon_felt = dict(
     porosity=porosity,
     conductivity=500.0 * syu.siemens / syu.m,
     specific_area=2e6 / syu.m,
-    fiber_distance=10.0 * syu.micrometer,
+    mass_transfer=PistonVelocity(10.0 * syu.micrometer),
     fiber_diameter=10.0 * syu.micrometer,
     kozeny_carman_constant=5.55,
 )
