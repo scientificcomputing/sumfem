@@ -69,7 +69,6 @@ from ..models import (
     FiniteVolumeNernstPlanck,
     IonTransport,
     MassTransfer,
-    MassTransferButlerVolmer,
     NernstPlanck,
     TransientNernstPlanck,
 )
@@ -199,10 +198,9 @@ class HalfCell(abc.ABC):
       without the reaction,
       :class:`~sumfem.models.Conduction`;
     - ``"<name>_reaction"``: the kinetics :eq:`butler-volmer-couple`, with
-      :eq:`mass-transfer-balance` under mass transfer,
-      :class:`~sumfem.electrochemistry.ButlerVolmer`, or
-      :class:`~sumfem.electrochemistry.MassTransferButlerVolmer` with mass
-      transfer, which adds the reaction to :eq:`redox-half-cell`;
+      :eq:`mass-transfer-balance` under mass transfer, of the class
+      ``kinetics``, e.g. :class:`~sumfem.electrochemistry.ButlerVolmer`,
+      which adds the reaction to :eq:`redox-half-cell`;
     - for a galvanostatic cell with collector and membrane markers,
       ``"<name>_collector_current"`` and ``"<name>_membrane_current"``: the
       first two conditions of :eq:`redox-half-cell-boundary`,
@@ -260,6 +258,10 @@ class HalfCell(abc.ABC):
             for kinetics without it, also with a velocity. A mass transfer
             that depends on the flow needs a velocity. The electrode gives
             the fiber diameter.
+        kinetics: The class of the reaction:
+            :class:`~sumfem.electrochemistry.ButlerVolmer`, or a subclass
+            with the same arguments, e.g.
+            :class:`~sumfem.electrochemistry.NernstButlerVolmer`.
         collector: Facet markers of the electrode's face on its current
             collector, where the cell current passes through the solid, or
             ``None`` for a collector that is a volume of the mesh, e.g. in a
@@ -387,6 +389,7 @@ class HalfCell(abc.ABC):
         channels: tuple[str, ...] = (),
         velocity: ufl.core.expr.Expr | None = None,
         mass_transfer: MassTransfer | None = None,
+        kinetics: type[ButlerVolmer] = ButlerVolmer,
         collector: tuple[str, ...] | None = ("CurrentCollector",),
         membrane: tuple[str, ...] | None = ("Membrane",),
         outlet: tuple[str, ...] = (),
@@ -442,7 +445,7 @@ class HalfCell(abc.ABC):
         )
         self._electrolyte = electrolyte.with_concentrations(self._concentrations)
         self._create_parameters(reservoir, applied_voltage)
-        self._reaction = self._create_reaction(velocity, mass_transfer)
+        self._reaction = self._create_reaction(kinetics, velocity, mass_transfer)
         self._model = ResidualSum(
             self._create_models(velocity, outlet, proton_flux), name=name
         )
@@ -577,19 +580,20 @@ class HalfCell(abc.ABC):
 
     def _create_reaction(
         self,
+        kinetics: type[ButlerVolmer],
         velocity: ufl.core.expr.Expr | None,
         mass_transfer: MassTransfer | None,
     ) -> ButlerVolmer:
         """Create the reaction in the electrode, from the cell's parameters.
 
         Args:
+            kinetics: The class of the reaction.
             velocity: The superficial velocity, or ``None`` without flow.
             mass_transfer: The mass transfer that limits the kinetics, or
                 ``None`` for kinetics without it.
 
         Returns:
-            The reaction: :class:`~sumfem.electrochemistry.MassTransferButlerVolmer`
-            with mass transfer, else :class:`~sumfem.electrochemistry.ButlerVolmer`.
+            The reaction, an instance of ``kinetics``.
         """
         name, couple = self._name, self._couple
         common: dict[str, typing.Any] = dict(
@@ -611,11 +615,9 @@ class HalfCell(abc.ABC):
             couple.reduced,
             couple.oxidized,
         )
-        if mass_transfer is None:
-            return ButlerVolmer(*arguments, **common)
-        return MassTransferButlerVolmer(
+        return kinetics(
             *arguments,
-            mass_transfer,
+            mass_transfer=mass_transfer,
             velocity=velocity,
             fiber_diameter=self._electrode.fiber_diameter,
             **common,

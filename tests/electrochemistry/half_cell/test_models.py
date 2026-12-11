@@ -13,15 +13,17 @@ import ufl
 
 from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
+    ButlerVolmer,
     DiscontinuousHalfCell,
     Electrolyte,
     FiberCorrelation,
     FiniteVolumeHalfCell,
     HalfCell,
     Ion,
-    MassTransferButlerVolmer,
+    NernstButlerVolmer,
     PistonVelocity,
     PorousElectrode,
+    PowerLawMassTransfer,
     RedoxCouple,
     RedoxHalfCell,
     SupportedElectrolyte,
@@ -150,6 +152,22 @@ def test_shared_parameters_are_used_by_flow_and_kinetics(reference):
     assert parameters["electrolyte.viscosity"] is viscosity
     assert parameters["electrode.porosity"] is electrode.porosity
     assert "darcy.viscosity" not in parameters
+
+
+def test_a_half_cell_builds_the_kinetics_it_is_given(reference):
+    """The half-cell creates its reaction from the class of its kinetics,
+    with the cell's parameters and mass transfer."""
+    domain = Domain("cell", "interval")
+    velocity = Field("u", domain, ("Lagrange", 1, (1,)), unit=syu.m / syu.second)
+    cell = reference.half_cell(
+        domain,
+        kinetics=NernstButlerVolmer,
+        velocity=velocity,
+        mass_transfer=PowerLawMassTransfer(1.1e-3, 0.984),
+    )
+    assert type(cell.reaction) is NernstButlerVolmer
+    assert isinstance(cell.reaction.mass_transfer, PowerLawMassTransfer)
+    assert_consistent(cell.model)
 
 
 def test_half_cell_errors(reference):
@@ -365,7 +383,7 @@ def test_a_positive_half_cell_produces_protons_and_consumes_water(reference):
     cell = positive_half_cell(
         domain, electrode, mass_transfer=PistonVelocity(10 * syu.micrometer)
     )
-    assert isinstance(cell.reaction, MassTransferButlerVolmer)
+    assert type(cell.reaction) is ButlerVolmer
     assert isinstance(cell.reaction.mass_transfer, PistonVelocity)
     assert_consistent(cell.model)
     with pytest.raises(ValueError, match="does not conserve charge"):
