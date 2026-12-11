@@ -21,12 +21,14 @@ from sumfem.electrochemistry import (
     DiscontinuousNernstPlanck,
     Electrolyte,
     ElectrolyteConduction,
+    FiberCorrelation,
     FiniteVolumeNernstPlanck,
     Ion,
     MassTransferButlerVolmer,
     NernstPlanck,
-    PistonVelocityButlerVolmer,
+    PistonVelocity,
     PorousElectrode,
+    PowerLawMassTransfer,
     Region,
     SupportedElectrolyte,
 )
@@ -387,12 +389,13 @@ def test_conduction_and_transport_at_the_temperature_of_a_heat_equation(
     )
 
 
-@pytest.mark.parametrize("mass_transfer", [False, True])
+@pytest.mark.parametrize("mass_transfer", [None, "fibers", "power_law"])
 @pytest.mark.parametrize("cell", CELLS)
 def test_kinetics_of_a_redox_couple(cell, mass_transfer, box, compare):
     """V2+ <-> V3+ + e-, by Butler-Volmer kinetics from the positive parts of
     the concentrations, or at the surface concentrations that balance the
-    reaction with mass transfer to fibers in a uniform flow.
+    reaction with mass transfer in a uniform flow: by the Sherwood
+    correlation of the fibers, or by a power law of the speed.
 
     The current enters the equation of the solid potential and leaves that of
     the electrolyte; the reduced ion is consumed and the oxidized produced at
@@ -405,16 +408,19 @@ def test_kinetics_of_a_redox_couple(cell, mass_transfer, box, compare):
     phi_s, phi_l, c2, c3 = (ufl.Coefficient(V) for _ in range(4))
     v_s, v_l, w2, w3 = ufl.TestFunctions(W)
     F, R, T, floor, a, k0, E0 = (ufl.Constant(mesh) for _ in range(7))
-    d, rho, mu, D2, D3 = (ufl.Constant(mesh) for _ in range(5))
+    d, rho, mu, D2, D3, g, u_ref = (ufl.Constant(mesh) for _ in range(7))
     factor = F / (R * T) * (phi_s - phi_l - E0)
     k_a, k_c = k0 * ufl.exp(0.5 * factor), k0 * ufl.exp(-0.5 * factor)
     c_red, c_ox = positive_part(c2, floor), positive_part(c3, floor)
-    if mass_transfer:
+    if mass_transfer is not None:
         u = velocity(gdim)
-        reynolds = rho * ufl.sqrt(ufl.dot(u, u) + 1e-16**2) * d / mu
-        sherwood = 7.0 * reynolds**0.4
-        m_red = sherwood * D2 / d + 1e-14
-        m_ox = sherwood * D3 / d + 1e-14
+        speed = ufl.sqrt(ufl.dot(u, u) + 1e-16**2)
+        if mass_transfer == "fibers":
+            sherwood = 7.0 * (rho * speed * d / mu) ** 0.4
+            m_red = sherwood * D2 / d + 1e-14
+            m_ox = sherwood * D3 / d + 1e-14
+        else:
+            m_red = m_ox = g * (speed / u_ref) ** 0.9818 + 1e-14
         denominator = 1.0 + k_a / m_red + k_c / m_ox
         c_ox, c_red = (
             ((1.0 + k_a / m_red) * c_ox + k_a / m_ox * c_red) / denominator,
@@ -427,8 +433,11 @@ def test_kinetics_of_a_redox_couple(cell, mass_transfer, box, compare):
         DOMAIN: mesh,
         **dict(phi_s=phi_s, phi_l=phi_l, c2=c2, c3=c3),
         **dict(F=F, R=R, T=T, floor=floor, a=a, k0=k0, E0=E0),
-        **dict(d=d, rho=rho, mu=mu, D2=D2, D3=D3),
     }
+    if mass_transfer == "fibers":
+        names.update(d=d, rho=rho, mu=mu, D2=D2, D3=D3)
+    elif mass_transfer == "power_law":
+        names.update(g=g, u_ref=u_ref)
     plain = UFLResidual("plain", residual, [phi_s, phi_l, c2, c3], names=names)
 
     domain = Domain(DOMAIN, cell)
@@ -442,19 +451,22 @@ def test_kinetics_of_a_redox_couple(cell, mass_transfer, box, compare):
         "e", domain, ions, density=1.3e3, viscosity=5e-3, concentration_floor=0.1
     )
     kinetics = dict(specific_area=1e3, rate_constant=1e-6, formal_potential=0.2)
-    if mass_transfer:
+    if mass_transfer is None:
+        model = ButlerVolmer("bv", *potentials, electrolyte, "V2", "V3", **kinetics)
+    else:
         model = MassTransferButlerVolmer(
             "bv",
             *potentials,
             electrolyte,
             "V2",
             "V3",
-            velocity(gdim),
+            FiberCorrelation()
+            if mass_transfer == "fibers"
+            else PowerLawMassTransfer(7.75e-4, 0.9818, 0.37),
+            velocity=velocity(gdim),
             fiber_diameter=1e-5,
             **kinetics,
         )
-    else:
-        model = ButlerVolmer("bv", *potentials, electrolyte, "V2", "V3", **kinetics)
 
     values = {
         "F": electrolyte.F.default_si,
@@ -465,8 +477,10 @@ def test_kinetics_of_a_redox_couple(cell, mass_transfer, box, compare):
         "k0": 1e-6,
         "E0": 0.2,
     }
-    if mass_transfer:
+    if mass_transfer == "fibers":
         values.update(d=1e-5, rho=1.3e3, mu=5e-3, D2=2.4e-10, D3=2.4e-10)
+    elif mass_transfer == "power_law":
+        values.update(g=7.75e-4, u_ref=0.37)
     compare(
         plain,
         plain.unknowns,
@@ -530,13 +544,13 @@ def test_positive_couple_with_protons_water_and_piston_velocities(cell, box, com
         Ion("SO4", -2, 1.1e-9),
     ]
     electrolyte = Electrolyte("e", domain, ions, concentration_floor=0.1)
-    model = PistonVelocityButlerVolmer(
+    model = MassTransferButlerVolmer(
         "bv",
         *potentials,
         electrolyte,
         "VO",
         "VO2",
-        fiber_distance=1e-5,
+        PistonVelocity(1e-5),
         specific_area=1e3,
         rate_constant=1e-6,
         formal_potential=1.0,
@@ -604,10 +618,12 @@ def test_mass_transfer_takes_the_properties_of_the_electrolyte():
     )
     ions = [Ion("V2", 2, 2.4e-10, c2), Ion("V3", 3, 2.4e-10, c3)]
     electrolyte = Electrolyte("e", domain, ions, density=1.3e3, viscosity=5e-3)
+    correlation = FiberCorrelation()
     model = MassTransferButlerVolmer(
-        "bv", phi_s, phi_l, electrolyte, "V2", "V3", velocity(2)
+        "bv", phi_s, phi_l, electrolyte, "V2", "V3", correlation, velocity(2)
     )
-    coefficients = ufl.algorithms.extract_coefficients(model.reynolds_number())
+    reynolds = correlation.reynolds_number(model)
+    coefficients = ufl.algorithms.extract_coefficients(reynolds)
     assert electrolyte.density in coefficients
     assert electrolyte.viscosity in coefficients
     names = {c.name for c in coefficients}
