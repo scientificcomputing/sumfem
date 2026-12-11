@@ -21,7 +21,6 @@ from sumfem.symbolic import (
     ExpressionOrValue,
     Field,
     as_expr,
-    expression_or_parameter,
 )
 
 from ..materials import Electrolyte, Ion
@@ -764,9 +763,6 @@ class MassTransferButlerVolmer(ButlerVolmer):
     _speed_floor: float
     """Default regularization of the speed."""
 
-    _inputs: dict[str, ufl.core.expr.Expr]
-    """The inputs of the mass transfer, by name, created once."""
-
     _transfer_floor: ufl.core.expr.Expr
     """Regularization of the mass-transfer coefficients."""
 
@@ -806,7 +802,6 @@ class MassTransferButlerVolmer(ButlerVolmer):
         self._velocity = None if velocity is None else as_expr(velocity)
         self._fiber_diameter = fiber_diameter
         self._speed_floor = speed_floor
-        self._inputs = {}
         self._transfer_floor = self.parameter(
             "transfer_floor",
             solid_potential.domain,
@@ -828,32 +823,43 @@ class MassTransferButlerVolmer(ButlerVolmer):
         unit: syu.Quantity | sympy.Expr | None = None,
         doc: str = "",
     ) -> ufl.core.expr.Expr:
-        """An input of the mass transfer, created on first call.
+        """An input of the mass transfer, owned by the reaction.
+
+        The reaction owns its parameters, so that a copy of it, see
+        :meth:`~sumfem.symbolic.Residual.copy`, has parameters of its own.
 
         Args:
             name: Name of the input.
             value: An expression, used as given, or the default of the
-                parameter ``"<reaction>.<name>"``.
+                parameter ``"<reaction>.<name>"``, created on first call.
             unit: Unit of the parameter.
             doc: Description of the parameter.
 
         Returns:
             The expression or the parameter.
         """
-        if name not in self._inputs:
-            self._inputs[name] = expression_or_parameter(
-                f"{self.name}.{name}",
-                value,
-                self._solid_potential.domain,
-                unit=unit,
-                doc=doc,
-            )
-        return self._inputs[name]
+        if isinstance(value, ufl.core.expr.Expr):
+            return value
+        return self.parameter(
+            name,
+            self._solid_potential.domain,
+            default=typing.cast(typing.Any, value),
+            unit=unit,
+            doc=doc,
+        )
 
     def fiber_diameter(self) -> ufl.core.expr.Expr:
-        """The fiber diameter, ``"<reaction>.fiber_diameter"`` in m unless given."""
-        return self.mass_transfer_input(
-            "fiber_diameter", self._fiber_diameter, unit=syu.m, doc="Fiber diameter"
+        """The fiber diameter given to the reaction, in m.
+
+        A number is a constant, as the other inputs of :class:`ButlerVolmer`
+        are. Without one, it is the parameter ``"<reaction>.fiber_diameter"``.
+        """
+        return self.input(
+            "fiber_diameter",
+            self._fiber_diameter,
+            domain=self._solid_potential.domain,
+            unit=syu.m,
+            doc="Fiber diameter",
         )
 
     def speed(self) -> ufl.core.expr.Expr:

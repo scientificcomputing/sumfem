@@ -9,6 +9,7 @@ import dolfinx.la
 import numpy as np
 import pytest
 import sympy.physics.units as syu
+import ufl
 
 from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
@@ -157,6 +158,8 @@ def test_half_cell_errors(reference):
         reference.half_cell(domain, mass_transfer=FiberCorrelation())
     with pytest.raises(ValueError, match="needs a velocity"):
         reference.half_cell(domain, outlet=("Outlet",))
+    with pytest.warns(UserWarning, match="velocity but no mass transfer"):
+        reference.half_cell(domain, velocity=ufl.as_vector((1e-4,)))
     with pytest.raises(ValueError, match="degree of one or higher"):
         reference.half_cell(domain, concentration_degree=0)
     with pytest.raises(TypeError, match="abstract"):

@@ -22,6 +22,7 @@ import functools
 import math
 import types
 import typing
+import warnings
 
 from mpi4py import MPI
 
@@ -115,8 +116,9 @@ class HalfCell(abc.ABC):
       :math:`z_k`, :eq:`nernst-planck-flux`, with the superficial velocity
       :math:`\mathbf{u}` of the electrolyte;
     - :math:`i`, the interfacial current density of the couple,
-      :eq:`butler-volmer-couple`, at surface concentrations limited by mass
-      transfer, :eq:`mass-transfer-balance`, with flow or a fiber distance;
+      :eq:`butler-volmer-couple`, at the bulk concentrations, or with a
+      ``mass_transfer`` at the surface concentrations of
+      :eq:`mass-transfer-balance`;
     - :math:`\nu_k` and :math:`n`, the coefficient of the ion in the
       reaction of the couple, negative for a reactant, positive for a
       product and zero for an ion that takes no part, and the number of
@@ -229,8 +231,9 @@ class HalfCell(abc.ABC):
 
     Args:
         domain: The domain of the cell.
-        electrolyte: The electrolyte, without concentrations. Mass transfer
-            needs its density and viscosity. A
+        electrolyte: The electrolyte, without concentrations. A
+            :class:`~sumfem.electrochemistry.FiberCorrelation` needs its
+            density and viscosity. A
             :class:`~sumfem.electrochemistry.SupportedElectrolyte` makes the
             charge equation independent of the balances of the ions.
         reservoir: The concentration of each transported ion in the
@@ -254,8 +257,9 @@ class HalfCell(abc.ABC):
         mass_transfer: The mass transfer to the fibers that limits the
             kinetics, :eq:`mass-transfer-balance`, e.g.
             :class:`~sumfem.electrochemistry.FiberCorrelation`, or ``None``
-            for kinetics without it. A mass transfer that depends on the flow
-            needs a velocity. The electrode gives the fiber diameter.
+            for kinetics without it, also with a velocity. A mass transfer
+            that depends on the flow needs a velocity. The electrode gives
+            the fiber diameter.
         collector: Facet markers of the electrode's face on its current
             collector, where the cell current passes through the solid, or
             ``None`` for a collector that is a volume of the mesh, e.g. in a
@@ -297,6 +301,10 @@ class HalfCell(abc.ABC):
             ion of the reaction without one, a
             reaction that does not conserve charge, or a balanced ion
             without charge.
+
+    Warns:
+        UserWarning: For a velocity without a mass transfer, as the kinetics
+            are then not limited by the flow.
     """
 
     _domain: Domain
@@ -392,6 +400,13 @@ class HalfCell(abc.ABC):
     ):
         if velocity is None and outlet:
             raise ValueError("An outlet needs a velocity.")
+        if velocity is not None and mass_transfer is None:
+            warnings.warn(
+                "The half-cell has a velocity but no mass transfer, so the flow "
+                "does not limit its kinetics. Pass mass_transfer, e.g. "
+                "FiberCorrelation(), to limit them.",
+                stacklevel=3,
+            )
         if proton_flux and membrane is None:
             raise ValueError("A proton flux through the membrane needs its markers.")
         if applied_voltage is not None and (collector is None or membrane is None):
