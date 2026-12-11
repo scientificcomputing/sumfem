@@ -30,6 +30,7 @@ from sumfem.electrochemistry import (
     PorousElectrode,
     RedoxCouple,
     RedoxHalfCell,
+    SupportedElectrolyte,
 )
 from sumfem.symbolic import Domain
 
@@ -423,17 +424,26 @@ def half_cell(
     cls=RedoxHalfCell,
     density=PARAMETERS["rho"],
     viscosity=PARAMETERS["mu"],
+    ions=IONS,
+    reservoir=RESERVOIR,
+    conductivity=None,
     **kwargs,
 ) -> HalfCell:
-    """The negative half-cell of the examples, by default with their couple and
-    the density and viscosity of their electrolyte."""
-    electrolyte = Electrolyte(
-        "electrolyte", domain, IONS, density=density, viscosity=viscosity
+    """The negative half-cell of the examples, by default with their couple,
+    ions and reservoir, and the density and viscosity of their electrolyte.
+    With a conductivity, the electrolyte is a supported one."""
+    properties = dict(density=density, viscosity=viscosity)
+    electrolyte = (
+        Electrolyte("electrolyte", domain, ions, **properties)
+        if conductivity is None
+        else SupportedElectrolyte(
+            "electrolyte", domain, ions, conductivity=conductivity, **properties
+        )
     )
     return cls(
         domain,
         electrolyte,
-        RESERVOIR,
+        reservoir,
         COUPLE if couple is None else couple,
         electrode(domain) if porous is None else porous,
         **kwargs,

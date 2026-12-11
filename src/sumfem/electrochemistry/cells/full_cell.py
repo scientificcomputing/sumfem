@@ -28,7 +28,7 @@ from sumfem.symbolic import (
 )
 from sumfem.symbolic.si import CONCENTRATION
 
-from ..materials import Electrolyte, PorousElectrode
+from ..materials import Electrolyte, PorousElectrode, SupportedElectrolyte
 from ..models import ElectrodeFlow, FlowSetup, ProtonExchangeMembrane
 from .half_cell import RedoxHalfCell
 from .specs import PROTONS, WATER, FlowSpec, HalfCellSpec, MembraneSpec
@@ -100,8 +100,9 @@ class FullCell:
         name: Prefix of the cell's own parameters and models.
 
     Raises:
-        ValueError: If only one side transports water, or if the
-            electrolytes of the two sides have the same name.
+        ValueError: If only one side transports water, if the electrolytes
+            of the two sides have the same name, or if one is a
+            :class:`SupportedElectrolyte`.
     """
 
     _domain: Domain
@@ -168,6 +169,12 @@ class FullCell:
             raise ValueError(
                 "The electrolytes of the two sides must have different names, "
                 f"got {negative.electrolyte.name!r} for both."
+            )
+        if any(isinstance(s.electrolyte, SupportedElectrolyte) for s in specs.values()):
+            raise ValueError(
+                "The protons of an electrolyte carry the current through the "
+                "membrane, so they must migrate; a supported electrolyte has no "
+                "migration."
             )
         self._domain = domain
         self._name = name

@@ -4,7 +4,9 @@ These describe materials and their properties, as parameters and the expressions
 that the models share, and hold no equations of their own.
 
 - Electrolytes: :class:`~sumfem.electrochemistry.Electrolyte`, a dilute solution of
-  :class:`~sumfem.electrochemistry.Ion`, with
+  :class:`~sumfem.electrochemistry.Ion`, and
+  :class:`~sumfem.electrochemistry.SupportedElectrolyte`, one whose supporting
+  electrolyte carries the current, with
   :func:`~sumfem.electrochemistry.check_transported` for the ions with a field, and
   :func:`~sumfem.electrochemistry.check_balance` and
   :func:`~sumfem.electrochemistry.complete_by_electroneutrality` for the ion without
@@ -22,6 +24,7 @@ from .electrode import PorousElectrode, Region
 from .electrolyte import (
     Electrolyte,
     Ion,
+    SupportedElectrolyte,
     check_balance,
     check_transported,
     complete_by_electroneutrality,
@@ -33,6 +36,7 @@ __all__ = [
     "PorousElectrode",
     "RedoxCouple",
     "Region",
+    "SupportedElectrolyte",
     "check_balance",
     "check_transported",
     "complete_by_electroneutrality",

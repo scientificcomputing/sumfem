@@ -21,6 +21,7 @@ from sumfem.electrochemistry import (
     PorousElectrode,
     RedoxCouple,
     RedoxHalfCell,
+    SupportedElectrolyte,
 )
 from sumfem.models import (
     BoundaryFlux,
@@ -517,20 +518,45 @@ def create_simulation(reference, marked, **options):
     return cell, disc, simulation
 
 
-@pytest.mark.parametrize(
-    "options",
-    [
-        {},
-        {"cls": FiniteVolumeHalfCell, "inlet": ("Membrane",)},
-        {"cls": DiscontinuousHalfCell, "inlet": ("Membrane",)},
-    ],
-    ids=["continuous", "finite_volume", "discontinuous"],
-)
-def test_potentiostatic_and_galvanostatic_cells_agree(reference, options):
+CELL_OPTIONS = {
+    "continuous": {},
+    "finite_volume": {"cls": FiniteVolumeHalfCell, "inlet": ("Membrane",)},
+    "discontinuous": {"cls": DiscontinuousHalfCell, "inlet": ("Membrane",)},
+}
+"""The options of each discretization of the concentrations, in 1D."""
+
+
+def create_supported_options(reference):
+    """Create the options of a cell of V2+ and V3+ in a supporting electrolyte.
+
+    Args:
+        reference: The fixtures of the examples.
+
+    Returns:
+        The ions, their reservoir concentrations and the conductivity, the
+        base liquid conductivity of RfbFoam's flow-through case.
+    """
+    names = (reference.COUPLE.reduced, reference.COUPLE.oxidized)
+    return {
+        "ions": [ion for ion in reference.IONS if ion.name in names],
+        "reservoir": {name: reference.RESERVOIR[name] for name in names},
+        "conductivity": 34.84,
+    }
+
+
+@pytest.mark.parametrize("supported", [False, True], ids=["dilute", "supported"])
+@pytest.mark.parametrize("discretization", CELL_OPTIONS)
+def test_potentiostatic_and_galvanostatic_cells_agree(
+    reference, discretization, supported
+):
     """A step at an applied voltage above the equilibrium potential passes a
     current, positive on discharge. A step at that current gives back the
     voltage and the concentrations, as the potentiostatic solution solves
-    the galvanostatic equations too."""
+    the galvanostatic equations too. This holds for a dilute electrolyte
+    and for one with an excess of supporting electrolyte."""
+    options = dict(CELL_OPTIONS[discretization])
+    if supported:
+        options.update(create_supported_options(reference))
     marked = reference.interval(num_cells=20)
     cell, disc, simulation = create_simulation(reference, marked, **options)
     voltage = cell.equilibrium_potential(disc) + 0.05
@@ -570,3 +596,28 @@ def test_potentiostatic_errors(reference):
     assert_consistent(cell.model)
     with pytest.raises(ValueError, match="no given currents"):
         cell.balance_currents(None)
+
+
+def test_a_supported_half_cell(reference):
+    """In a supported electrolyte, the cell transports V2+ and V3+: every ion
+    has a reservoir concentration, the units are consistent, and no ion
+    follows from electroneutrality."""
+    line = Domain("cell", "interval")
+    options = create_supported_options(reference)
+    cell = reference.half_cell(line, **options)
+    assert isinstance(cell.electrolyte, SupportedElectrolyte)
+    assert set(cell.concentrations) == {"V2", "V3"}
+    assert_consistent(cell.model)
+    with pytest.raises(ValueError, match="no ion given by electroneutrality"):
+        cell.minimum_balanced_concentration(None)
+    lacking = {**options, "reservoir": {"V2": 300.0}}
+    with pytest.raises(ValueError, match="must give the concentrations of all ions"):
+        reference.half_cell(line, **lacking)
+    # The diffusion of the ions carries no charge, so the charge has no
+    # facet terms of it
+    cell = reference.half_cell(
+        line, cls=DiscontinuousHalfCell, inlet=("Membrane",), **options
+    )
+    names = {c.name for c in cell.model.components}
+    assert "cell_electrolyte_facets" not in names
+    assert_consistent(cell.model)
