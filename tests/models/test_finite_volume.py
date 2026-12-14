@@ -15,6 +15,7 @@ import dolfinx.la
 import dolfinx.mesh
 import numpy as np
 import pytest
+import sympy.physics.units as syu
 import ufl
 from basix.ufl import element
 
@@ -39,7 +40,9 @@ from sumfem.symbolic import (
     Domain,
     Field,
     KnownCoefficient,
+    Parameter,
     UFLResidual,
+    build_system,
 )
 
 from ..conftest import SIDES
@@ -337,6 +340,33 @@ def test_hybrid_diffusion_is_exact_for_piecewise_linear_solutions(tdim):
             )
         )
         assert np.allclose(function.x.array, expected.x.array, atol=1e-11)
+
+
+def test_hybrid_diffusion_of_scaled_fields_builds_with_factorized_equations():
+    """The variation of the stabilization is a derivative along the test
+    functions, which the scaling of each equation divides by its scale: the
+    system evaluates the derivative first. The scaled solution of a linear
+    field stays exact."""
+    concentration = syu.mol / syu.m**3
+    domain = Domain("box", "triangle")
+    u = Field("u", domain, ("DG", 0), unit=concentration, scale=1e3)
+    lam = Field("u_F", domain, ("CR", 1), unit=concentration, scale=1e3)
+    kappa = Parameter("kappa", domain, default=2.0, unit=syu.m**2 / syu.second)
+    x = ufl.SpatialCoordinate(domain)
+    exact = 1e3 * (1.0 + x[0] - 0.5 * x[1])
+    model = HybridDiffusion("hybrid", u, lam, kappa)
+    bc = DirichletBC(lam, "Boundary", exact)
+    system = build_system(model, check_units=True, factorize_equations=True)
+    disc = discretize([system, bc], DomainMaps({domain: create_skewed_mesh(4, 2)}))
+    Solver(disc[system], [bc]).solve()
+    function = disc.function(u)
+    expected = dolfinx.fem.Function(function.function_space)
+    expected.interpolate(
+        dolfinx.fem.Expression(
+            disc[exact], function.function_space.element.interpolation_points
+        )
+    )
+    assert np.allclose(function.x.array, expected.x.array, rtol=1e-10)
 
 
 def test_hybrid_diffusion_converges_across_a_jump(create_exact_solution):

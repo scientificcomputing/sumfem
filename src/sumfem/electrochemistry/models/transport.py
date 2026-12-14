@@ -12,6 +12,7 @@ from sumfem.models import (
     Accumulation,
     BoundaryFlux,
     DivergenceCorrection,
+    HybridDiffusion,
     LeastSquaresDirichletMisfit,
     LeastSquaresMisfit,
     LeastSquaresNeumannMisfit,
@@ -39,6 +40,7 @@ __all__ = [
     "NernstPlanck",
     "DiscontinuousNernstPlanck",
     "FiniteVolumeNernstPlanck",
+    "HybridNernstPlanck",
     "IonTransport",
     "TransientNernstPlanck",
 ]
@@ -57,7 +59,9 @@ class IonTransport(Residual, abc.ABC):
     - :class:`DiscontinuousNernstPlanck`, for a discontinuous concentration of
       degree one or higher;
     - :class:`FiniteVolumeNernstPlanck`, for a piecewise constant
-      concentration.
+      concentration;
+    - :class:`HybridNernstPlanck`, for a piecewise constant concentration with
+      an unknown on each facet.
     """
 
     @property
@@ -679,6 +683,140 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
         """
         c = self._ion.field
         return -self._diffusivity * self._gradient + self._drift * c
+
+
+class HybridNernstPlanck(ResidualSum, IonTransport):
+    r"""Nernst-Planck transport of one ion by hybrid finite volumes.
+
+    The concentration :math:`c` is piecewise constant, with an unknown
+    :math:`\lambda` on each facet, of the Crouzeix-Raviart element of degree
+    one. The diffusion is that of :eq:`fv-hybrid-diffusion`, with the
+    effective diffusivity :math:`D_\text{eff}`, and the drift
+    :math:`\boldsymbol{\beta}` of :eq:`nernst-planck-drift` takes the upwind
+    flux of :math:`c`. The model sums:
+
+    - ``"<name>_diffusion"``: the hybrid diffusion,
+      :class:`~sumfem.models.HybridDiffusion`;
+    - ``"<name>_drift"``: the upwind flux of the drift,
+      :class:`~sumfem.models.UpwindFlux`, unless the drift vanishes;
+    - with an inlet, ``"<name>_inflow"``: the upwind flux of the drift through
+      the inlet, :eq:`nernst-planck-inflow`;
+    - with a flow, ``"<name>_divergence"``: the correction of the divergence of
+      the discrete flow, :class:`~sumfem.models.DivergenceCorrection`.
+
+    The boundary has no flux of diffusion, unless a model gives one to
+    :math:`\lambda`, e.g. a :class:`~sumfem.models.BoundaryFlux`. Two terms
+    are left to other models:
+
+    - the inlet value of the diffusion, a
+      :class:`~sumfem.symbolic.DirichletBC` of :math:`\lambda`, and the
+      outflow through an outlet, an :class:`~sumfem.models.Outflow`;
+    - the current of diffusion in the electrolyte, which takes the gradients
+      :math:`\nabla \lambda` of the ions, the argument ``gradients`` of
+      :class:`~sumfem.electrochemistry.ElectrolyteConduction`.
+
+    Args:
+        name: Name of the sum, and prefix of its summands' names.
+        ion: The ion, one of the electrolyte's, with a field of piecewise
+            constants on simplices.
+        electrolyte: The electrolyte of the ion.
+        potential: The electrolyte potential :math:`\phi`.
+        regions: The regions filled with electrolyte, which cover the domain.
+        facet_field: The facet unknowns :math:`\lambda` of the concentration,
+            of the Crouzeix-Raviart element of degree one.
+        velocity: The superficial velocity :math:`\mathbf{u}`. Defaults to
+            zero, without advection.
+        inlet: Facet markers of the inlet. Empty for none.
+        inlet_value: The concentration at the inlet, needed with an inlet.
+        stabilization: The stabilization :math:`\alpha` of
+            :eq:`fv-hybrid-stabilization`.
+
+    Raises:
+        ValueError: If the ion is not in the electrolyte, or an inlet has no
+            value.
+        TypeError: If the ion follows from electroneutrality.
+        ComponentError: If the field of the ion is not piecewise constant on
+            simplices, the facet field not Crouzeix-Raviart of degree one, or
+            there are no regions.
+    """
+
+    _ion: Ion
+    """The transported ion."""
+
+    _regions: tuple[Region, ...]
+    """The regions filled with electrolyte."""
+
+    _facet_field: Field
+    """The facet unknowns of the concentration."""
+
+    _diffusivity: ufl.core.expr.Expr
+    """The effective diffusivity, piecewise by region."""
+
+    _drift: ufl.core.expr.Expr
+    """The drift of the ion."""
+
+    def __init__(
+        self,
+        name: str,
+        ion: Ion,
+        electrolyte: Electrolyte,
+        potential: Field,
+        regions: typing.Sequence[Region],
+        facet_field: Field,
+        velocity: ufl.core.expr.Expr | None = None,
+        inlet: tuple[str, ...] = (),
+        inlet_value: ufl.core.expr.Expr | float | None = None,
+        stabilization: ufl.core.expr.Expr | float = 1.0,
+    ):
+        check_transported(ion, electrolyte)
+        # The cell gradient of the facet unknowns is exact on simplices
+        cell = ion.field.domain.ufl_cell()
+        if not cell.is_simplex:
+            raise ComponentError(
+                f"The concentration of {ion.name!r} needs simplices, "
+                f"got {cell.cellname} cells."
+            )
+        value = _check_inlet(name, ion, inlet, inlet_value)
+        diffusivity = _create_effective_diffusivity(ion, electrolyte, regions)
+        drift = _create_drift(ion, electrolyte, potential, diffusivity, velocity)
+        diffusion = HybridDiffusion(
+            f"{name}_diffusion", ion.field, facet_field, diffusivity, stabilization
+        )
+        facets = _create_drift_models(name, ion, drift, velocity, inlet, value)
+        drifts = [] if facets is None else [facets]
+        super().__init__([diffusion, *drifts], name=name)
+        self._ion = ion
+        self._regions = tuple(regions)
+        self._facet_field = facet_field
+        self._diffusivity = diffusivity
+        self._drift = drift
+
+    @property
+    def ion(self) -> Ion:
+        """The transported ion."""
+        return self._ion
+
+    @property
+    def regions(self) -> tuple[Region, ...]:
+        """The regions filled with electrolyte."""
+        return self._regions
+
+    def diffusivity(self) -> ufl.core.expr.Expr:
+        r"""The effective diffusivity :math:`D_\text{eff}`, piecewise by region."""
+        return self._diffusivity
+
+    def drift(self) -> ufl.core.expr.Expr:
+        r"""The drift :math:`\boldsymbol{\beta}` of :eq:`nernst-planck-drift`."""
+        return self._drift
+
+    def flux(self) -> ufl.core.expr.Expr:
+        r"""The molar flux :math:`\mathbf{N}` of :eq:`nernst-planck-drift`.
+
+        The gradient :math:`\nabla \lambda` of the facet unknowns takes the
+        place of :math:`\nabla c`, which vanishes in each cell.
+        """
+        c = self._ion.field
+        return -self._diffusivity * ufl.grad(self._facet_field) + self._drift * c
 
 
 class TransientNernstPlanck(ResidualSum):

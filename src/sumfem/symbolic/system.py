@@ -321,6 +321,11 @@ class System:
         def renumbered(form: FormOrZero) -> FormOrZero:
             """Map a form to the system's coordinates, scales and arguments.
 
+            The derivatives are evaluated before the scaling, which divides
+            each test function by its scale, as a derivative along a test
+            function, e.g. the variation of a functional, needs the test
+            function itself.
+
             Args:
                 form: A form of the summands.
 
@@ -328,7 +333,10 @@ class System:
                 The form with the coordinates applied, each equation scaled
                 and the fields' arguments replaced by the blocks'.
             """
-            return replace(replace(apply_coordinates(form), scale), renumber)
+            form = apply_coordinates(form)
+            if scale and not isinstance(form, ufl.ZeroBaseForm):
+                form = expand_derivatives(form)
+            return replace(replace(form, scale), renumber)
 
         def linearize(form: FormOrZero) -> FormOrZero:
             """Derive the Jacobian of a renumbered residual.

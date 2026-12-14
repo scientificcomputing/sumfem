@@ -33,6 +33,7 @@ import sympy.physics.units as syu
 import ufl
 
 from sumfem.discrete import Discretization
+from sumfem.error_handling import ComponentError
 from sumfem.models import (
     BoundaryFlux,
     Conduction,
@@ -67,13 +68,20 @@ from ..models import (
     DiscontinuousNernstPlanck,
     ElectrolyteConduction,
     FiniteVolumeNernstPlanck,
+    HybridNernstPlanck,
     IonTransport,
     MassTransfer,
     NernstPlanck,
     TransientNernstPlanck,
 )
 
-__all__ = ["DiscontinuousHalfCell", "FiniteVolumeHalfCell", "HalfCell", "RedoxHalfCell"]
+__all__ = [
+    "DiscontinuousHalfCell",
+    "FiniteVolumeHalfCell",
+    "HalfCell",
+    "HybridFiniteVolumeHalfCell",
+    "RedoxHalfCell",
+]
 
 
 class HalfCell(abc.ABC):
@@ -706,7 +714,7 @@ class HalfCell(abc.ABC):
             models.append(
                 BoundaryFlux(
                     f"{name}_proton_flux",
-                    self._concentrations["H"],
+                    self._boundary_flux_field("H"),
                     -inflow / (e["H"].charge * e.F),
                     self._membrane,
                 )
@@ -751,6 +759,17 @@ class HalfCell(abc.ABC):
             The default, ``None``, takes the gradients in the cells.
         """
         return None
+
+    def _boundary_flux_field(self, ion: str) -> Field:
+        """Return the field whose equations take a flux of an ion through the boundary.
+
+        Args:
+            ion: The name of the ion.
+
+        Returns:
+            The concentration of the ion, by default.
+        """
+        return self._concentrations[ion]
 
     def _create_charge_facets(self) -> list[Residual]:
         """Create the facet terms of the charge of the electrolyte.
@@ -1336,6 +1355,178 @@ class FiniteVolumeHalfCell(HalfCell):
             The gradient of each concentration, by ion name.
         """
         return {ion: ufl.as_vector(G) for ion, G in self.gradients.items()}
+
+
+class HybridFiniteVolumeHalfCell(HalfCell):
+    r"""A half-cell with piecewise constant concentrations and facet unknowns.
+
+    The concentrations are piecewise constants on simplices, each with an
+    unknown on every facet, :attr:`facet_concentrations`. A
+    :class:`~sumfem.electrochemistry.HybridNernstPlanck` transports each ion,
+    with the diffusion of :eq:`fv-hybrid-diffusion`, and the current of the
+    electrolyte takes the gradients of the facet unknowns. The balance of an
+    ion, ``"<name>_<ion>"``, sums the transport ``"<name>_<ion>_transport"``
+    and the storage.
+
+    On the inlet, the facet unknowns are fixed at the reservoir
+    concentrations, see :meth:`inlet_conditions`. A flux through the
+    boundary, e.g. the protons' through the membrane, enters the equations of
+    the facet unknowns.
+
+    Args:
+        domain: The domain of the cell, of simplices.
+        electrolyte: The electrolyte, see :class:`HalfCell`.
+        reservoir: The reservoir concentrations, see :class:`HalfCell`.
+        couple: The redox couple, see :class:`HalfCell`.
+        electrode: The porous electrode, see :class:`HalfCell`.
+        inlet: Facet markers of the inlet. Empty for none.
+        stabilization: The stabilization :math:`\alpha` of
+            :eq:`fv-hybrid-stabilization`.
+        options: The other arguments of :class:`HalfCell`.
+
+    Raises:
+        ValueError: For an outlet without an inlet, an inlet on the membrane
+            with a proton flux, or as :class:`HalfCell`.
+        ComponentError: For cells other than simplices.
+    """
+
+    _inlet_markers: tuple[str, ...]
+    """Facet markers of the inlet."""
+
+    _stabilization: ufl.core.expr.Expr | float
+    """The stabilization of the hybrid diffusion."""
+
+    def __init__(
+        self,
+        domain: Domain,
+        electrolyte: Electrolyte,
+        reservoir: typing.Mapping[str, float | sympy.Expr],
+        couple: RedoxCouple,
+        electrode: PorousElectrode,
+        *,
+        inlet: tuple[str, ...] = (),
+        stabilization: ufl.core.expr.Expr | float = 1.0,
+        **options: typing.Any,
+    ):
+        # The Crouzeix-Raviart element of the facet unknowns needs simplices
+        cell = domain.ufl_cell()
+        if not cell.is_simplex:
+            raise ComponentError(
+                f"The hybrid cell needs simplices, got {cell.cellname} cells."
+            )
+        inlet = tuple(inlet)
+        _check_facet_inlet(inlet, options)
+        self._inlet_markers = inlet
+        self._stabilization = stabilization
+        super().__init__(domain, electrolyte, reservoir, couple, electrode, **options)
+
+    def _concentration_element(self) -> ElementSpec:
+        """Return the element of piecewise constants.
+
+        Returns:
+            The element ``("DG", 0)``.
+        """
+        return ("DG", 0)
+
+    @functools.cached_property
+    def facet_concentrations(self) -> typing.Mapping[str, Field]:
+        """The facet unknowns of each concentration, by ion name.
+
+        Each is of the Crouzeix-Raviart element of degree one, named
+        ``"<concentration>_facets"``, e.g. ``"c_V2_facets"``.
+        """
+        return types.MappingProxyType(
+            {
+                ion: Field(
+                    f"{c.name}_facets",
+                    self._domain,
+                    ("CR", 1),
+                    unit=c.unit,
+                    scale=c.scale,
+                )
+                for ion, c in self._concentrations.items()
+            }
+        )
+
+    def _create_transports(
+        self, velocity: ufl.core.expr.Expr | None
+    ) -> dict[str, IonTransport]:
+        """Create the hybrid finite volume transport of every ion over all regions.
+
+        Args:
+            velocity: The superficial velocity, or ``None`` without flow.
+
+        Returns:
+            The transport models, by the name of their balance.
+        """
+        name, e, inlet = self._name, self._electrolyte, self._inlet_markers
+        regions = tuple(region for _, region in self._regions)
+        return {
+            f"{name}_{ion}": HybridNernstPlanck(
+                f"{name}_{ion}_transport",
+                e[ion],
+                e,
+                self._phi_l,
+                regions,
+                facet_field,
+                velocity,
+                inlet,
+                self._inlet[ion] if inlet else None,
+                self._stabilization,
+            )
+            for ion, facet_field in self.facet_concentrations.items()
+        }
+
+    def _electrolyte_gradients(self) -> typing.Mapping[str, ufl.core.expr.Expr]:
+        """Return the gradients of the facet unknowns.
+
+        Returns:
+            The gradient of each concentration, by ion name.
+        """
+        return {ion: ufl.grad(lam) for ion, lam in self.facet_concentrations.items()}
+
+    def _boundary_flux_field(self, ion: str) -> Field:
+        """Return the facet unknowns of an ion, whose equations take boundary fluxes.
+
+        Args:
+            ion: The name of the ion.
+
+        Returns:
+            The facet unknowns of the ion's concentration.
+        """
+        return self.facet_concentrations[ion]
+
+    def inlet_conditions(self) -> list[DirichletBC]:
+        """Fix the facet unknowns of every concentration on the inlet.
+
+        Returns:
+            A Dirichlet condition for each transported ion, none without an
+            inlet.
+        """
+        if not self._inlet_markers:
+            return []
+        return [
+            DirichletBC(lam, self._inlet_markers, self._inlet[ion])
+            for ion, lam in self.facet_concentrations.items()
+        ]
+
+    def initialize(self, discretization: Discretization) -> None:
+        """Set a state at rest, with the facet unknowns at the reservoir values.
+
+        See :meth:`HalfCell.initialize`, which sets the concentrations to them.
+
+        Args:
+            discretization: The discretization of the cell.
+        """
+        super().initialize(discretization)
+        discretization.set(
+            {
+                lam: discretization.value(self._inlet[ion])
+                if self._inlet[ion] in discretization
+                else self.reservoir_concentration(ion)
+                for ion, lam in self.facet_concentrations.items()
+            }
+        )
 
 
 class DiscontinuousHalfCell(HalfCell):
