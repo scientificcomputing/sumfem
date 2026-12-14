@@ -10,7 +10,8 @@ The package has three layers, each importing only from those before it:
   :class:`TransientNernstPlanck`, with the transport of discontinuous
   concentrations, :class:`FiniteVolumeNernstPlanck` and
   :class:`DiscontinuousNernstPlanck`; kinetics, :class:`ButlerVolmer` and its
-  variants on :class:`ElectrodeReaction`; membranes,
+  variants on :class:`ElectrodeReaction`, with the :class:`MassTransfer` of
+  :class:`MassTransferButlerVolmer`; membranes,
   :class:`ProtonExchangeMembrane`, :class:`SchloeglFlow` and
   :class:`MembraneProtonFlux`; and the flow through the electrodes,
   :class:`ElectrodeFlow` and :class:`DarcyFlow`.
@@ -55,13 +56,16 @@ from .models import (
     ElectrodeReaction,
     ElectrolyteConduction,
     ExchangeCurrentButlerVolmer,
+    FiberCorrelation,
     FiniteVolumeNernstPlanck,
     FlowSetup,
     IonTransport,
+    MassTransfer,
     MassTransferButlerVolmer,
     MembraneProtonFlux,
     NernstPlanck,
-    PistonVelocityButlerVolmer,
+    PistonVelocity,
+    PowerLawMassTransfer,
     ProtonExchangeMembrane,
     SchloeglFlow,
     TransientNernstPlanck,
@@ -101,5 +105,8 @@ __all__ = [
     "ElectrodeReaction",
     "ExchangeCurrentButlerVolmer",
     "MassTransferButlerVolmer",
-    "PistonVelocityButlerVolmer",
+    "MassTransfer",
+    "FiberCorrelation",
+    "PistonVelocity",
+    "PowerLawMassTransfer",
 ]

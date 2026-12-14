@@ -9,6 +9,7 @@ import ufl
 from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
     DiscontinuousHalfCell,
+    FiberCorrelation,
     FiniteVolumeHalfCell,
     RedoxHalfCell,
 )
@@ -114,12 +115,17 @@ def test_the_options_of_discontinuous_concentrations(reference):
     for cls in (FiniteVolumeHalfCell, DiscontinuousHalfCell):
         with pytest.raises(ValueError, match="need an inlet"):
             reference.half_cell(
-                rectangle, cls=cls, velocity=velocity, outlet=("Outlet",)
+                rectangle,
+                cls=cls,
+                velocity=velocity,
+                mass_transfer=FiberCorrelation(),
+                outlet=("Outlet",),
             )
     cell = reference.half_cell(
         rectangle,
         cls=DiscontinuousHalfCell,
         velocity=velocity,
+        mass_transfer=FiberCorrelation(),
         outlet=("Outlet",),
         inlet=("Inlet",),
     )
@@ -137,7 +143,12 @@ def test_the_units_of_a_discontinuous_cell_with_flow(reference, cls):
         "u", rectangle, ("Lagrange", 1, (2,)), unit=syu.m / syu.second, scale=1e-4
     )
     cell = reference.half_cell(
-        rectangle, cls=cls, velocity=velocity, outlet=("Outlet",), inlet=("Inlet",)
+        rectangle,
+        cls=cls,
+        velocity=velocity,
+        mass_transfer=FiberCorrelation(),
+        outlet=("Outlet",),
+        inlet=("Inlet",),
     )
     build_system(cell.model, check_units=True)
     substitutions = BDF(1).substitutions(cell.model)
@@ -181,6 +192,7 @@ def test_a_uniform_state_stays_uniform_in_a_flow_with_divergence(reference, cls)
         steps=2,
         current=0.0,
         velocity=velocity,
+        mass_transfer=FiberCorrelation(),
         outlet=("Outlet",),
         cls=cls,
         inlet=("Inlet",),

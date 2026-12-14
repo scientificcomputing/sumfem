@@ -9,10 +9,13 @@ r"""The equations of electrochemistry: residuals of the materials' fields.
   :class:`~sumfem.electrochemistry.DiscontinuousNernstPlanck` of higher degrees.
 - Kinetics: :class:`~sumfem.electrochemistry.ExchangeCurrentButlerVolmer`,
   :class:`~sumfem.electrochemistry.ButlerVolmer`,
-  :class:`~sumfem.electrochemistry.MassTransferButlerVolmer` and
-  :class:`~sumfem.electrochemistry.PistonVelocityButlerVolmer`, on
+  :class:`~sumfem.electrochemistry.MassTransferButlerVolmer`, on
   :class:`~sumfem.electrochemistry.ElectrodeReaction`, with the Butler-Volmer equation
-  :func:`~sumfem.models.butler_volmer`.
+  :func:`~sumfem.models.butler_volmer`, and the mass transfer of the last,
+  :class:`~sumfem.electrochemistry.FiberCorrelation`,
+  :class:`~sumfem.electrochemistry.PistonVelocity` and
+  :class:`~sumfem.electrochemistry.PowerLawMassTransfer`, on
+  :class:`~sumfem.electrochemistry.MassTransfer`.
 - Membranes: :class:`~sumfem.electrochemistry.ProtonExchangeMembrane`, with the flow of
   water of :class:`~sumfem.electrochemistry.SchloeglFlow`, whose current the protons of
   an electrode carry through its face,
@@ -31,8 +34,11 @@ from .kinetics import (
     ButlerVolmer,
     ElectrodeReaction,
     ExchangeCurrentButlerVolmer,
+    FiberCorrelation,
+    MassTransfer,
     MassTransferButlerVolmer,
-    PistonVelocityButlerVolmer,
+    PistonVelocity,
+    PowerLawMassTransfer,
 )
 from .membrane import MembraneProtonFlux, ProtonExchangeMembrane, SchloeglFlow
 from .transport import (
@@ -51,12 +57,15 @@ __all__ = [
     "ElectrolyteConduction",
     "ExchangeCurrentButlerVolmer",
     "FlowSetup",
+    "FiberCorrelation",
+    "MassTransfer",
     "MassTransferButlerVolmer",
     "MembraneProtonFlux",
     "NernstPlanck",
     "DiscontinuousNernstPlanck",
     "FiniteVolumeNernstPlanck",
-    "PistonVelocityButlerVolmer",
+    "PistonVelocity",
+    "PowerLawMassTransfer",
     "ProtonExchangeMembrane",
     "SchloeglFlow",
     "IonTransport",

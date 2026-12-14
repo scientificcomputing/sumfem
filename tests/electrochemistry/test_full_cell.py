@@ -20,6 +20,7 @@ from sumfem.electrochemistry import (
     HalfCellSpec,
     Ion,
     MembraneSpec,
+    PistonVelocity,
     RedoxCouple,
     SupportedElectrolyte,
 )
@@ -72,7 +73,7 @@ ELECTRODE = dict(
     porosity=0.68,
     conductivity=500.0,
     specific_area=2e6,
-    fiber_distance=10 * syu.micrometer,
+    mass_transfer=PistonVelocity(10 * syu.micrometer),
 )
 """The carbon felt of both sides, Tables 3 and 5."""
 

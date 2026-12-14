@@ -86,6 +86,7 @@ import ufl
 from sumfem import discrete, solvers, symbolic
 from sumfem.electrochemistry import (
     Electrolyte,
+    FiberCorrelation,
     FiniteVolumeHalfCell,
     HalfCell,
     Ion,
@@ -344,7 +345,7 @@ flow_bcs = [
 #
 # The ions, the reservoir, the electrolyte with the flow's density and
 # viscosity, and the half-cell are those of {doc}`vanadium_half_cell_2d`, with
-# the `channels` added to the half-cell.
+# its mass transfer, and with the `channels` added to the half-cell.
 # The channels partly cover the current collector, so the membrane is larger
 # than the collector. The cell's current density, given at the membrane, is
 # therefore scaled at the collector by the ratio of their areas.
@@ -389,6 +390,7 @@ cell = FiniteVolumeHalfCell(
     electrode,
     channels=channels,
     velocity=u,
+    mass_transfer=FiberCorrelation(),
     outlet=("Outlet",),
     inlet=("Inlet",),
     walls=("Walls",),
@@ -498,6 +500,7 @@ def charge_near_end(
         electrode,
         channels=channels,
         velocity=u,
+        mass_transfer=FiberCorrelation(),
         outlet=("Outlet",),
         proton_flux=True,
         **options,

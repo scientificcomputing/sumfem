@@ -10,6 +10,7 @@ import ufl
 import ufl.algorithms
 
 from sumfem.discrete import DomainMaps, discretize
+from sumfem.electrochemistry import FiberCorrelation
 from sumfem.models import BoundaryFlux, Darcy
 from sumfem.solvers import BDF, Simulation
 from sumfem.symbolic import Clock, Domain, Field, Parameter, build_system
@@ -127,6 +128,7 @@ def test_2d_residual_matches_rfbnics(reference):
         domain,
         electrode,
         velocity=flow.superficial_velocity,
+        mass_transfer=FiberCorrelation(),
         outlet=("Outlet",),
         proton_flux=True,
         density=density,
@@ -191,6 +193,7 @@ def test_3d_residual_matches_rfbnics(reference):
         electrode,
         channels=("InletChannel", "OutletChannel"),
         velocity=u,
+        mass_transfer=FiberCorrelation(),
         outlet=("Outlet",),
         proton_flux=True,
         density=density,

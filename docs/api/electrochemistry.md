@@ -97,7 +97,16 @@
 .. autoclass:: MassTransferButlerVolmer
    :members:
 
-.. autoclass:: PistonVelocityButlerVolmer
+.. autoclass:: MassTransfer
+   :members:
+
+.. autoclass:: FiberCorrelation
+   :members:
+
+.. autoclass:: PistonVelocity
+   :members:
+
+.. autoclass:: PowerLawMassTransfer
    :members:
 ```
 
