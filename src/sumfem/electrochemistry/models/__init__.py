@@ -8,10 +8,10 @@ r"""The equations of electrochemistry: residuals of the materials' fields.
   :class:`~sumfem.electrochemistry.FiniteVolumeNernstPlanck` of piecewise constants and
   :class:`~sumfem.electrochemistry.DiscontinuousNernstPlanck` of higher degrees.
 - Kinetics: :class:`~sumfem.electrochemistry.ExchangeCurrentButlerVolmer`,
-  :class:`~sumfem.electrochemistry.ButlerVolmer`,
-  :class:`~sumfem.electrochemistry.MassTransferButlerVolmer`, on
+  :class:`~sumfem.electrochemistry.ButlerVolmer` and
+  :class:`~sumfem.electrochemistry.NernstButlerVolmer`, on
   :class:`~sumfem.electrochemistry.ElectrodeReaction`, with the Butler-Volmer equation
-  :func:`~sumfem.models.butler_volmer`, and the mass transfer of the last,
+  :func:`~sumfem.models.butler_volmer`, and the mass transfer of the last two,
   :class:`~sumfem.electrochemistry.FiberCorrelation`,
   :class:`~sumfem.electrochemistry.PistonVelocity` and
   :class:`~sumfem.electrochemistry.PowerLawMassTransfer`, on
@@ -36,7 +36,7 @@ from .kinetics import (
     ExchangeCurrentButlerVolmer,
     FiberCorrelation,
     MassTransfer,
-    MassTransferButlerVolmer,
+    NernstButlerVolmer,
     PistonVelocity,
     PowerLawMassTransfer,
 )
@@ -59,7 +59,7 @@ __all__ = [
     "FlowSetup",
     "FiberCorrelation",
     "MassTransfer",
-    "MassTransferButlerVolmer",
+    "NernstButlerVolmer",
     "MembraneProtonFlux",
     "NernstPlanck",
     "DiscontinuousNernstPlanck",

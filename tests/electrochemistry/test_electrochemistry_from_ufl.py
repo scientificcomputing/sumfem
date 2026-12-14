@@ -24,7 +24,7 @@ from sumfem.electrochemistry import (
     FiberCorrelation,
     FiniteVolumeNernstPlanck,
     Ion,
-    MassTransferButlerVolmer,
+    NernstButlerVolmer,
     NernstPlanck,
     PistonVelocity,
     PorousElectrode,
@@ -461,13 +461,13 @@ def test_kinetics_of_a_redox_couple(cell, mass_transfer, box, compare):
     if mass_transfer is None:
         model = ButlerVolmer("bv", *potentials, electrolyte, "V2", "V3", **kinetics)
     else:
-        model = MassTransferButlerVolmer(
+        model = ButlerVolmer(
             "bv",
             *potentials,
             electrolyte,
             "V2",
             "V3",
-            FiberCorrelation()
+            mass_transfer=FiberCorrelation()
             if mass_transfer == "fibers"
             else PowerLawMassTransfer(7.75e-4, 0.9818, 0.37),
             velocity=velocity(gdim),
@@ -488,6 +488,92 @@ def test_kinetics_of_a_redox_couple(cell, mass_transfer, box, compare):
         values.update(d=1e-5, rho=1.3e3, mu=5e-3, D2=2.4e-10, D3=2.4e-10)
     elif mass_transfer == "power_law":
         values.update(g=7.75e-4, u_ref=0.37)
+    compare(
+        plain,
+        plain.unknowns,
+        model,
+        [*potentials, *fields],
+        box(cell),
+        [(constants(values), {})],
+    )
+
+
+@pytest.mark.parametrize("mass_transfer", [False, True])
+@pytest.mark.parametrize("cell", CELLS)
+def test_nernst_kinetics_of_a_redox_couple(cell, mass_transfer, box, compare):
+    """Fe2+ <-> Fe3+ + e- at the overpotential from Nernst's potential.
+
+    The plain UFL writes the current in closed form, with the exchange
+    current density over the reference concentration, ``i0 / c_ref = k0 F``,
+    and with mass transfer by a power law of the speed of a uniform flow.
+    sumfem solves the balance of reaction and mass transfer for the surface
+    concentrations instead, so the two forms agree only if that balance is
+    right. The random potentials differ by up to 2 V, more than any
+    overpotential of a cell, so the temperature is high enough that the
+    rate constants stay within a few orders of magnitude of the
+    mass-transfer coefficients. Far beyond, the two forms assemble to
+    different round-off.
+    """
+    temperature = 2000.0
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh = ufl.Mesh(element("Lagrange", cell, 1, shape=(gdim,)))
+    V = ufl.FunctionSpace(mesh, element("Lagrange", cell, 1))
+    W = ufl.MixedFunctionSpace(V, V, V, V)
+    phi_s, phi_l, c2, c3 = (ufl.Coefficient(V) for _ in range(4))
+    v_s, v_l, w2, w3 = ufl.TestFunctions(W)
+    F, R, T, floor, a, k0, E0, g, u_ref = (ufl.Constant(mesh) for _ in range(9))
+    c_red, c_ox = positive_part(c2, floor), positive_part(c3, floor)
+    f = F / (R * T)
+    eta = phi_s - phi_l - E0 - ufl.ln((c_ox + floor) / (c_red + floor)) / f
+    forward, backward = ufl.exp(0.5 * f * eta), ufl.exp(-0.5 * f * eta)
+    current = a * k0 * F * (c_red * forward - c_ox * backward)
+    names = {
+        DOMAIN: mesh,
+        **dict(phi_s=phi_s, phi_l=phi_l, c2=c2, c3=c3),
+        **dict(F=F, R=R, T=T, floor=floor, a=a, k0=k0, E0=E0),
+    }
+    if mass_transfer:
+        u = velocity(gdim)
+        speed = ufl.sqrt(ufl.dot(u, u) + 1e-16**2)
+        k_m = g * (speed / u_ref) ** 0.984 + 1e-14
+        current = current / (1 + k0 * (forward / k_m + backward / k_m))
+        names.update(g=g, u_ref=u_ref)
+    rate = current / F
+    residual = (current * v_s - current * v_l + rate * w2 - rate * w3) * ufl.dx
+    plain = UFLResidual("plain", residual, [phi_s, phi_l, c2, c3], names=names)
+
+    domain = Domain(DOMAIN, cell)
+    potentials = [Field(name, domain, ("Lagrange", 1)) for name in ("phi_s", "phi_l")]
+    fields = [Field(name, domain, ("Lagrange", 1)) for name in ("c2", "c3")]
+    ions = [Ion("Fe2", 2, 5.7e-10, fields[0]), Ion("Fe3", 3, 4.8e-10, fields[1])]
+    electrolyte = Electrolyte(
+        "e", domain, ions, temperature=temperature, concentration_floor=0.1
+    )
+    model = NernstButlerVolmer(
+        "bv",
+        *potentials,
+        electrolyte,
+        "Fe2",
+        "Fe3",
+        specific_area=5.8e4,
+        rate_constant=6.8e-6,
+        formal_potential=0.771,
+        mass_transfer=PowerLawMassTransfer(1.1e-3, 0.984, 0.37)
+        if mass_transfer
+        else None,
+        velocity=velocity(gdim),
+    )
+    values = {
+        "F": electrolyte.F.default_si,
+        "R": electrolyte.R.default_si,
+        "T": temperature,
+        "floor": 0.1,
+        "a": 5.8e4,
+        "k0": 6.8e-6,
+        "E0": 0.771,
+    }
+    if mass_transfer:
+        values.update(g=1.1e-3, u_ref=0.37)
     compare(
         plain,
         plain.unknowns,
@@ -551,13 +637,13 @@ def test_positive_couple_with_protons_water_and_piston_velocities(cell, box, com
         Ion("SO4", -2, 1.1e-9),
     ]
     electrolyte = Electrolyte("e", domain, ions, concentration_floor=0.1)
-    model = MassTransferButlerVolmer(
+    model = ButlerVolmer(
         "bv",
         *potentials,
         electrolyte,
         "VO",
         "VO2",
-        PistonVelocity(1e-5),
+        mass_transfer=PistonVelocity(1e-5),
         specific_area=1e3,
         rate_constant=1e-6,
         formal_potential=1.0,
@@ -633,21 +719,28 @@ def test_a_copy_of_a_reaction_has_mass_transfer_parameters_of_its_own():
             {"mass_transfer_factor", "reference_speed"},
         ),
     ]:
-        model = MassTransferButlerVolmer(
-            "bv", phi_s, phi_l, electrolyte, "V2", "V3", mass_transfer, velocity(2)
+        model = ButlerVolmer(
+            "bv",
+            phi_s,
+            phi_l,
+            electrolyte,
+            "V2",
+            "V3",
+            mass_transfer=mass_transfer,
+            velocity=velocity(2),
         )
         parameters = build_system(model.copy("_pos")).parameters
         assert {f"bv_pos.{name}" for name in names} <= set(parameters)
         assert not {f"bv.{name}" for name in names} & set(parameters)
-    model = MassTransferButlerVolmer(
+    model = ButlerVolmer(
         "bv",
         phi_s,
         phi_l,
         electrolyte,
         "V2",
         "V3",
-        FiberCorrelation(),
-        velocity(2),
+        mass_transfer=FiberCorrelation(),
+        velocity=velocity(2),
         fiber_diameter=1e-5,
     )
     assert "bv.fiber_diameter" not in build_system(model).parameters

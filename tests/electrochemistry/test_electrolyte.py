@@ -9,6 +9,7 @@ import ufl
 
 from sumfem.discrete import DomainMaps, discretize
 from sumfem.electrochemistry import (
+    ButlerVolmer,
     DiscontinuousNernstPlanck,
     Electrolyte,
     ElectrolyteConduction,
@@ -16,7 +17,6 @@ from sumfem.electrochemistry import (
     FiniteVolumeNernstPlanck,
     Ion,
     IonTransport,
-    MassTransferButlerVolmer,
     NernstPlanck,
     PorousElectrode,
     Region,
@@ -309,14 +309,14 @@ def test_a_vanadium_electrode_has_consistent_units(domain):
     model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
     for ion in ions[:3]:
         model += NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity=u)
-    model += MassTransferButlerVolmer(
+    model += ButlerVolmer(
         "reaction",
         phi_s,
         phi_l,
         electrolyte,
         "V2",
         "V3",
-        FiberCorrelation(),
+        mass_transfer=FiberCorrelation(),
         velocity=u,
         specific_area=electrode.specific_area,
         fiber_diameter=electrode.fiber_diameter,
@@ -402,14 +402,14 @@ def test_a_supported_electrode_has_consistent_units(domain, square):
     model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
     for ion in ions:
         model += NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity=u)
-    model += MassTransferButlerVolmer(
+    model += ButlerVolmer(
         "reaction",
         phi_s,
         phi_l,
         electrolyte,
         "V2",
         "V3",
-        FiberCorrelation(),
+        mass_transfer=FiberCorrelation(),
         velocity=u,
         specific_area=electrode.specific_area,
         fiber_diameter=electrode.fiber_diameter,

@@ -31,7 +31,7 @@ __all__ = [
     "ExchangeCurrentButlerVolmer",
     "FiberCorrelation",
     "MassTransfer",
-    "MassTransferButlerVolmer",
+    "NernstButlerVolmer",
     "PistonVelocity",
     "PowerLawMassTransfer",
 ]
@@ -291,6 +291,23 @@ class ButlerVolmer(ElectrodeReaction):
     :meth:`~sumfem.electrochemistry.Electrolyte.positive_part`.
     The reduced and oxidized ions are ions in the electrolyte, given by name.
 
+    With a :class:`MassTransfer`, the surface concentrations are those at
+    which mass transfer from the bulk, with the coefficients
+    :math:`m_\text{red}` and :math:`m_\text{ox}`, balances the reaction:
+
+    .. math::
+       :label: mass-transfer-balance
+
+       \begin{aligned}
+         m_\text{red} \left( c_\text{red}^+ - c_\text{red}^s \right)
+           &= k_a c_\text{red}^s - k_c c_\text{ox}^s, \\
+         m_\text{ox} \left( c_\text{ox}^s - c_\text{ox}^+ \right)
+           &= k_a c_\text{red}^s - k_c c_\text{ox}^s,
+       \end{aligned}
+
+    two linear equations, solved in closed form, see equation 20 of
+    `Aghabarari et al., 2026 <https://arxiv.org/abs/2610.01840>`_.
+
     Subclasses change the kinetics by overriding
     :meth:`surface_concentrations`, :meth:`rate_constants` or
     :meth:`current_density`.
@@ -319,11 +336,22 @@ class ButlerVolmer(ElectrodeReaction):
             VO2+ + 2 H+ + e-.
         products: The coefficient of each ion that oxidation produces.
             Defaults to the oxidized ion alone, e.g. ``{"VO2": 1, "H": 2}``.
+        mass_transfer: The mass transfer that limits the kinetics,
+            :eq:`mass-transfer-balance`, or ``None`` for kinetics at the bulk
+            concentrations.
+        velocity: The superficial velocity :math:`\mathbf{u}`, for a mass
+            transfer that depends on the flow.
+        fiber_diameter: The fiber diameter :math:`d`, for a mass transfer
+            that needs it, see :meth:`fiber_diameter`.
+        speed_floor: Regularization of :math:`|\mathbf{u}|`, in m/s.
+        transfer_floor: Regularization added to each mass-transfer
+            coefficient, in m/s.
 
     Raises:
         ValueError: If the reactants lack the reduced ion or the products the
-            oxidized one, or if an ion of the reaction other than the couple
-            has no field, as the ion that follows from electroneutrality.
+            oxidized one, if an ion of the reaction other than the couple has
+            no field, as the ion that follows from electroneutrality, or if
+            the mass transfer depends on the flow and there is no velocity.
     """
 
     _reduced: Ion
@@ -344,6 +372,24 @@ class ButlerVolmer(ElectrodeReaction):
     _cathodic_transfer: ufl.core.expr.Expr
     """Cathodic transfer coefficient."""
 
+    _mass_transfer: MassTransfer | None
+    """The mass transfer, if any."""
+
+    _velocity: ufl.core.expr.Expr | None
+    """The superficial velocity, if any."""
+
+    _fiber_diameter: ExpressionOrValue
+    """The fiber diameter as given."""
+
+    _speed_floor: float
+    """Default regularization of the speed."""
+
+    _transfer_floor: ufl.core.expr.Expr | None
+    """Regularization of the mass-transfer coefficients, with mass transfer."""
+
+    _coefficients: tuple[ufl.core.expr.Expr, ufl.core.expr.Expr] | None
+    """The mass-transfer coefficients of the reduced and oxidized ion, if any."""
+
     def __init__(
         self,
         name: str,
@@ -361,7 +407,21 @@ class ButlerVolmer(ElectrodeReaction):
         markers: tuple[str, ...] = (),
         reactants: typing.Mapping[str, int] | None = None,
         products: typing.Mapping[str, int] | None = None,
+        mass_transfer: MassTransfer | None = None,
+        velocity: ufl.core.expr.Expr | None = None,
+        fiber_diameter: ExpressionOrValue = None,
+        speed_floor: float = 1e-16,
+        transfer_floor: float = 1e-14,
     ):
+        if (
+            mass_transfer is not None
+            and mass_transfer.needs_velocity
+            and (velocity is None)
+        ):
+            raise ValueError(
+                f"The mass transfer {type(mass_transfer).__name__} depends on the "
+                "flow, so it needs a velocity."
+            )
         reactants = dict(reactants or {reduced: 1})
         products = dict(products or {oxidized: 1})
         if reduced not in reactants or oxidized not in products:
@@ -422,6 +482,21 @@ class ButlerVolmer(ElectrodeReaction):
             default=0.5,
             doc="Cathodic transfer coefficient",
         )
+        self._mass_transfer = mass_transfer
+        self._velocity = None if velocity is None else as_expr(velocity)
+        self._fiber_diameter = fiber_diameter
+        self._speed_floor = speed_floor
+        self._transfer_floor = None
+        self._coefficients = None
+        if mass_transfer is not None:
+            self._transfer_floor = self.parameter(
+                "transfer_floor",
+                domain,
+                default=transfer_floor,
+                unit=syu.m / syu.second,
+                doc="Regularization of the mass-transfer coefficients",
+            )
+            self._coefficients = mass_transfer.coefficients(self)
 
     @property
     def reduced(self) -> Ion:
@@ -452,368 +527,9 @@ class ButlerVolmer(ElectrodeReaction):
             self._rate_constant * ufl.exp(-self._cathodic_transfer * factor),
         )
 
-    def surface_concentrations(
-        self,
-    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-        """Concentrations of the reduced and oxidized ion at the surface.
-
-        These are the positive parts of the bulk concentrations.
-        """
-        return self._bulk()
-
-    def current_density(self) -> ufl.core.expr.Expr:
-        """The interfacial current density ``i``."""
-        k_a, k_c = self.rate_constants()
-        c_red, c_ox = self.surface_concentrations()
-        return self._electrons * self._electrolyte.F * (k_a * c_red - k_c * c_ox)
-
-    def equilibrium_potential(self) -> ufl.core.expr.Expr:
-        """Nernst's potential ``E0 + R T / (n F) ln(c_ox / c_red)``.
-
-        The concentrations are the positive parts of the bulk ones, each
-        plus the electrolyte's concentration floor.
-        """
-        floor = self._electrolyte.floor
-        c_red, c_ox = self._bulk()
-        return (
-            self._formal_potential
-            + ufl.ln((c_ox + floor) / (c_red + floor)) / self._faradaic_factor()
-        )
-
-    def overpotential(self) -> ufl.core.expr.Expr:
-        """``phi_s - phi_l`` minus the :meth:`equilibrium_potential`."""
-        return (
-            self._solid_potential
-            - self._electrolyte_potential
-            - self.equilibrium_potential()
-        )
-
-
-class MassTransfer(abc.ABC):
-    r"""The mass-transfer coefficients from the pores to the fiber surface.
-
-    The coefficients :math:`m_\text{red}` and :math:`m_\text{ox}`, in m/s,
-    set how fast the reduced and the oxidized ion reach the surface of the
-    fibers from the electrolyte in the pores, :eq:`mass-transfer-balance` of
-    :class:`MassTransferButlerVolmer`. :class:`FiberCorrelation` computes
-    them from the flow past the fibers, :class:`PistonVelocity` from the
-    distance between the fibers, and :class:`PowerLawMassTransfer` from the
-    speed of the flow. Their inputs become inputs of the reaction, see
-    :meth:`MassTransferButlerVolmer.mass_transfer_input`.
-    """
-
-    needs_velocity: typing.ClassVar[bool] = False
-    """Whether the coefficients depend on the flow."""
-
-    @abc.abstractmethod
-    def coefficients(
-        self, reaction: MassTransferButlerVolmer
-    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-        """The coefficients of the reaction's reduced and oxidized ion.
-
-        Args:
-            reaction: The reaction, with its electrolyte, its flow and its
-                inputs.
-
-        Returns:
-            The coefficients :math:`m_\\text{red}` and :math:`m_\\text{ox}`.
-        """
-
-
-@dataclasses.dataclass(frozen=True)
-class FiberCorrelation(MassTransfer):
-    r"""Mass transfer by a Sherwood correlation of the flow past the fibers.
-
-    The Sherwood number :math:`\mathrm{Sh} = a \, \mathrm{Re}^b` of the flow
-    past fibers of diameter :math:`d` gives the coefficients:
-
-    .. math::
-       :label: mass-transfer-correlation
-
-       \begin{aligned}
-         m_\text{red} &= \mathrm{Sh} \frac{D_\text{red}}{d}, \\
-         m_\text{ox} &= \mathrm{Sh} \frac{D_\text{ox}}{d}, \\
-         \mathrm{Re} &= \frac{\rho |\mathbf{u}| d}{\mu},
-       \end{aligned}
-
-    with the diffusivities :math:`D_\text{red}` and :math:`D_\text{ox}` of
-    the reduced and oxidized ion in free electrolyte, and the density
-    :math:`\rho` and viscosity :math:`\mu` of the electrolyte. The
-    defaults :math:`a = 7` and :math:`b = 0.4` are the correlation of
-    `Krishnamurthy et al., 2011
-    <https://doi.org/10.1016/j.jpowsour.2011.08.024>`_.
-
-    Attributes:
-        sherwood_factor: The factor :math:`a`.
-        reynolds_exponent: The exponent :math:`b`.
-    """
-
-    sherwood_factor: float = 7.0
-    reynolds_exponent: float = 0.4
-
-    needs_velocity: typing.ClassVar[bool] = True
-
-    def reynolds_number(self, reaction: MassTransferButlerVolmer) -> ufl.core.expr.Expr:
-        """The Reynolds number of the flow past a fiber of the reaction.
-
-        Args:
-            reaction: The reaction.
-
-        Returns:
-            The Reynolds number :math:`\\rho |\\mathbf{u}| d / \\mu`.
-        """
-        e = reaction.electrolyte
-        return e.density * reaction.speed() * reaction.fiber_diameter() / e.viscosity
-
-    def coefficients(
-        self, reaction: MassTransferButlerVolmer
-    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-        """The coefficients of :eq:`mass-transfer-correlation`.
-
-        Args:
-            reaction: The reaction.
-
-        Returns:
-            The coefficients of the reduced and oxidized ion.
-        """
-        sherwood = (
-            self.sherwood_factor
-            * self.reynolds_number(reaction) ** self.reynolds_exponent
-        )
-        return _scaled_diffusivities(reaction, sherwood / reaction.fiber_diameter())
-
-
-@dataclasses.dataclass(frozen=True)
-class PistonVelocity(MassTransfer):
-    r"""Mass transfer by diffusion between the fibers, without flow.
-
-    The coefficients are the piston velocities
-
-    .. math::
-       :label: piston-velocity
-
-       \begin{aligned}
-         m_\text{red} &= \frac{D_\text{red}}{\delta}, \\
-         m_\text{ox} &= \frac{D_\text{ox}}{\delta},
-       \end{aligned}
-
-    the diffusivities of the reduced and oxidized ion in free electrolyte
-    over the mean distance :math:`\delta` between the fibers, see equations
-    23 and 24 of `Shah et al., 2008
-    <https://doi.org/10.1016/j.electacta.2008.05.067>`_.
-
-    Attributes:
-        fiber_distance: The distance :math:`\delta`, in m or with units: an
-            expression, or the default of the reaction's parameter
-            ``"<reaction>.fiber_distance"``.
-    """
-
-    fiber_distance: ExpressionOrDefault = None
-
-    def coefficients(
-        self, reaction: MassTransferButlerVolmer
-    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-        """The piston velocities of :eq:`piston-velocity`.
-
-        Args:
-            reaction: The reaction.
-
-        Returns:
-            The coefficients of the reduced and oxidized ion.
-        """
-        delta = reaction.mass_transfer_input(
-            "fiber_distance",
-            self.fiber_distance,
-            unit=syu.m,
-            doc="Mean distance between the fibers",
-        )
-        return _scaled_diffusivities(reaction, 1 / delta)
-
-
-@dataclasses.dataclass(frozen=True)
-class PowerLawMassTransfer(MassTransfer):
-    r"""Mass transfer by a power law of the speed of the flow.
-
-    Both ions have the coefficient
-
-    .. math::
-       :label: power-law-mass-transfer
-
-       \begin{aligned}
-         m_\text{red} = m_\text{ox} &= g
-           \left( \frac{|\mathbf{u}|}{u_\text{ref}} \right)^b,
-       \end{aligned}
-
-    with a factor :math:`g`, an exponent :math:`b` and a reference speed
-    :math:`u_\text{ref}`, e.g. fitted to measurements of an electrode.
-
-    Attributes:
-        factor: The factor :math:`g`, in m/s or with units: an expression,
-            or the default of the reaction's parameter
-            ``"<reaction>.mass_transfer_factor"``.
-        exponent: The exponent :math:`b`.
-        reference_speed: The speed :math:`u_\text{ref}`, in m/s or with
-            units, given like the factor, ``"<reaction>.reference_speed"``.
-    """
-
-    factor: ExpressionOrDefault = None
-    exponent: float = 1.0
-    reference_speed: ExpressionOrDefault = 1.0
-
-    needs_velocity: typing.ClassVar[bool] = True
-
-    def coefficients(
-        self, reaction: MassTransferButlerVolmer
-    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-        """The coefficients of :eq:`power-law-mass-transfer`.
-
-        Args:
-            reaction: The reaction.
-
-        Returns:
-            The coefficients of the reduced and oxidized ion.
-        """
-        speed = syu.m / syu.second
-        g = reaction.mass_transfer_input(
-            "mass_transfer_factor",
-            self.factor,
-            unit=speed,
-            doc="Factor of the mass-transfer coefficient",
-        )
-        reference = reaction.mass_transfer_input(
-            "reference_speed",
-            self.reference_speed,
-            unit=speed,
-            doc="Reference speed of the mass-transfer coefficient",
-        )
-        m = g * (reaction.speed() / reference) ** self.exponent
-        return m, m
-
-
-def _scaled_diffusivities(
-    reaction: MassTransferButlerVolmer, factor: ufl.core.expr.Expr
-) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-    """The diffusivities of the reaction's reduced and oxidized ion times a factor.
-
-    Args:
-        reaction: The reaction.
-        factor: The factor, e.g. one over the fiber distance.
-
-    Returns:
-        The scaled diffusivities of the reduced and oxidized ion.
-    """
-    e = reaction.electrolyte
-    return (
-        factor * e.diffusivity(reaction.reduced.name),
-        factor * e.diffusivity(reaction.oxidized.name),
-    )
-
-
-class MassTransferButlerVolmer(ButlerVolmer):
-    r"""Butler-Volmer kinetics limited by mass transfer to the fibers.
-
-    The surface concentrations of :eq:`butler-volmer-couple` are those at
-    which mass transfer from the bulk, with the coefficients
-    :math:`m_\text{red}` and :math:`m_\text{ox}` of a :class:`MassTransfer`,
-    balances the reaction:
-
-    .. math::
-       :label: mass-transfer-balance
-
-       \begin{aligned}
-         m_\text{red} \left( c_\text{red}^+ - c_\text{red}^s \right)
-           &= k_a c_\text{red}^s - k_c c_\text{ox}^s, \\
-         m_\text{ox} \left( c_\text{ox}^s - c_\text{ox}^+ \right)
-           &= k_a c_\text{red}^s - k_c c_\text{ox}^s,
-       \end{aligned}
-
-    two linear equations, solved in closed form, see equation 20 of
-    `Aghabarari et al., 2026 <https://arxiv.org/abs/2610.01840>`_.
-
-    Args:
-        name: Name of the model.
-        solid_potential: See :class:`ButlerVolmer`.
-        electrolyte_potential: See :class:`ButlerVolmer`.
-        electrolyte: See :class:`ButlerVolmer`.
-        reduced: See :class:`ButlerVolmer`.
-        oxidized: See :class:`ButlerVolmer`.
-        mass_transfer: The mass transfer, which gives the coefficients.
-        velocity: The superficial velocity :math:`\mathbf{u}`, for a mass
-            transfer that depends on the flow.
-        fiber_diameter: The fiber diameter :math:`d`, for a mass transfer
-            that needs it, see :meth:`fiber_diameter`.
-        speed_floor: Regularization of :math:`|\mathbf{u}|`, in m/s.
-        transfer_floor: Regularization added to each coefficient, in m/s.
-        **kwargs: The other arguments of :class:`ButlerVolmer`.
-
-    Raises:
-        ValueError: If the mass transfer depends on the flow and there is no
-            velocity.
-    """
-
-    _mass_transfer: MassTransfer
-    """The mass transfer."""
-
-    _velocity: ufl.core.expr.Expr | None
-    """The superficial velocity, if any."""
-
-    _fiber_diameter: ExpressionOrValue
-    """The fiber diameter as given."""
-
-    _speed_floor: float
-    """Default regularization of the speed."""
-
-    _transfer_floor: ufl.core.expr.Expr
-    """Regularization of the mass-transfer coefficients."""
-
-    _coefficients: tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]
-    """The mass-transfer coefficients of the reduced and oxidized ion."""
-
-    def __init__(
-        self,
-        name: str,
-        solid_potential: Field,
-        electrolyte_potential: Field,
-        electrolyte: Electrolyte,
-        reduced: str,
-        oxidized: str,
-        mass_transfer: MassTransfer,
-        velocity: ufl.core.expr.Expr | None = None,
-        fiber_diameter: ExpressionOrValue = None,
-        speed_floor: float = 1e-16,
-        transfer_floor: float = 1e-14,
-        **kwargs: typing.Any,
-    ):
-        if mass_transfer.needs_velocity and velocity is None:
-            raise ValueError(
-                f"The mass transfer {type(mass_transfer).__name__} depends on the "
-                "flow, so it needs a velocity."
-            )
-        super().__init__(
-            name,
-            solid_potential,
-            electrolyte_potential,
-            electrolyte,
-            reduced,
-            oxidized,
-            **kwargs,
-        )
-        self._mass_transfer = mass_transfer
-        self._velocity = None if velocity is None else as_expr(velocity)
-        self._fiber_diameter = fiber_diameter
-        self._speed_floor = speed_floor
-        self._transfer_floor = self.parameter(
-            "transfer_floor",
-            solid_potential.domain,
-            default=transfer_floor,
-            unit=syu.m / syu.second,
-            doc="Regularization of the mass-transfer coefficients",
-        )
-        self._coefficients = mass_transfer.coefficients(self)
-
     @property
-    def mass_transfer(self) -> MassTransfer:
-        """The mass transfer."""
+    def mass_transfer(self) -> MassTransfer | None:
+        """The mass transfer, if any."""
         return self._mass_transfer
 
     def mass_transfer_input(
@@ -886,15 +602,315 @@ class MassTransferButlerVolmer(ButlerVolmer):
     def mass_transfer_coefficients(
         self,
     ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-        """The mass-transfer coefficients of the reduced and oxidized ion."""
+        r"""The mass-transfer coefficients of the reduced and oxidized ion.
+
+        Returns:
+            The coefficients :math:`m_\text{red}` and :math:`m_\text{ox}`.
+
+        Raises:
+            ValueError: If the reaction has no mass transfer.
+        """
+        if self._coefficients is None:
+            raise ValueError(f"The reaction {self.name!r} has no mass transfer.")
         return self._coefficients
 
     def surface_concentrations(
         self,
     ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
-        """Surface concentrations balancing reaction and mass transfer."""
+        """Concentrations of the reduced and oxidized ion at the surface.
+
+        These are the positive parts of the bulk concentrations, or with mass
+        transfer those of :eq:`mass-transfer-balance`.
+        """
+        if self._coefficients is None or self._transfer_floor is None:
+            return self._bulk()
         m_red, m_ox = (m + self._transfer_floor for m in self._coefficients)
         return _balanced_surface(*self.rate_constants(), m_red, m_ox, *self._bulk())
+
+    def current_density(self) -> ufl.core.expr.Expr:
+        """The interfacial current density ``i``."""
+        k_a, k_c = self.rate_constants()
+        c_red, c_ox = self.surface_concentrations()
+        return self._electrons * self._electrolyte.F * (k_a * c_red - k_c * c_ox)
+
+    def equilibrium_potential(self) -> ufl.core.expr.Expr:
+        """Nernst's potential ``E0 + R T / (n F) ln(c_ox / c_red)``.
+
+        The concentrations are the positive parts of the bulk ones, each
+        plus the electrolyte's concentration floor.
+        """
+        floor = self._electrolyte.floor
+        c_red, c_ox = self._bulk()
+        return (
+            self._formal_potential
+            + ufl.ln((c_ox + floor) / (c_red + floor)) / self._faradaic_factor()
+        )
+
+    def overpotential(self) -> ufl.core.expr.Expr:
+        """``phi_s - phi_l`` minus the :meth:`equilibrium_potential`."""
+        return (
+            self._solid_potential
+            - self._electrolyte_potential
+            - self.equilibrium_potential()
+        )
+
+
+class NernstButlerVolmer(ButlerVolmer):
+    r"""Butler-Volmer kinetics at the overpotential from Nernst's potential.
+
+    The rate constants of :eq:`butler-volmer-couple` take the overpotential
+    :math:`\eta_N` from the equilibrium potential of the bulk
+    concentrations, :meth:`~ButlerVolmer.overpotential`, instead of from the
+    formal potential:
+
+    .. math::
+       :label: nernst-butler-volmer
+
+       \begin{aligned}
+         k_a &= k_0 e^{\alpha_a n F \eta_N / (R T)}, \\
+         k_c &= k_0 e^{-\alpha_c n F \eta_N / (R T)}, \\
+         \eta_N &= \phi_s - \phi_l - E_0
+           - \frac{R T}{n F} \ln \frac{c_\text{ox}}{c_\text{red}}.
+       \end{aligned}
+
+    For equal concentrations of the couple, the kinetics are those of
+    :class:`ButlerVolmer`. With an exchange current density :math:`i_0` at
+    a reference concentration :math:`c_\text{ref}`, the rate constant is
+    :math:`k_0 = i_0 / (n F c_\text{ref})`. The class takes the arguments of
+    :class:`ButlerVolmer`.
+    """
+
+    def rate_constants(self) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
+        """The rate constants of :eq:`nernst-butler-volmer`.
+
+        Returns:
+            The anodic and cathodic rate constants ``k_a`` and ``k_c``.
+        """
+        factor = self._faradaic_factor() * self.overpotential()
+        return (
+            self._rate_constant * ufl.exp(self._anodic_transfer * factor),
+            self._rate_constant * ufl.exp(-self._cathodic_transfer * factor),
+        )
+
+
+class MassTransfer(abc.ABC):
+    r"""The mass-transfer coefficients from the pores to the fiber surface.
+
+    The coefficients :math:`m_\text{red}` and :math:`m_\text{ox}`, in m/s,
+    set how fast the reduced and the oxidized ion reach the surface of the
+    fibers from the electrolyte in the pores, :eq:`mass-transfer-balance` of
+    :class:`ButlerVolmer`. :class:`FiberCorrelation` computes
+    them from the flow past the fibers, :class:`PistonVelocity` from the
+    distance between the fibers, and :class:`PowerLawMassTransfer` from the
+    speed of the flow. Their inputs become inputs of the reaction, see
+    :meth:`ButlerVolmer.mass_transfer_input`.
+    """
+
+    needs_velocity: typing.ClassVar[bool] = False
+    """Whether the coefficients depend on the flow."""
+
+    @abc.abstractmethod
+    def coefficients(
+        self, reaction: ButlerVolmer
+    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
+        """The coefficients of the reaction's reduced and oxidized ion.
+
+        Args:
+            reaction: The reaction, with its electrolyte, its flow and its
+                inputs.
+
+        Returns:
+            The coefficients :math:`m_\\text{red}` and :math:`m_\\text{ox}`.
+        """
+
+
+@dataclasses.dataclass(frozen=True)
+class FiberCorrelation(MassTransfer):
+    r"""Mass transfer by a Sherwood correlation of the flow past the fibers.
+
+    The Sherwood number :math:`\mathrm{Sh} = a \, \mathrm{Re}^b` of the flow
+    past fibers of diameter :math:`d` gives the coefficients:
+
+    .. math::
+       :label: mass-transfer-correlation
+
+       \begin{aligned}
+         m_\text{red} &= \mathrm{Sh} \frac{D_\text{red}}{d}, \\
+         m_\text{ox} &= \mathrm{Sh} \frac{D_\text{ox}}{d}, \\
+         \mathrm{Re} &= \frac{\rho |\mathbf{u}| d}{\mu},
+       \end{aligned}
+
+    with the diffusivities :math:`D_\text{red}` and :math:`D_\text{ox}` of
+    the reduced and oxidized ion in free electrolyte, and the density
+    :math:`\rho` and viscosity :math:`\mu` of the electrolyte. The
+    defaults :math:`a = 7` and :math:`b = 0.4` are the correlation of
+    `Krishnamurthy et al., 2011
+    <https://doi.org/10.1016/j.jpowsour.2011.08.024>`_.
+
+    Attributes:
+        sherwood_factor: The factor :math:`a`.
+        reynolds_exponent: The exponent :math:`b`.
+    """
+
+    sherwood_factor: float = 7.0
+    reynolds_exponent: float = 0.4
+
+    needs_velocity: typing.ClassVar[bool] = True
+
+    def reynolds_number(self, reaction: ButlerVolmer) -> ufl.core.expr.Expr:
+        """The Reynolds number of the flow past a fiber of the reaction.
+
+        Args:
+            reaction: The reaction.
+
+        Returns:
+            The Reynolds number :math:`\\rho |\\mathbf{u}| d / \\mu`.
+        """
+        e = reaction.electrolyte
+        return e.density * reaction.speed() * reaction.fiber_diameter() / e.viscosity
+
+    def coefficients(
+        self, reaction: ButlerVolmer
+    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
+        """The coefficients of :eq:`mass-transfer-correlation`.
+
+        Args:
+            reaction: The reaction.
+
+        Returns:
+            The coefficients of the reduced and oxidized ion.
+        """
+        sherwood = (
+            self.sherwood_factor
+            * self.reynolds_number(reaction) ** self.reynolds_exponent
+        )
+        return _scaled_diffusivities(reaction, sherwood / reaction.fiber_diameter())
+
+
+@dataclasses.dataclass(frozen=True)
+class PistonVelocity(MassTransfer):
+    r"""Mass transfer by diffusion between the fibers, without flow.
+
+    The coefficients are the piston velocities
+
+    .. math::
+       :label: piston-velocity
+
+       \begin{aligned}
+         m_\text{red} &= \frac{D_\text{red}}{\delta}, \\
+         m_\text{ox} &= \frac{D_\text{ox}}{\delta},
+       \end{aligned}
+
+    the diffusivities of the reduced and oxidized ion in free electrolyte
+    over the mean distance :math:`\delta` between the fibers, see equations
+    23 and 24 of `Shah et al., 2008
+    <https://doi.org/10.1016/j.electacta.2008.05.067>`_.
+
+    Attributes:
+        fiber_distance: The distance :math:`\delta`, in m or with units: an
+            expression, or the default of the reaction's parameter
+            ``"<reaction>.fiber_distance"``.
+    """
+
+    fiber_distance: ExpressionOrDefault = None
+
+    def coefficients(
+        self, reaction: ButlerVolmer
+    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
+        """The piston velocities of :eq:`piston-velocity`.
+
+        Args:
+            reaction: The reaction.
+
+        Returns:
+            The coefficients of the reduced and oxidized ion.
+        """
+        delta = reaction.mass_transfer_input(
+            "fiber_distance",
+            self.fiber_distance,
+            unit=syu.m,
+            doc="Mean distance between the fibers",
+        )
+        return _scaled_diffusivities(reaction, 1 / delta)
+
+
+@dataclasses.dataclass(frozen=True)
+class PowerLawMassTransfer(MassTransfer):
+    r"""Mass transfer by a power law of the speed of the flow.
+
+    Both ions have the coefficient
+
+    .. math::
+       :label: power-law-mass-transfer
+
+       \begin{aligned}
+         m_\text{red} = m_\text{ox} &= g
+           \left( \frac{|\mathbf{u}|}{u_\text{ref}} \right)^b,
+       \end{aligned}
+
+    with a factor :math:`g`, an exponent :math:`b` and a reference speed
+    :math:`u_\text{ref}`, e.g. fitted to measurements of an electrode.
+
+    Attributes:
+        factor: The factor :math:`g`, in m/s or with units: an expression,
+            or the default of the reaction's parameter
+            ``"<reaction>.mass_transfer_factor"``.
+        exponent: The exponent :math:`b`.
+        reference_speed: The speed :math:`u_\text{ref}`, in m/s or with
+            units, given like the factor, ``"<reaction>.reference_speed"``.
+    """
+
+    factor: ExpressionOrDefault = None
+    exponent: float = 1.0
+    reference_speed: ExpressionOrDefault = 1.0
+
+    needs_velocity: typing.ClassVar[bool] = True
+
+    def coefficients(
+        self, reaction: ButlerVolmer
+    ) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
+        """The coefficients of :eq:`power-law-mass-transfer`.
+
+        Args:
+            reaction: The reaction.
+
+        Returns:
+            The coefficients of the reduced and oxidized ion.
+        """
+        speed = syu.m / syu.second
+        g = reaction.mass_transfer_input(
+            "mass_transfer_factor",
+            self.factor,
+            unit=speed,
+            doc="Factor of the mass-transfer coefficient",
+        )
+        reference = reaction.mass_transfer_input(
+            "reference_speed",
+            self.reference_speed,
+            unit=speed,
+            doc="Reference speed of the mass-transfer coefficient",
+        )
+        m = g * (reaction.speed() / reference) ** self.exponent
+        return m, m
+
+
+def _scaled_diffusivities(
+    reaction: ButlerVolmer, factor: ufl.core.expr.Expr
+) -> tuple[ufl.core.expr.Expr, ufl.core.expr.Expr]:
+    """The diffusivities of the reaction's reduced and oxidized ion times a factor.
+
+    Args:
+        reaction: The reaction.
+        factor: The factor, e.g. one over the fiber distance.
+
+    Returns:
+        The scaled diffusivities of the reduced and oxidized ion.
+    """
+    e = reaction.electrolyte
+    return (
+        factor * e.diffusivity(reaction.reduced.name),
+        factor * e.diffusivity(reaction.oxidized.name),
+    )
 
 
 def _balanced_surface(

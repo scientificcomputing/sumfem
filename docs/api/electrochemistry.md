@@ -94,7 +94,7 @@
 .. autoclass:: ButlerVolmer
    :members:
 
-.. autoclass:: MassTransferButlerVolmer
+.. autoclass:: NernstButlerVolmer
    :members:
 
 .. autoclass:: MassTransfer
