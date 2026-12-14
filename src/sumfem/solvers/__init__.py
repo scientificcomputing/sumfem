@@ -1,7 +1,8 @@
 """Solving the discrete counterparts of :mod:`sumfem.discrete`.
 
 - :class:`Solver`: Newton's method for one discrete
-  :class:`~sumfem.discrete.System`, with its Dirichlet conditions.
+  :class:`~sumfem.discrete.System`, with its Dirichlet conditions, and
+  :func:`condensation_options` to eliminate a split of its unknowns.
 - Time-stepping schemes, which discretize time derivatives: :class:`BDF`,
   and the :class:`Theta` method with :class:`CrankNicolson` and
   :class:`ForwardEuler`, subclasses of :class:`TimeScheme`.
@@ -11,7 +12,7 @@
 """
 
 from .simulation import AdaptiveSimulation, Output, Simulation
-from .solver import Solver
+from .solver import Solver, condensation_options
 from .time_stepping import (
     BDF,
     AdaptiveTimeStep,
@@ -30,6 +31,7 @@ __all__ = [
     "Output",
     "Simulation",
     "Solver",
+    "condensation_options",
     "Theta",
     "TimeScheme",
 ]

@@ -26,6 +26,7 @@ __all__ = [
     "FACTORIZED_PETSC_OPTIONS",
     "NEWTON_TOLERANCES",
     "Solver",
+    "condensation_options",
     "direct_solver_options",
 ]
 
@@ -114,6 +115,120 @@ def direct_solver_options(comm: MPI.Intracomm) -> dict[str, typing.Any]:
         f"{comm.size} processes needs. Build PETSc with one of them, or pass "
         "an iterative solver in petsc_options."
     )
+
+
+def condensation_options(
+    condensed: str, rest: str, comm: MPI.Intracomm
+) -> dict[str, typing.Any]:
+    r"""PETSc options that eliminate a split of the unknowns exactly before an LU solve.
+
+    With the condensed unknowns :math:`y` first and the rest :math:`x`, a
+    Newton step solves
+
+    .. math::
+       :label: solver-condensation
+
+       \begin{aligned}
+         \begin{pmatrix} A_{yy} & A_{yx} \\ A_{xy} & A_{xx} \end{pmatrix}
+         \begin{pmatrix} \delta y \\ \delta x \end{pmatrix}
+           &= \begin{pmatrix} r_y \\ r_x \end{pmatrix}, \\
+         S &= A_{xx} - A_{xy} A_{yy}^{-1} A_{yx}.
+       \end{aligned}
+
+    If :math:`A_{yy}` is block diagonal, with blocks of the condensed split's
+    block size, e.g. the least-squares gradients of finite volumes, a vector
+    field whose fit in each cell involves its own value alone, then
+    :math:`A_{yy}^{-1}` and the Schur complement :math:`S` are exact and
+    sparse. The options form :math:`S` from the inverse of each block of
+    :math:`A_{yy}`, solve it by LU with the package of
+    :func:`direct_solver_options`, and recover :math:`\delta y` block by
+    block. Otherwise :math:`S` is only an approximation, and the solve needs
+    a Krylov method around it.
+
+    Args:
+        condensed: The name of the split to eliminate, the first of
+            ``field_splits`` of :class:`Solver`.
+        rest: The name of the other split.
+        comm: The communicator of the system to solve.
+
+    Returns:
+        The options, to pass with ``petsc_options``.
+    """
+    lu = direct_solver_options(comm)
+    return {
+        "pc_type": "fieldsplit",
+        "pc_fieldsplit_type": "schur",
+        "pc_fieldsplit_schur_fact_type": "full",
+        "pc_fieldsplit_schur_precondition": "selfp",
+        f"fieldsplit_{condensed}_ksp_type": "preonly",
+        f"fieldsplit_{condensed}_pc_type": "pbjacobi",
+        f"fieldsplit_{rest}_ksp_type": "preonly",
+        f"fieldsplit_{rest}_pc_type": "lu",
+        f"fieldsplit_{rest}_mat_schur_complement_ainv_type": "blockdiag",
+        **{f"fieldsplit_{rest}_{key}": value for key, value in lu.items()},
+    }
+
+
+def _set_field_splits(
+    problem: dolfinx.fem.petsc.NonlinearProblem,
+    system: discrete_system.System,
+    field_splits: Mapping[str, Sequence[symbolic.Field]],
+) -> None:
+    """Give a field-split preconditioner the index sets of groups of unknowns.
+
+    Args:
+        problem: The DOLFINx problem, of the monolithic kind.
+        system: The discrete system.
+        field_splits: The fields of each split, by its name.
+
+    Raises:
+        ValueError: If a split's field is not an unknown of the system, or an
+            unknown is in no split or in two.
+    """
+    unknowns = system.symbolic.unknowns
+    names = [f.name for f in unknowns]
+    owner: dict[str, str] = {}
+    for split, fields in field_splits.items():
+        for field in fields:
+            if not any(field is u for u in unknowns):
+                raise ValueError(
+                    f"The field {field.name!r} of the split {split!r} is not an "
+                    f"unknown of the system, {names}."
+                )
+            if field.name in owner:
+                raise ValueError(
+                    f"The unknown {field.name!r} is in the splits "
+                    f"{owner[field.name]!r} and {split!r}."
+                )
+            owner[field.name] = split
+    missing = [name for name in names if name not in owner]
+    if missing:
+        raise ValueError(f"The unknowns {missing} are in no split.")
+    # The monolithic layout gives each process a contiguous range of rows,
+    # with its owned degrees of freedom of each unknown in turn
+    sizes = [
+        f.function_space.dofmap.index_map.size_local
+        * f.function_space.dofmap.index_map_bs
+        for f in system.solution
+    ]
+    block_sizes = [f.function_space.dofmap.index_map_bs for f in system.solution]
+    first = problem.x.getOwnershipRange()[0] + np.concatenate(([0], np.cumsum(sizes)))
+    comm = system.discretization.comm
+    splits = []
+    for split, fields in field_splits.items():
+        positions = [names.index(f.name) for f in fields]
+        indices = np.concatenate(
+            [np.arange(first[k], first[k] + sizes[k]) for k in positions]
+        )
+        index_set = PETSc.IS().createGeneral(
+            typing.cast(typing.Any, indices.astype(PETSc.IntType)),
+            comm=typing.cast(typing.Any, comm),
+        )
+        split_block_sizes = {block_sizes[k] for k in positions}
+        if len(split_block_sizes) == 1:
+            index_set.setBlockSize(split_block_sizes.pop())
+        splits.append((split, index_set))
+    problem.solver.getKSP().getPC().setFieldSplitIS(*splits)
 
 
 def _like(vector: PETSc.Vec, value: float = 0.0) -> PETSc.Vec:
@@ -249,7 +364,18 @@ class Solver:
         petsc_options_prefix: Options prefix of the PETSc objects. Defaults
             to a unique prefix.
         kind: PETSc matrix and vector kind, e.g. ``"nest"`` for field-split
-            preconditioning.
+            preconditioning with one split per unknown.
+        field_splits: The unknowns of each split of a field-split
+            preconditioner, by the split's name, in the order of the splits,
+            each unknown in one split; the splits of the fields of one block
+            size take that block size. ``None`` for no splits. Needs a system
+            of several unknowns and the default ``kind``. See
+            :func:`condensation_options` for an exact elimination of a split.
+
+    Raises:
+        ValueError: If a boundary condition is not on an unknown, or the
+            field splits do not cover the unknowns once each, or are given
+            with another ``kind`` or a single unknown.
 
     Symbolic boundary values are evaluated before every solve and every
     Newton iteration, so they follow parameters, time and known coefficients, as
@@ -287,8 +413,15 @@ class Solver:
         petsc_options: Mapping[str, typing.Any] | None = None,
         petsc_options_prefix: str | None = None,
         kind: str | None = None,
+        field_splits: Mapping[str, Sequence[symbolic.Field]] | None = None,
     ):
         symbolic_system = system.symbolic
+        blocked = symbolic_system.blocked
+        if field_splits is not None and (kind is not None or not blocked):
+            raise ValueError(
+                "Field splits of groups of unknowns need a system of several "
+                "unknowns and the default kind."
+            )
         discretized: list[discrete_bcs.DirichletBC] = []
         dolfinx_bcs: list[dolfinx.fem.DirichletBC] = []
         for bc in bcs:
@@ -309,7 +442,6 @@ class Solver:
         self._dolfinx_bcs = tuple(dolfinx_bcs)
         if petsc_options_prefix is None:
             petsc_options_prefix = f"sumfem_{next(_prefix_counter)}_"
-        blocked = symbolic_system.blocked
         options = {
             **DEFAULT_PETSC_OPTIONS,
             **(FACTORIZED_PETSC_OPTIONS if symbolic_system.equation_scales else {}),
@@ -339,6 +471,8 @@ class Solver:
             petsc_options=options,
             kind=kind,
         )
+        if field_splits is not None:
+            _set_field_splits(self._nonlinear_problem, system, field_splits)
         # Newton iterates on unknowns divided by their scales when the
         # equations are, see _scale_unknowns
         self._unknown_scales = None

@@ -68,4 +68,6 @@
 .. autodata:: NEWTON_TOLERANCES
 
 .. autofunction:: direct_solver_options
+
+.. autofunction:: condensation_options
 ```

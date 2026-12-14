@@ -13,10 +13,11 @@ import pytest
 import sympy.physics.units as syu
 import ufl
 
+from sumfem import models
 from sumfem.discrete import DomainMaps, MeshData, discretize
 from sumfem.models import Diffusion, Reaction, Source, arrhenius
 from sumfem.post_processing import error
-from sumfem.solvers import Solver
+from sumfem.solvers import Solver, condensation_options
 from sumfem.symbolic import (
     DirichletBC,
     Domain,
@@ -208,3 +209,93 @@ def test_a_nanometre_domain_converges_when_scaled():
     solver.solve()
     assert solver.converged_to_tolerance
     assert error(disc[u], exact, relative=True) < 1e-8
+
+
+def create_corrected_scheme(n):
+    """Create the corrected two-point scheme of finite volumes on a warped square.
+
+    The least-squares gradient ``G`` of the cell values ``u`` is an unknown
+    whose fit in each cell involves its own value alone.
+
+    Args:
+        n: The number of cells along each side.
+
+    Returns:
+        The model, its two unknowns, the marked mesh and its domain.
+    """
+    mesh = dolfinx.mesh.create_unit_square(
+        MPI.COMM_WORLD, n, n, diagonal=dolfinx.mesh.DiagonalType.crossed
+    )
+    points = mesh.geometry.x
+    points[:, 0] += (
+        0.05 * np.sin(2 * np.pi * points[:, 0]) ** 2 * np.sin(np.pi * points[:, 1])
+    )
+    marked = MeshData.from_locators(
+        mesh, {1: {"Boundary": lambda x: np.full(x.shape[1], True)}}, boundary=True
+    )
+    square = Domain.from_mesh("square", mesh)
+    x = ufl.SpatialCoordinate(square)
+    u = Field("u", square, ("DG", 0))
+    G = Field("G", square, ("DG", 0, (2,)))
+    kappa, beta, g = 1e-2, ufl.as_vector((1.0, 0.5)), ufl.sin(3 * x[0]) * x[1]
+    centroids = square.centroids
+    misfit = models.LeastSquaresMisfit(
+        "fit", G, u, centroids
+    ) + models.LeastSquaresDirichletMisfit("fit_boundary", G, u, centroids, g)
+    model = (
+        Reaction("reaction", {u: 1}, {}, forward_rate=1.0)
+        + Source("source", u, 1.0)
+        + models.TwoPointFlux("two_point", u, kappa)
+        + models.TwoPointDirichlet("two_point_boundary", u, kappa, g)
+        + models.InteriorUpwinding("flow", u, beta)
+        + models.InflowBoundary("inflow", u, beta, g)
+        + models.NonOrthogonalCorrection("correction", u, G, kappa, centroids)
+        + models.NonOrthogonalDirichletCorrection(
+            "correction_boundary", u, G, kappa, centroids
+        )
+        + misfit.to_residual([G])
+    )
+    return model, u, G, marked, square
+
+
+def test_condensing_the_gradients_gives_the_lu_solution():
+    """The gradient's block of the Jacobian is block diagonal, so eliminating
+    the gradients by the Schur complement is exact: the condensed solve gives
+    the solution of LU on the whole system to round-off, in one Newton step
+    of this linear problem."""
+    model, u, G, marked, square = create_corrected_scheme(16)
+    solutions = []
+    for condense in (False, True):
+        disc = discretize([model], DomainMaps({square: marked}))
+        options = condensation_options("gradient", "values", disc.comm)
+        solver = Solver(
+            disc[model],
+            petsc_options=options if condense else None,
+            field_splits={"gradient": [G], "values": [u]} if condense else None,
+        )
+        solver.solve()
+        assert solver.iterations == 1
+        solutions.append([disc.function(f).x.array.copy() for f in (u, G)])
+    for exact, condensed in zip(*solutions, strict=True):
+        assert np.allclose(
+            condensed, exact, rtol=1e-10, atol=1e-12 * np.abs(exact).max()
+        )
+
+
+def test_field_splits_cover_the_unknowns_once_each():
+    model, u, G, marked, square = create_corrected_scheme(2)
+    disc = discretize([model], DomainMaps({square: marked}))
+    other = Field("v", square, ("DG", 0))
+    for splits, message in (
+        ({"gradient": [G], "values": [u, other]}, "not an unknown"),
+        ({"gradient": [G, u], "values": [u]}, "in the splits"),
+        ({"gradient": [G]}, "in no split"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            Solver(disc[model], field_splits=splits)
+    with pytest.raises(ValueError, match="several unknowns and the default kind"):
+        Solver(disc[model], kind="nest", field_splits={"gradient": [G], "values": [u]})
+    single = Reaction("r", {u: 1}, {}, forward_rate=1.0) + Source("s", u, 1.0)
+    single_disc = discretize([single], DomainMaps({square: marked}))
+    with pytest.raises(ValueError, match="several unknowns and the default kind"):
+        Solver(single_disc[single], field_splits={"values": [u]})
