@@ -5,8 +5,10 @@ r"""The equations of electrochemistry: residuals of the materials' fields.
   :class:`~sumfem.electrochemistry.NernstPlanck`, with storage
   :class:`~sumfem.electrochemistry.TransientNernstPlanck`, and the transport of
   discontinuous concentrations,
-  :class:`~sumfem.electrochemistry.FiniteVolumeNernstPlanck` of piecewise constants and
-  :class:`~sumfem.electrochemistry.DiscontinuousNernstPlanck` of higher degrees.
+  :class:`~sumfem.electrochemistry.FiniteVolumeNernstPlanck` of piecewise constants,
+  :class:`~sumfem.electrochemistry.HybridNernstPlanck` of piecewise constants with facet
+  unknowns, and :class:`~sumfem.electrochemistry.DiscontinuousNernstPlanck` of higher
+  degrees.
 - Kinetics: :class:`~sumfem.electrochemistry.ExchangeCurrentButlerVolmer`,
   :class:`~sumfem.electrochemistry.ButlerVolmer` and
   :class:`~sumfem.electrochemistry.NernstButlerVolmer`, on
@@ -44,6 +46,7 @@ from .membrane import MembraneProtonFlux, ProtonExchangeMembrane, SchloeglFlow
 from .transport import (
     DiscontinuousNernstPlanck,
     FiniteVolumeNernstPlanck,
+    HybridNernstPlanck,
     IonTransport,
     NernstPlanck,
     TransientNernstPlanck,
@@ -64,6 +67,7 @@ __all__ = [
     "NernstPlanck",
     "DiscontinuousNernstPlanck",
     "FiniteVolumeNernstPlanck",
+    "HybridNernstPlanck",
     "PistonVelocity",
     "PowerLawMassTransfer",
     "ProtonExchangeMembrane",
