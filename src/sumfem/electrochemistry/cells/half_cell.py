@@ -35,6 +35,7 @@ import ufl
 from sumfem.discrete import Discretization
 from sumfem.error_handling import ComponentError
 from sumfem.models import (
+    BoundaryConstraint,
     BoundaryFlux,
     Conduction,
     InteriorSymmetry,
@@ -50,6 +51,7 @@ from sumfem.symbolic import (
     Parameter,
     Residual,
     ResidualSum,
+    Subdomain,
     expression_or_parameter,
 )
 from sumfem.symbolic.elements import ElementSpec
@@ -182,7 +184,19 @@ class HalfCell(abc.ABC):
 
     where the ratio :math:`r` of the membrane area to the collector area
     makes the total currents equal, see :meth:`balance_currents`. Other
-    boundaries carry no flux.
+    boundaries carry no flux. These conditions determine the potentials up
+    to a common constant, which the mean of :math:`\phi_l` over the
+    membrane :math:`\Gamma_m` fixes,
+
+    .. math::
+       :label: redox-half-cell-gauge
+
+       \begin{aligned}
+         \int_{\Gamma_m} \phi_l \,\mathrm{d}s &= 0,
+       \end{aligned}
+
+    with a Lagrange multiplier :math:`\lambda`, a Real field on the membrane's
+    facets, :attr:`gauge`.
 
     With an applied voltage :math:`V`, the cell is potentiostatic instead,
     as in Section II C 2 of `Aghabarari et al., 2026
@@ -213,6 +227,10 @@ class HalfCell(abc.ABC):
       ``"<name>_collector_current"`` and ``"<name>_membrane_current"``: the
       first two conditions of :eq:`redox-half-cell-boundary`,
       :class:`~sumfem.models.BoundaryFlux`;
+    - for a galvanostatic cell with membrane markers and ``gauge``,
+      ``"<name>_gauge"``:
+      :eq:`redox-half-cell-gauge`, a
+      :class:`~sumfem.models.BoundaryConstraint`;
     - for the electrode's pores and, with a suffix ``"_channels"``, the free
       channels: the charge in the electrolyte,
       :class:`~sumfem.electrochemistry.ElectrolyteConduction`, and any facet
@@ -286,6 +304,9 @@ class HalfCell(abc.ABC):
             cell, in V or with units, the default of the parameter
             ``"<name>.applied_voltage"``, or ``None`` for a galvanostatic
             cell.
+        gauge: Fix the common constant of the potentials of a galvanostatic
+            cell with membrane markers by :eq:`redox-half-cell-gauge`. Without
+            effect on other cells, whose potentials have no free constant.
         potential_degree: Degree of the Lagrange elements of the potentials.
         name: Prefix of the cell's own parameters, ``"<name>.<parameter>"``,
             and of the names of its models, ``"<name>_<model>"``. The
@@ -372,6 +393,9 @@ class HalfCell(abc.ABC):
     _reaction: ButlerVolmer
     """The reaction in the electrode."""
 
+    _gauge: Field | None
+    """The multiplier of :eq:`redox-half-cell-gauge`, ``None`` without one."""
+
     _model: ResidualSum
     """The sum of all models of the cell."""
 
@@ -403,6 +427,7 @@ class HalfCell(abc.ABC):
         outlet: tuple[str, ...] = (),
         proton_flux: bool = False,
         applied_voltage: ExpressionOrDefault = None,
+        gauge: bool = True,
         potential_degree: int = 1,
         name: str = "cell",
         phi_s: Field | None = None,
@@ -455,7 +480,7 @@ class HalfCell(abc.ABC):
         self._create_parameters(reservoir, applied_voltage)
         self._reaction = self._create_reaction(kinetics, velocity, mass_transfer)
         self._model = ResidualSum(
-            self._create_models(velocity, outlet, proton_flux), name=name
+            self._create_models(velocity, outlet, proton_flux, gauge), name=name
         )
         self._functionals = self._create_functionals()
 
@@ -636,6 +661,7 @@ class HalfCell(abc.ABC):
         velocity: ufl.core.expr.Expr | None,
         outlet: tuple[str, ...],
         proton_flux: bool,
+        gauge: bool,
     ) -> list[Residual]:
         """Create the models of the cell, listed in the class documentation.
 
@@ -643,6 +669,8 @@ class HalfCell(abc.ABC):
             velocity: The superficial velocity, or ``None`` without flow.
             outlet: Facet markers of the outlet. Empty for none.
             proton_flux: Carry the membrane current by protons.
+            gauge: Fix the common constant of the potentials of a
+                galvanostatic cell with membrane markers.
 
         Returns:
             The models, to be summed.
@@ -677,10 +705,28 @@ class HalfCell(abc.ABC):
                     self._collector,
                 )
             )
+        self._gauge = None
         if self._membrane is not None and galvanostatic:
             models.append(
                 BoundaryFlux(
                     f"{name}_membrane_current", self._phi_l, -inflow, self._membrane
+                )
+            )
+        if self._membrane is not None and galvanostatic and gauge:
+            domain = self._domain
+            membrane = Subdomain(
+                f"{name}_membrane", domain, domain.tdim - 1, self._membrane
+            )
+            self._gauge = Field(
+                f"{name}_gauge", membrane, "Real", unit=syu.ampere / syu.m**2
+            )
+            models.append(
+                BoundaryConstraint(
+                    f"{name}_gauge",
+                    self._phi_l,
+                    self._gauge,
+                    self._phi_l,
+                    self._membrane,
                 )
             )
         # Every region filled with electrolyte conserves charge, with the
@@ -859,6 +905,11 @@ class HalfCell(abc.ABC):
     def phi_l(self) -> Field:
         """Potential of the electrolyte."""
         return self._phi_l
+
+    @property
+    def gauge(self) -> Field | None:
+        """The multiplier of :eq:`redox-half-cell-gauge`, ``None`` without one."""
+        return self._gauge
 
     @property
     def concentrations(self) -> typing.Mapping[str, Field]:

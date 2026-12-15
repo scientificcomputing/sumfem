@@ -137,7 +137,7 @@ class DomainMaps:
     def _create_submesh(self, domain: Subdomain) -> MeshData:
         """The submesh of a subdomain's entities, with its entity map."""
         marked, entity_map = self.mesh_data(domain.parent).submesh(
-            domain.tdim, domain.marker
+            domain.tdim, domain.parent_markers
         )
         self._meshes[domain.name] = marked
         self._submesh_maps[domain.name] = entity_map

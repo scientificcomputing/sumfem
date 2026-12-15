@@ -452,6 +452,21 @@ def test_assemble_scalar_integrates_over_markers(square):
         disc.assemble_scalar(c.v * domain.dx())
 
 
+def test_a_subdomain_unites_the_entities_of_its_markers(square):
+    """A subdomain of two facet markers lives on the submesh of both, and its
+    measure integrates over both or over one of them."""
+    domain = Domain("cell", "triangle")
+    sides = Subdomain("sides", domain, 1, ("Left", "Bottom"))
+    assert sides.parent_markers == ("Left", "Bottom")
+    with pytest.raises(ValueError, match="parent_markers"):
+        sides.marker
+    s = Field("s", sides, ("Lagrange", 1))
+    disc = discretize([s], DomainMaps({"cell": square()}))
+    disc.set({s: 1.0})
+    assert disc.assemble_scalar(s * sides.dx()) == pytest.approx(2.0)
+    assert disc.assemble_scalar(s * sides.dx("Left")) == pytest.approx(1.0)
+
+
 def test_unmarked_boundary_facets_are_found(square, sides):
     mesh_data = square()
     assert len(mesh_data.unmarked_boundary_facets(sides)) == 0

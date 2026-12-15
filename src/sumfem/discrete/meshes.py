@@ -199,19 +199,30 @@ class MeshData:
             tags[dim] = dolfinx.mesh.meshtags(mesh, dim, indices, values[indices])
         return cls(mesh, tags, markers)
 
-    def entities(self, dim: int, marker: str) -> npt.NDArray[np.int32]:
+    def entities(self, dim: int, marker: str | Sequence[str]) -> npt.NDArray[np.int32]:
         """Local indices of the entities of dimension ``dim`` with a marker.
+
+        Args:
+            dim: The dimension of the entities.
+            marker: A marker, or several, whose entities are united.
+
+        Returns:
+            The sorted local indices.
 
         Raises:
             KeyError: If the mesh has no such marker.
         """
-        values = self.markers.get(dim, {}).get(marker)
-        if values is None:
-            known = sorted(self.markers.get(dim, {}))
-            raise KeyError(
-                f"The mesh has no marker {marker!r} of dimension {dim}. "
-                f"Markers of that dimension: {known}."
-            )
+        names = (marker,) if isinstance(marker, str) else tuple(marker)
+        values: list[int] = []
+        for name in names:
+            ids = self.markers.get(dim, {}).get(name)
+            if ids is None:
+                known = sorted(self.markers.get(dim, {}))
+                raise KeyError(
+                    f"The mesh has no marker {name!r} of dimension {dim}. "
+                    f"Markers of that dimension: {known}."
+                )
+            values.extend(ids)
         tags = self.tags[dim]
         return tags.indices[np.isin(tags.values, values)].astype(np.int32)
 
@@ -229,8 +240,10 @@ class MeshData:
         covered = np.concatenate(marked) if marked else np.empty(0, np.int32)
         return np.setdiff1d(boundary, covered).astype(np.int32)
 
-    def submesh(self, dim: int, marker: str) -> tuple[MeshData, dolfinx.mesh.EntityMap]:
-        """The submesh of the entities of a dimension with a marker.
+    def submesh(
+        self, dim: int, marker: str | Sequence[str]
+    ) -> tuple[MeshData, dolfinx.mesh.EntityMap]:
+        """The submesh of the entities of a dimension with a marker, or several.
 
         The submesh keeps the markers of its entities: the parent's markers
         of dimension ``dim`` and lower become those of the submesh, e.g. a

@@ -72,7 +72,11 @@ def test_half_cells_have_consistent_units(reference):
         "c_V3",
         "c_H",
         "c_HSO4",
+        "cell_gauge",
     ]
+    assert cell.gauge is not None and cell.gauge.domain.tdim == 0
+    assert reference.half_cell(line, gauge=False).gauge is None
+    assert reference.half_cell(line, applied_voltage=0.5).gauge is None
     assert_consistent(cell.model)
 
     rect = Domain("cell", "quadrilateral")

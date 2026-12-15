@@ -616,7 +616,7 @@ class Subdomain(Domain):
     """Marked entities of a domain, as a domain of their own.
 
     Fields on a subdomain live on a submesh of a subset of the parent's mesh
-    entities, those with the subdomain's marker. These are cells, e.g. the
+    entities, those with any of the subdomain's markers. These are cells, e.g. the
     electrolyte of a cell, or facets, e.g. the concentration of a species on
     a surface, or the unknown of a PDE on a manifold.
     ``dx`` integrates over the subdomain, ``ds`` over its boundary and
@@ -633,43 +633,50 @@ class Subdomain(Domain):
         name: Name of the domain.
         parent: The domain the entities belong to.
         dim: Topological dimension of the entities, e.g. ``parent.tdim - 1``
-            for facets.
-        marker: The parent's marker of the entities, e.g. ``"Membrane"``.
+            for facets, or zero for points.
+        marker: The parent's marker of the entities, e.g. ``"Membrane"``, or
+            a tuple of markers, whose entities the subdomain unites.
         length_scale: See :class:`Domain`. Defaults to the parent's.
     """
 
     _parent: Domain
     """The domain the entities belong to."""
 
-    _marker: str
-    """The parent's marker of the entities."""
+    _parent_markers: tuple[str, ...]
+    """The parent's markers of the entities."""
 
     def __init__(
         self,
         name: str,
         parent: Domain,
         dim: int,
-        marker: str,
+        marker: str | tuple[str, ...],
         length_scale: float | None = None,
     ):
-        if not 1 <= dim <= parent.tdim:
+        if not 0 <= dim <= parent.tdim:
             raise ComponentError(
-                f"Subdomains of {parent.name!r} have dimension 1 to {parent.tdim}, "
+                f"Subdomains of {parent.name!r} have dimension 0 to {parent.tdim}, "
                 f"got {dim}."
             )
         cell = _entity_cell(parent.cell_name, dim)
         element_ = parent.ufl_coordinate_element()
+        # A point has only constant coordinate elements
+        point = dim == 0
         super().__init__(
             name,
             cell,
             gdim=parent.gdim,
-            degree=element_.embedded_superdegree,
+            degree=0 if point else element_.embedded_superdegree,
             length_scale=parent.length_scale if length_scale is None else length_scale,
-            lagrange_variant=getattr(element_, "lagrange_variant", None),
+            lagrange_variant=None
+            if point
+            else getattr(element_, "lagrange_variant", None),
         )
         self._parent = parent
-        self._marker = marker
-        parent.marker_ids(marker, _entity_type(parent, dim))
+        self._parent_markers = (marker,) if isinstance(marker, str) else tuple(marker)
+        if not self._parent_markers:
+            raise ComponentError(f"The subdomain {name!r} needs a marker.")
+        parent.marker_ids(self._parent_markers, _entity_type(parent, dim))
 
     @property
     def parent(self) -> Domain:
@@ -677,9 +684,24 @@ class Subdomain(Domain):
         return self._parent
 
     @property
+    def parent_markers(self) -> tuple[str, ...]:
+        """The parent's markers of the entities."""
+        return self._parent_markers
+
+    @property
     def marker(self) -> str:
-        """The parent's marker of the entities."""
-        return self._marker
+        """The parent's marker of the entities, of a subdomain with one.
+
+        Raises:
+            ValueError: For a subdomain of several markers, see
+                :attr:`parent_markers`.
+        """
+        if len(self._parent_markers) != 1:
+            raise ValueError(
+                f"The subdomain {self.name!r} has the markers "
+                f"{self._parent_markers}, see parent_markers."
+            )
+        return self._parent_markers[0]
 
     @property
     def codim(self) -> int:
@@ -784,7 +806,7 @@ class Subdomain(Domain):
                 subdomain_id=self._parent.marker_ids(interface, entity_type),
             )
         if subdomain_id in ("everywhere", "otherwise"):
-            ids = self._parent.marker_ids(self._marker, entity_type)
+            ids = self._parent.marker_ids(self._parent_markers, entity_type)
         else:
             names = {i: name for name, i in self._markers[self.tdim].items()}
             ids_ = subdomain_id if isinstance(subdomain_id, tuple) else (subdomain_id,)
@@ -800,7 +822,7 @@ class Subdomain(Domain):
         if self.codim != 1:
             return None
         for name, (_, _, marker) in self._parent._interfaces.items():
-            if marker == self._marker:
+            if (marker,) == self._parent_markers:
                 return name
         return None
 

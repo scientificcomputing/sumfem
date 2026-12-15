@@ -76,6 +76,24 @@ def run_charge(reference, marked, steps, current=CURRENT, **options):
     return cell, disc, np.array(history)
 
 
+def test_a_galvanostatic_cell_holds_the_membrane_potential_on_average(reference):
+    """The gauge keeps the mean electrolyte potential on the membrane at zero
+    while the cell charges, so that the voltage is the mean solid potential on
+    the current collector."""
+    marked = reference.rectangle(cell_type=TRIANGLE)
+    cell, disc, history = run_charge(reference, marked, 2, cls=FiniteVolumeHalfCell)
+    domain = cell.phi_l.domain
+
+    def mean(field, marker):
+        area = disc.assemble_scalar(1.0 * domain.ds(marker))
+        return disc.assemble_scalar(field * domain.ds(marker)) / area
+
+    assert abs(mean(cell.phi_l, "Membrane")) < 1e-12
+    assert history[-1, 0] == pytest.approx(
+        mean(cell.phi_s, "CurrentCollector"), abs=1e-12
+    )
+
+
 def test_the_options_of_discontinuous_concentrations(reference):
     """The cells check their options and name their models.
 
