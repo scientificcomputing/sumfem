@@ -581,10 +581,12 @@ if MPI.COMM_WORLD.rank == 0:
 # $$ (volumes-flux-split)
 #
 # The values in the cells give the part along the segment,
-# $\nabla u \cdot \mathbf{d} \approx u^- - u^+ = -[\![u]\!]$: in
+# $\nabla u \cdot \mathbf{d} = u^- - u^+ + O(|\mathbf{d}|^2)
+# = -[\![u]\!] + O(|\mathbf{d}|^2)$: in
 # {eq}`volumes-average-flux`, this part is the two-point flux $a_I^0$ of
 # {eq}`volumes-two-point`. On a boundary facet, the boundary value gives
-# $\nabla u \cdot (\mathbf{x} - \mathbf{c}_K) \approx g - u_K$, and the part
+# $\nabla u \cdot (\mathbf{x} - \mathbf{c}_K) = g - u_K
+# + O(|\mathbf{x} - \mathbf{c}_K|^2)$, and the part
 # along $\mathbf{x} - \mathbf{c}_K$ is $a_B^0$. The part along $\mathbf{k}$,
 # or $\mathbf{k}_B$ on the boundary, needs the gradient along the facet. The
 # piecewise constant $u$ has no gradient in a cell, and its differences
@@ -663,36 +665,84 @@ if MPI.COMM_WORLD.rank == 0:
 #
 # with the upper sign where $K$ is $K^+$, and $\mathbf{d}$ of
 # {eq}`volumes-normal-split`. Up to its sign, $\Delta_{KF} u$ is the jump that
-# the two-point flux {eq}`volumes-two-point` takes. A linear function changes
-# along the segment by exactly the difference of its values at the two
-# centroids, so the gradient should, on every facet of $K$, meet
+# the two-point flux {eq}`volumes-two-point` takes. A Taylor expansion of
+# the solution about $\mathbf{c}_K$ relates the change along the segment to
+# the gradient at $\mathbf{c}_K$:
 #
 # $$
 # \begin{aligned}
-#   \mathbf{G}_K \cdot \mathbf{d}_{KF} &\approx \Delta_{KF} u.
+#   u(\mathbf{c}_{K'}) &= u(\mathbf{c}_K)
+#     + \nabla u(\mathbf{c}_K) \cdot \mathbf{d}_{KF}
+#     + O(|\mathbf{d}_{KF}|^2).
+# \end{aligned}
+# $$ (volumes-taylor)
+#
+# The remainder vanishes for a linear function. Without the remainder, and
+# with the cell values in place of the values at the centroids and
+# $\mathbf{G}_K$ in place of $\nabla u(\mathbf{c}_K)$, the gradient should,
+# on every facet of $K$, meet
+#
+# $$
+# \begin{aligned}
+#   \mathbf{G}_K \cdot \mathbf{d}_{KF} &= \Delta_{KF} u.
 # \end{aligned}
 # $$ (volumes-gradient-condition)
 #
-# On each cell, {eq}`volumes-gradient-condition` gives one equation per
-# facet, $d + 1$ on a simplex, for the $d$ components of $\mathbf{G}_K$. With
-# more equations than unknowns, no gradient meets all of them for a general
-# $u$. We fit it by least squares instead: the gradient minimizes the
-# squared misfits of
-# {eq}`volumes-gradient-condition`, each divided by the squared length of its
-# segment. On a boundary facet, the boundary value $g$ at the points
-# $\mathbf{x}$ of the facet takes the place of the other cell:
+# Each cell expands from its own centroid with its own gradient, so each
+# condition holds the gradient of one cell alone. On each cell,
+# {eq}`volumes-gradient-condition` gives one equation per facet, $d + 1$ on a
+# simplex, for the $d$ components of $\mathbf{G}_K$. With more equations than
+# unknowns, the system is overdetermined: no gradient meets all of them for a
+# general $u$. We fit it by least squares instead: the gradient minimizes the
+# squared misfits of {eq}`volumes-gradient-condition`, each divided by the
+# squared length of its segment. As for the forms of the scheme, we write
+# their sum as integrals over the facets, each divided by the area $|F|$ so
+# that it counts its facet once. With $\mathbf{d}$ of
+# {eq}`volumes-normal-split`, the misfit of $K^\pm$ on an interior facet is
+# $\pm (\mathbf{G}^\pm \cdot \mathbf{d} + [\![u]\!])$ by
+# {eq}`volumes-facet-difference`. On a boundary facet, the boundary value $g$
+# at the points $\mathbf{x}$ of the facet takes the place of the other cell:
 #
 # $$
 # \begin{aligned}
-#   J(\mathbf{G}, u) &:= \frac{1}{2} \sum_K
-#     \sum_{F \subset \partial K,\, F \in \mathcal{F}_I}
-#     \frac{\left( \mathbf{G}_K \cdot \mathbf{d}_{KF}
-#     - \Delta_{KF} u \right)^2}{|\mathbf{d}_{KF}|^2} \\
-#     &\quad + \frac{1}{2} \sum_{F \in \mathcal{F}_B} \frac{1}{|F|} \int_F
-#     \frac{\left( \mathbf{G}_K \cdot (\mathbf{x} - \mathbf{c}_K)
-#     - (g - u_K) \right)^2}{|\mathbf{x} - \mathbf{c}_K|^2} \,\mathrm{d}s.
+#   J(\mathbf{G}, u) &:= \sum_{F \in \mathcal{F}_I} \int_F
+#     \frac{\left( \mathbf{G}^+ \cdot \mathbf{d} + [\![u]\!] \right)^2
+#     + \left( \mathbf{G}^- \cdot \mathbf{d} + [\![u]\!] \right)^2}
+#     {2\, |F|\, |\mathbf{d}|^2} \,\mathrm{d}s \\
+#     &\quad + \sum_{F \in \mathcal{F}_B} \int_F
+#     \frac{\left( \mathbf{G} \cdot (\mathbf{x} - \mathbf{c}_K)
+#     - (g - u) \right)^2}{2\, |F|\, |\mathbf{x} - \mathbf{c}_K|^2}
+#     \,\mathrm{d}s.
 # \end{aligned}
 # $$ (volumes-gradient)
+#
+# $J$ is a {py:class}`Functional <sumfem.symbolic.Functional>` of the
+# gradient and the unknown, as in
+# {doc}`../getting_started/04_energy_functionals`.
+# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` holds its
+# sum over the interior facets:
+#
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
+# :language: python
+# :pyobject: LeastSquaresMisfit.functional
+# :start-at: G, u, domain
+# :prepend: "class LeastSquaresMisfit(Functional):\n    def functional(self):"
+# ```
+#
+# On a boundary facet, the boundary value takes the place of the neighbour, in
+# a {py:class}`BoundaryMisfit <sumfem.models.BoundaryMisfit>`, the weighted
+# square $\frac{1}{2} \int_\Gamma \theta\, e^2 \,\mathrm{d}s$ of a misfit
+# $e$. {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives the misfit
+# and weight of a boundary facet, and summed with
+# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` it
+# completes $J$:
+#
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
+# :language: python
+# :pyobject: LeastSquaresDirichletMisfit
+# :start-at: def __init__
+# :prepend: class LeastSquaresDirichletMisfit(BoundaryMisfit):
+# ```
 #
 # For given cell values $u$, the gradient that minimizes $J$ is the
 # reconstruction $R(u)$ of the gradient from the cell values:
@@ -700,30 +750,16 @@ if MPI.COMM_WORLD.rank == 0:
 # $$
 # \begin{aligned}
 #   R(u) &:= \operatorname*{arg\,min}_{\mathbf{H} \in (V_h^0)^d}
-#     J(\mathbf{H}, u).
+#     ~J(\mathbf{H}, u).
 # \end{aligned}
 # $$ (volumes-reconstruction)
 #
-# Each interior facet gives a term of $J$ to each of its two cells, and each
-# term holds the gradient of one cell alone. The derivative of $J$ in
-# $\mathbf{H}_K$ therefore holds $\mathbf{H}_K$ and no other gradient, though
-# it holds the values of the neighbours of $K$. The minimum thus decouples
-# into one $d \times d$ system per cell, with $\mathbf{G} = R(u)$:
-#
-# $$
-# \begin{aligned}
-#   M_K \mathbf{G}_K &= \mathbf{b}_K, \\
-#   M_K &:= \sum_{F \subset \partial K,\, F \in \mathcal{F}_I}
-#     \frac{\mathbf{d}_{KF} \mathbf{d}_{KF}^\top}{|\mathbf{d}_{KF}|^2}, \\
-#   \mathbf{b}_K &:= \sum_{F \subset \partial K,\, F \in \mathcal{F}_I}
-#     \frac{\Delta_{KF} u\, \mathbf{d}_{KF}}{|\mathbf{d}_{KF}|^2},
-# \end{aligned}
-# $$ (volumes-normal-equations)
-#
-# with terms of the same form for the boundary facets of $K$. The
-# reconstruction $\mathbf{G}_K = M_K^{-1} \mathbf{b}_K$ is thus linear in
-# the values of $K$ and its neighbours and in the boundary value, and exact
-# for linear functions.
+# Each term of $J$ holds the gradient of one cell alone, so the minimum
+# decouples into one linear system per cell, of $d$ equations in the $d$
+# components of its gradient, which {ref}`volumes-section-condensation`
+# writes out. $R$ is thus linear in the cell values and the boundary value,
+# and exact for linear functions, as the conditions
+# {eq}`volumes-gradient-condition` are.
 #
 # The scheme replaces the flow and the diffusive fluxes of
 # {eq}`volumes-exact-form` by the upwinding {eq}`volumes-upwind-equivalence`,
@@ -740,10 +776,11 @@ if MPI.COMM_WORLD.rank == 0:
 #
 # A form, however, cannot hold $R(u)$. It integrates over one cell or one
 # facet at a time, and sees only the values of that cell or of the two cells
-# of that facet, while $\mathbf{b}_K$ needs the values of all neighbours of
-# $K$ at once. The scheme therefore keeps $\mathbf{G}$ as a second unknown,
-# with the condition of the minimum {eq}`volumes-reconstruction` as its
-# equation. We seek $u \in V_h^0$ and $\mathbf{G} \in (V_h^0)^d$ such that
+# of that facet, while the reconstruction in a cell $K$ needs the values of
+# all neighbours of $K$ at once. The scheme therefore keeps $\mathbf{G}$ as a
+# second unknown, with the minimum {eq}`volumes-reconstruction` in residual
+# form as its equation: the variation of $J$ in the gradient, with $u$ held,
+# vanishes. We seek $u \in V_h^0$ and $\mathbf{G} \in (V_h^0)^d$ such that
 #
 # $$
 # \begin{aligned}
@@ -755,44 +792,29 @@ if MPI.COMM_WORLD.rank == 0:
 # \end{aligned}
 # $$ (volumes-two-point-scheme)
 #
-# For given cell values, $J$ is quadratic in the gradient with the positive
-# definite $M_K$, so the second equation holds exactly where
-# $\mathbf{G} = R(u)$. The two forms {eq}`volumes-reconstructed-scheme` and
-# {eq}`volumes-two-point-scheme` thus have the same solution $u$. Each term
-# of the second equation lies on one facet, so forms can hold it. The
-# equations of $\mathbf{G}_K$ involve no other gradient, so
+# For given cell values, $J$ is quadratic in the gradient with a unique
+# minimum, so the second equation holds exactly where $\mathbf{G} = R(u)$.
+# The two forms {eq}`volumes-reconstructed-scheme` and
+# {eq}`volumes-two-point-scheme` thus have the same solution $u$. Each term of
+# the second equation lies on one facet, so forms can hold it.
+#
+# The second equation is the variation of the sum of the two misfits above in
+# the gradient alone.
+# {py:meth}`Functional.to_residual <sumfem.symbolic.Functional.to_residual>`
+# takes the variation of a functional in the fields it is given, with their
+# test functions, and leaves the other fields held. The scheme below sums the
+# misfits and varies them in $\mathbf{G}$:
+#
+# ```python
+# misfit = models.LeastSquaresMisfit(
+#     "gradient", G, u, centroids
+# ) + models.LeastSquaresDirichletMisfit("gradient_boundary", G, u, centroids, g)
+# gradient_equations = misfit.to_residual([G])
+# ```
+#
+# The gradients' equations involve no other cell's gradient, so
 # {ref}`volumes-section-condensation` eliminates the gradients exactly before
 # the linear solve, which applies $R$ within the solve.
-#
-# $J$ is a
-# {py:class}`Functional <sumfem.symbolic.Functional>` of the gradient and the
-# unknown, as in {doc}`../getting_started/04_energy_functionals`. Its
-# variation in the gradient alone, with the unknown held, gives the second
-# equation of {eq}`volumes-two-point-scheme`.
-# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` holds the
-# terms of the neighbouring cells:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: LeastSquaresMisfit.functional
-# :start-at: G, u, domain
-# :prepend: "class LeastSquaresMisfit(Functional):\n    def functional(self):"
-# ```
-#
-# On a boundary facet, the boundary value takes the place of the neighbour, in
-# a {py:class}`BoundaryMisfit <sumfem.models.BoundaryMisfit>`, the weighted
-# square $\frac{1}{2} \int_\Gamma \theta\, e^2 \,\mathrm{d}s$ of a misfit
-# $e$. {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives the misfit
-# and weight of a boundary facet, and summed with
-# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` it
-# completes the fit:
-#
-# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
-# :language: python
-# :pyobject: LeastSquaresDirichletMisfit
-# :start-at: def __init__
-# :prepend: class LeastSquaresDirichletMisfit(BoundaryMisfit):
-# ```
 
 # (volumes-section-scheme)=
 # ## The models of the scheme give its residual
@@ -1139,48 +1161,196 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 # (volumes-section-condensation)=
 # ## Condensing the gradients makes the solve cheaper
 #
-# Besides its value, each cell has an unknown for each component of the
-# gradient, with the equations {eq}`volumes-normal-equations`. They hold the
-# cell values, but no other cell's gradient. Ordering the gradients
-# $\mathbf{G}$ before the cell values $u$, a Newton step therefore solves a
-# system whose gradient block holds one $d \times d$ matrix $M_K$ for each
-# cell:
+# Besides its value $u_K$, each cell $K$ has $d$ gradient unknowns, the
+# components of $\mathbf{G}_K$, one per dimension of
+# $\Omega \subset \mathbb{R}^d$. The cell values' equations may be
+# nonlinear, so the scheme is solved by Newton's method. We write the two
+# sets of equations cell by cell as residuals $\mathbf{r}_G$ and $r_u$, the
+# scheme being $\mathbf{r}_G = 0$ and $r_u = 0$. Each Newton step evaluates
+# them at the current iterate, where they do not vanish in general, and
+# linearizes them there.
+#
+# The gradients' residual is the variation of $J$ of {eq}`volumes-gradient`
+# in a direction $\mathbf{H} \in (V_h^0)^d$, the second equation of
+# {eq}`volumes-two-point-scheme`. Like the forms of the first equation, it
+# is linear in its test function $\mathbf{H}$, which the variation of each
+# square puts inside the integrand:
 #
 # $$
 # \begin{aligned}
-#   \begin{pmatrix} A_{GG} & A_{Gu} \\ A_{uG} & A_{uu} \end{pmatrix}
+#   r_G(\mathbf{G}, u; \mathbf{H}) &:= \frac{\mathrm{d}}{\mathrm{d}\epsilon}
+#     J(\mathbf{G} + \epsilon \mathbf{H}, u) \Big|_{\epsilon = 0} \\
+#   &= \sum_{F \in \mathcal{F}_I} \int_F
+#     \frac{\left( \mathbf{G}^+ \cdot \mathbf{d} + [\![u]\!] \right)
+#     \mathbf{H}^+ \cdot \mathbf{d}
+#     + \left( \mathbf{G}^- \cdot \mathbf{d} + [\![u]\!] \right)
+#     \mathbf{H}^- \cdot \mathbf{d}}{|F|\, |\mathbf{d}|^2} \,\mathrm{d}s \\
+#   &\quad + \sum_{F \in \mathcal{F}_B} \int_F
+#     \frac{\left( \mathbf{G} \cdot (\mathbf{x} - \mathbf{c}_K)
+#     - (g - u) \right) \mathbf{H} \cdot (\mathbf{x} - \mathbf{c}_K)}
+#     {|F|\, |\mathbf{x} - \mathbf{c}_K|^2} \,\mathrm{d}s.
+# \end{aligned}
+# $$ (volumes-gradient-residual)
+#
+# The basis functions $\mathbf{H} = \mathbf{e}_i \chi_K$ of a cell $K$, with
+# the unit vectors $\mathbf{e}_i$ and the indicator function $\chi_K$ of
+# $K$, vanish outside $K$, so only the facets of $K$ remain. Their $d$ values
+# make the block $\mathbf{r}_{G,K} \in \mathbb{R}^d$ of $K$, and the blocks
+# of all cells the vector $\mathbf{r}_G$:
+#
+# $$
+# \begin{aligned}
+#   \mathbf{r}_G &:= \left( \mathbf{r}_{G,K} \right)_{K \in \mathcal{K}},
+#   \qquad
+#   \mathbf{r}_{G,K} := \left( r_G(\mathbf{G}, u; \mathbf{e}_i \chi_K)
+#     \right)_{i = 1}^d, \\
+#   \mathbf{r}_{G,K}
+#   &= \sum_{F \subset \partial K,\, F \in \mathcal{F}_I}
+#     \frac{1}{|F|} \int_F
+#     \frac{\left( \mathbf{G}_K \cdot \mathbf{d}_{KF} - \Delta_{KF} u \right)
+#     \mathbf{d}_{KF}}{|\mathbf{d}_{KF}|^2} \,\mathrm{d}s \\
+#     &\quad + \sum_{F \subset \partial K,\, F \in \mathcal{F}_B}
+#     \frac{1}{|F|} \int_F
+#     \frac{\left( \mathbf{G}_K \cdot (\mathbf{x} - \mathbf{c}_K)
+#     - (g - u_K) \right) (\mathbf{x} - \mathbf{c}_K)}
+#     {|\mathbf{x} - \mathbf{c}_K|^2} \,\mathrm{d}s.
+# \end{aligned}
+# $$ (volumes-gradient-derivative)
+#
+# The block is linear in the gradient of $K$, in the cell values and in
+# the boundary value, for any problem, as $J$ is quadratic. On a boundary
+# facet, with the unit vector
+# $\mathbf{e} = (\mathbf{x} - \mathbf{c}_K) / |\mathbf{x} - \mathbf{c}_K|$,
+# its integrand splits into a term in the gradient, a term in the cell value
+# and a term in the boundary value:
+#
+# $$
+# \begin{aligned}
+#   \frac{\left( \mathbf{G}_K \cdot (\mathbf{x} - \mathbf{c}_K)
+#     - (g - u_K) \right) (\mathbf{x} - \mathbf{c}_K)}
+#     {|\mathbf{x} - \mathbf{c}_K|^2}
+#   &= \mathbf{e} \mathbf{e}^\top \mathbf{G}_K
+#     + \frac{\mathbf{e}}{|\mathbf{x} - \mathbf{c}_K|}\, u_K
+#     - \frac{\mathbf{e}}{|\mathbf{x} - \mathbf{c}_K|}\, g.
+# \end{aligned}
+# $$ (volumes-boundary-integrand)
+#
+# On an interior facet, the integrand splits likewise, with
+# $-\Delta_{KF} u = u_K - u_{K'}$. Collecting the terms in $\mathbf{G}_K$
+# gives the $d \times d$ matrix $M_K$, the terms in the value $u_L$ of each
+# cell $L$ of the stencil $\mathcal{N}(K)$ the vector $\mathbf{B}_{KL}$, and
+# the terms in $g$ the vector $\mathbf{p}_K$. The stencil holds $K$ and the
+# cells across its interior facets. Here $K'$ is the cell across the facet
+# $F$, and $\delta_{KL}$ is one for $L = K$ and zero otherwise:
+#
+# $$
+# \begin{aligned}
+#   \mathcal{N}(K) &:= \{K\} \cup \{K' : K' \text{ shares an interior
+#     facet with } K\}, \\
+#   \mathbf{r}_{G,K} &= M_K \mathbf{G}_K
+#     + \sum_{L \in \mathcal{N}(K)} \mathbf{B}_{KL}\, u_L
+#     - \mathbf{p}_K, \\
+#   M_K &= \sum_{F \subset \partial K,\, F \in \mathcal{F}_I}
+#     \frac{1}{|F|} \int_F
+#     \frac{\mathbf{d}_{KF} \mathbf{d}_{KF}^\top}{|\mathbf{d}_{KF}|^2}
+#     \,\mathrm{d}s
+#     + \sum_{F \subset \partial K,\, F \in \mathcal{F}_B}
+#     \frac{1}{|F|} \int_F \mathbf{e} \mathbf{e}^\top \,\mathrm{d}s, \\
+#   \mathbf{B}_{KL} &= \sum_{F \subset \partial K,\, F \in \mathcal{F}_I}
+#     \frac{1}{|F|} \int_F \left( \delta_{KL} - \delta_{K'L} \right)
+#     \frac{\mathbf{d}_{KF}}{|\mathbf{d}_{KF}|^2} \,\mathrm{d}s
+#     + \sum_{F \subset \partial K,\, F \in \mathcal{F}_B}
+#     \frac{1}{|F|} \int_F
+#     \frac{\delta_{KL}\, \mathbf{e}}{|\mathbf{x} - \mathbf{c}_K|}
+#     \,\mathrm{d}s, \\
+#   \mathbf{p}_K &= \sum_{F \subset \partial K,\, F \in \mathcal{F}_B}
+#     \frac{1}{|F|} \int_F
+#     \frac{g\, \mathbf{e}}{|\mathbf{x} - \mathbf{c}_K|} \,\mathrm{d}s.
+# \end{aligned}
+# $$ (volumes-gradient-rows)
+#
+# The cell values' residual has one entry per cell: the first equation of
+# {eq}`volumes-two-point-scheme` tested with the indicator function
+# $\chi_K$ of $K$. It holds the gradients of $K$ and its neighbours through
+# the correction, and may be nonlinear in the cell values, e.g. through a
+# nonlinear reaction:
+#
+# $$
+# \begin{aligned}
+#   r_u &:= \left( r_{u,K} \right)_{K \in \mathcal{K}}, \qquad
+#   r_{u,K}(\mathbf{G}, u) := \left( a_\mathcal{K}^0 + a_I^0 + a_B^0
+#     + b_I + b_B \right)(u, \chi_K) + a_C(\mathbf{G}, \chi_K).
+# \end{aligned}
+# $$ (volumes-value-rows)
+#
+# Linearized at the current iterate, the gradients' rows keep $M_K$ and
+# $\mathbf{B}_{KL}$, as they are linear. The cell values' rows
+# take the derivatives in the gradients, the coefficients of the correction,
+# and in the cell values, the Jacobian of the scheme without the correction:
+#
+# $$
+# \begin{aligned}
+#   C_{KL} &:= \frac{\partial r_{u,K}}{\partial \mathbf{G}_L}, \qquad
+#   A_{KL} := \frac{\partial r_{u,K}}{\partial u_L}.
+# \end{aligned}
+# $$ (volumes-value-derivatives)
+#
+# With the gradients ordered before the cell values, the step solves a
+# system in blocks for the updates. Its gradient block $M$ holds one
+# $d \times d$ matrix $M_K$ for each cell, as no gradient's equations hold
+# another cell's gradient:
+#
+# $$
+# \begin{aligned}
+#   \begin{pmatrix} M & B \\ C & A \end{pmatrix}
 #   \begin{pmatrix} \delta \mathbf{G} \\ \delta u \end{pmatrix}
-#     &= -\begin{pmatrix} \mathbf{r}_G \\ r_u \end{pmatrix}, \\
-#   A_{GG} &= \operatorname{diag}(M_K).
+#     &= -\begin{pmatrix} \mathbf{r}_G \\ r_u \end{pmatrix}, \qquad
+#   M = \operatorname{diag}(M_K).
 # \end{aligned}
 # $$ (volumes-newton-blocks)
 #
-# Eliminating $\delta \mathbf{G}$ leaves one equation for the cell values,
-# with the Schur complement $S$, as in {eq}`solver-condensation`:
+# Solving the first row for $\delta \mathbf{G}$ gives the updates of the
+# gradients in terms of the updates of the cell values:
 #
 # $$
 # \begin{aligned}
-#   S\, \delta u &= -r_u + A_{uG} A_{GG}^{-1} \mathbf{r}_G, \\
-#   S &:= A_{uu} - A_{uG} A_{GG}^{-1} A_{Gu}.
-# \end{aligned}
-# $$ (volumes-schur)
-#
-# The inverse $A_{GG}^{-1}$ inverts each $M_K$ on its own, so $S$ is exact
-# and sparse, with one unknown per cell. Each cell's gradient then follows
-# from its own block:
-#
-# $$
-# \begin{aligned}
-#   \delta \mathbf{G}_K &= -M_K^{-1}
-#     \left( \mathbf{r}_{G,K} + (A_{Gu}\, \delta u)_K \right).
+#   \delta \mathbf{G} &= -M^{-1} \left( \mathbf{r}_G + B\, \delta u \right).
 # \end{aligned}
 # $$ (volumes-gradient-recovery)
 #
-# {py:func}`condensation_options <sumfem.solvers.condensation_options>` gives
-# the PETSc options of this elimination, and the solver's `field_splits` the
-# two groups of unknowns, the gradient first. We solve the corrected scheme
-# at the slow flow on the finest warped mesh, once by LU on the whole system
-# and once condensed:
+# Substituted into the second row, it leaves one equation for the updates
+# of the cell values, with the Schur complement $S$, as in
+# {eq}`solver-condensation`:
+#
+# $$
+# \begin{aligned}
+#   S\, \delta u &= -r_u + C M^{-1} \mathbf{r}_G, \\
+#   S &:= A - C M^{-1} B.
+# \end{aligned}
+# $$ (volumes-schur)
+#
+# A Newton step solves the two equations in three operations:
+#
+# 1. $M$ is block diagonal, so its inverse inverts each $d \times d$ matrix
+#    $M_K$ on its own, cell by cell.
+# 2. The step forms $S$ and the right-hand side of {eq}`volumes-schur` with
+#    $M^{-1}$, and solves {eq}`volumes-schur` for the updates of all cell
+#    values at once by LU. $S$ couples each cell to the neighbours of its
+#    neighbours and has one unknown per cell, so LU factorizes a smaller
+#    system than the whole one, with $d + 1$ unknowns per cell. As $M^{-1}$
+#    is the exact inverse, $\delta u$ is the same as from LU on the whole
+#    system.
+# 3. The step substitutes $\delta u$ back into
+#    {eq}`volumes-gradient-recovery`. As $M^{-1}$ is block diagonal, the
+#    update $\delta \mathbf{G}_K$ of each cell follows from its own block
+#    $M_K$ and the updates of the cell values of its stencil
+#    $\mathcal{N}(K)$.
+#
+# {py:class}`CondensingSolver <sumfem.solvers.CondensingSolver>` eliminates
+# the unknowns it is given this way. It checks each Jacobian for entries
+# between their blocks, which would make the elimination inexact. We solve
+# the corrected scheme at the slow flow on the finest warped mesh, once by LU
+# on the whole system and once condensed:
 
 # +
 u = symbolic.Field("u", domain, ("DG", 0))
@@ -1194,14 +1364,10 @@ for method in ("LU", "condensed"):
     disc.set({c: value for c, value in known.items() if c in disc})
     system = disc[model]
     G = next(f for f in system.symbolic.unknowns if f.name == "G")
-    condensed = method == "condensed"
-    solver = solvers.Solver(
-        system,
-        petsc_options=solvers.condensation_options("gradient", "values", disc.comm)
-        if condensed
-        else None,
-        field_splits={"gradient": [G], "values": [u]} if condensed else None,
-    )
+    if method == "condensed":
+        solver = solvers.CondensingSolver(system, condensed=[G])
+    else:
+        solver = solvers.Solver(system)
     start = time.perf_counter()
     solver.solve()
     seconds[method] = time.perf_counter() - start
