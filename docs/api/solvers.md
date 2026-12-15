@@ -9,6 +9,8 @@
 ```{eval-rst}
 .. autoclass:: Solver
    :members:
+
+.. autoclass:: CondensingSolver
 ```
 
 ## Time stepping
@@ -68,6 +70,4 @@
 .. autodata:: NEWTON_TOLERANCES
 
 .. autofunction:: direct_solver_options
-
-.. autofunction:: condensation_options
 ```

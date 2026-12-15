@@ -17,7 +17,7 @@ from sumfem import models
 from sumfem.discrete import DomainMaps, MeshData, discretize
 from sumfem.models import Diffusion, Reaction, Source, arrhenius
 from sumfem.post_processing import error
-from sumfem.solvers import Solver, condensation_options
+from sumfem.solvers import CondensingSolver, Solver
 from sumfem.symbolic import (
     DirichletBC,
     Domain,
@@ -265,21 +265,62 @@ def test_condensing_the_gradients_gives_the_lu_solution():
     of this linear problem."""
     model, u, G, marked, square = create_corrected_scheme(16)
     solutions = []
-    for condense in (False, True):
+    for kind in ("lu", None, "nest"):
         disc = discretize([model], DomainMaps({square: marked}))
-        options = condensation_options("gradient", "values", disc.comm)
-        solver = Solver(
-            disc[model],
-            petsc_options=options if condense else None,
-            field_splits={"gradient": [G], "values": [u]} if condense else None,
-        )
+        if kind == "lu":
+            solver = Solver(disc[model])
+        else:
+            solver = CondensingSolver(disc[model], condensed=[G], kind=kind)
         solver.solve()
         assert solver.iterations == 1
         solutions.append([disc.function(f).x.array.copy() for f in (u, G)])
-    for exact, condensed in zip(*solutions, strict=True):
-        assert np.allclose(
-            condensed, exact, rtol=1e-10, atol=1e-12 * np.abs(exact).max()
-        )
+    exact = solutions[0]
+    for condensed in solutions[1:]:
+        for got, expected in zip(condensed, exact, strict=True):
+            assert np.allclose(
+                got, expected, rtol=1e-10, atol=1e-12 * np.abs(expected).max()
+            )
+
+
+def test_condensing_solver_rejects_coupled_blocks():
+    """A penalty of the jumps of the gradient couples the gradients of
+    neighbouring cells, so their block is no longer block diagonal."""
+    model, u, G, marked, square = create_corrected_scheme(4)
+    coupled = model + models.InteriorPenalty("coupling", G, 1e-3, 1.0)
+    for kind in (None, "nest"):
+        disc = discretize([coupled], DomainMaps({square: marked}))
+        solver = CondensingSolver(disc[coupled], condensed=[G], kind=kind)
+        with pytest.raises(ValueError, match="couple their blocks of size 2"):
+            solver.solve()
+
+
+def test_condensing_solver_checks_the_condensed_fields():
+    model, u, G, marked, square = create_corrected_scheme(2)
+    disc = discretize([model], DomainMaps({square: marked}))
+    other = Field("v", square, ("DG", 0))
+    for condensed, message in (
+        ([other], "not an unknown"),
+        ([G, u], "differ in block size"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            CondensingSolver(disc[model], condensed=condensed)
+    v = Field("v", square, ("DG", 0))
+    pair = (
+        Reaction("ru", {u: 1}, {}, forward_rate=1.0)
+        + Source("su", u, 1.0)
+        + Reaction("rv", {v: 1}, {}, forward_rate=1.0)
+        + Source("sv", v, 1.0)
+    )
+    pair_disc = discretize([pair], DomainMaps({square: marked}))
+    with pytest.raises(ValueError, match="all the unknowns"):
+        CondensingSolver(pair_disc[pair], condensed=[u, v])
+    with pytest.raises(ValueError, match="neither the monolithic default"):
+        CondensingSolver(disc[model], condensed=[G], kind="mpi")
+    w = Field("w", square, ("DG", 0))
+    triple = pair + Reaction("rw", {w: 1}, {}, forward_rate=1.0) + Source("sw", w, 1.0)
+    triple_disc = discretize([triple], DomainMaps({square: marked}))
+    with pytest.raises(ValueError, match="must be a single field"):
+        CondensingSolver(triple_disc[triple], condensed=[u, v], kind="nest")
 
 
 def test_field_splits_cover_the_unknowns_once_each():

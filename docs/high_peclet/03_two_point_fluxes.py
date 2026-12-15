@@ -14,13 +14,12 @@
 
 # # Two-point finite volumes
 #
-# Finite volumes keep one value of the unknown in each cell. That value has
-# no gradient in the cell, so the diffusion needs fluxes between the values
-# of neighbouring cells. We derive the two-point fluxes
-# {footcite}`EYMARD2000713`, and their correction {footcite}`Jasak1996` on
-# meshes whose facets are not orthogonal to the segments between the
-# centroids. We test them on the problem of
-# {doc}`01_continuous_galerkin`, on crossed and on warped meshes.
+# Finite volumes keep one value of the unknown in each cell. Because that value
+# has no gradient in the cell, the diffusion needs fluxes between the values of
+# neighbouring cells. We derive the two-point fluxes {footcite}`EYMARD2000713`,
+# and their correction {footcite}`Jasak1996` on meshes whose facets are not
+# orthogonal to the segments between the centroids. We test them on the problem
+# of {doc}`01_continuous_galerkin`, on crossed and on warped meshes.
 #
 # The modules that are used are imported:
 
@@ -58,9 +57,9 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-space)
 #
-# We test the problem with a $w$ of $V_h^0$. Integrated by parts on each
-# cell, the diffusion of the exact solution $u$ leaves only the fluxes through
-# the boundaries of the cells, with the outward normals $\mathbf{n}_K$, as
+# We test the problem with a $w$ of $V_h^0$. Integrated by parts on each cell,
+# the diffusion of the exact solution $u$ leaves only the fluxes through the
+# boundaries of the cells, with the outward normals $\mathbf{n}_K$, because
 # $\nabla w$ vanishes in each cell:
 #
 # $$
@@ -96,9 +95,9 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-cells)
 #
-# Each interior facet lies on the boundaries of its two cells, with
-# $\mathbf{n}_{K^\pm} = \pm \mathbf{n}$, so its two terms of the diffusion
-# sum to a jump:
+# On each interior facet, which lies on the boundaries of its two cells with
+# $\mathbf{n}_{K^\pm} = \pm \mathbf{n}$, the two terms of the diffusion sum to a
+# jump:
 #
 # $$
 # \begin{aligned}
@@ -111,13 +110,13 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-facet-fluxes)
 #
-# On each interior facet, the split {eq}`weighted-flux-split` of
-# {doc}`02_weighted_averages`, with equal weights and the average
-# $\{q\} := \frac{1}{2} (q^+ + q^-)$, gives the average flux times the jump
-# of $w$ plus the jump of the flux times the average of $w$. The flux of the
-# exact solution is continuous across the facets,
-# $[\![\kappa \nabla u \cdot \mathbf{n}]\!] = 0$, so an interior facet keeps
-# only the average flux times the jump of the test function:
+# On each interior facet, we split the jump of the product as in
+# {eq}`weighted-flux-split` of {doc}`02_weighted_averages`, with equal weights
+# and the average $\{q\} := \frac{1}{2} (q^+ + q^-)$. The split gives the
+# average flux times the jump of $w$, plus the jump of the flux times the
+# average of $w$. The flux of the exact solution is continuous across the
+# facets, $[\![\kappa \nabla u \cdot \mathbf{n}]\!] = 0$. An interior facet
+# therefore keeps only the average flux times the jump of the test function:
 #
 # $$
 # \begin{aligned}
@@ -128,10 +127,9 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-average-flux)
 #
-# The flux of the flow sums over the facets in the same way. Its jump
-# vanishes for the exact solution,
-# $[\![\boldsymbol{\beta} \cdot \mathbf{n}\, u]\!] = 0$, as
-# $\boldsymbol{\beta}$ and $u$ are continuous:
+# The flux of the flow sums over the facets in the same way. Its jump vanishes
+# for the exact solution, $[\![\boldsymbol{\beta} \cdot \mathbf{n}\, u]\!] = 0$,
+# because $\boldsymbol{\beta}$ and $u$ are continuous:
 #
 # $$
 # \begin{aligned}
@@ -188,13 +186,12 @@ from sumfem.post_processing import evaluate_over_line, norm
 # (volumes-section-upwinding)=
 # ## Upwinding carries the flow across the facets
 #
-# An interior facet has two cell values, $u^+$ and $u^-$, and no unique
-# value of $u$. The upwind scheme of Section 9.2 of
-# {footcite}`EYMARD2000713` takes the value $u_\uparrow$ upstream of the
-# facet. On a boundary facet, upstream is the cell where the flow leaves the
-# domain, and outside the domain where the flow enters, so the scheme takes
-# the boundary value there. On an interior facet, $w_\downarrow$ denotes the
-# test function downstream:
+# An interior facet has two cell values, $u^+$ and $u^-$, and no unique value of
+# $u$. The upwind scheme of Section 9.2 of {footcite}`EYMARD2000713` takes the
+# value $u_\uparrow$ upstream of the facet. On a boundary facet, upstream is the
+# cell where the flow leaves the domain, and outside the domain where the flow
+# enters. There, the scheme takes the boundary value. On an interior facet,
+# $w_\downarrow$ denotes the test function downstream:
 #
 # $$
 # \begin{aligned}
@@ -231,9 +228,9 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-upwind)
 #
-# Since $u w$ is constant in each cell, the divergence theorem turns its
-# integral into the flux of $\boldsymbol{\beta}$ through the boundaries of the cells,
-# which sum over the facets as in {eq}`volumes-facet-fluxes`:
+# Because $u w$ is constant in each cell, the divergence theorem turns its
+# integral into the flux of $\boldsymbol{\beta}$ through the boundaries of the
+# cells, which sum over the facets as in {eq}`volumes-facet-fluxes`:
 #
 # $$
 # \begin{aligned}
@@ -274,9 +271,9 @@ from sumfem.post_processing import evaluate_over_line, norm
 # $$ (volumes-upwind-boundary)
 #
 # For $u$ and $w$ in $V_h^0$, the upwind scheme {eq}`volumes-upwind` is
-# therefore the upwinding $b_I$ of {eq}`weighted-flow` plus the inflow $b_B$
-# of {eq}`weighted-inflow`, from {doc}`02_weighted_averages`, which take
-# the following form for piecewise constants:
+# therefore the upwinding $b_I$ of {eq}`weighted-flow` plus the inflow $b_B$ of
+# {eq}`weighted-inflow`, both from {doc}`02_weighted_averages`. For piecewise
+# constants, the two forms read:
 #
 # $$
 # \begin{aligned}
@@ -291,8 +288,8 @@ from sumfem.post_processing import evaluate_over_line, norm
 # \end{aligned}
 # $$ (volumes-upwind-equivalence)
 #
-# The scheme therefore takes $b_I$ and $b_B$, and needs no flow term in the
-# cells. The models of {doc}`02_weighted_averages` implement both terms.
+# The scheme takes $b_I$ and $b_B$, and it needs no flow term in the cells. The
+# models of {doc}`02_weighted_averages` implement both terms.
 # {py:class}`InteriorUpwinding <sumfem.models.InteriorUpwinding>` takes the
 # downstream test function $w_\downarrow$ as the weighted average of $w$ with
 # the weight $1 - \omega_\uparrow$ of {eq}`upwind-average`:
@@ -319,15 +316,15 @@ from sumfem.post_processing import evaluate_over_line, norm
 # (volumes-section-two-point)=
 # ## Two-point fluxes carry the diffusion across the facets
 #
-# The values in the cells have no gradient, so the scheme approximates the
-# normal fluxes from their differences. The two-point fluxes of finite
+# The values in the cells have no gradient. The scheme therefore approximates
+# the normal fluxes from their differences. The two-point fluxes of finite
 # volumes take the difference of the values in the two cells of a facet, with
 # harmonic weights where the diffusivity jumps (Section 7.1 of
 # {footcite}`EYMARD2000713`). On each simplex $K$ of the mesh, the centroid
-# $\mathbf{c}_K$ lies at $1 / (d + 1)$ of the height of $K$ over its facet
-# $F$, the distance from the opposite vertex to the plane of $F$. This height
-# is $d\, |K| / |F|$, so the distance from the centroid to the facet depends
-# on the facet:
+# $\mathbf{c}_K$ lies at $1 / (d + 1)$ of the height of $K$ over its facet $F$,
+# the distance from the opposite vertex to the plane of $F$. This height is $d\,
+# |K| / |F|$, which makes the distance from the centroid to the facet depend on
+# the facet:
 #
 # $$
 # \begin{aligned}
@@ -442,9 +439,9 @@ if MPI.COMM_WORLD.rank == 0:
 # \end{aligned}
 # $$ (volumes-half-fluxes)
 #
-# The flux of the exact solution is continuous across the facet, as in
-# {eq}`volumes-average-flux`, so we require $q^+ = q^-$. This condition
-# fixes $u_F$ as an average of the cell values, weighted by $\kappa / \delta$:
+# Because the flux of the exact solution is continuous across the facet, as in
+# {eq}`volumes-average-flux`, we require $q^+ = q^-$. This condition fixes $u_F$
+# as an average of the cell values, weighted by $\kappa / \delta$:
 #
 # $$
 # \begin{aligned}
@@ -453,8 +450,8 @@ if MPI.COMM_WORLD.rank == 0:
 # \end{aligned}
 # $$ (volumes-facet-value)
 #
-# Substituted into either side of {eq}`volumes-half-fluxes`, it gives the
-# flux as the transmissibility times the jump, where the resistances
+# Substituted into either side of {eq}`volumes-half-fluxes`, the facet value
+# gives the flux as the transmissibility times the jump, where the resistances
 # $\delta / \kappa$ of the two sides add in series:
 #
 # $$
@@ -559,8 +556,9 @@ if MPI.COMM_WORLD.rank == 0:
 # $$ (volumes-boundary-split)
 #
 # The figure repeats the non-orthogonal pair of cells with the split of the
-# normal. The part along $\mathbf{d}$ has the normal component one, so
-# $\mathbf{k}$ lies along the facet and vanishes on the orthogonal pair:
+# normal. The part along $\mathbf{d}$ has the normal component one. The
+# remainder $\mathbf{k}$ therefore lies along the facet, and it vanishes on the
+# orthogonal pair:
 
 # + tags=["hide-input"]
 if MPI.COMM_WORLD.rank == 0:
@@ -580,27 +578,25 @@ if MPI.COMM_WORLD.rank == 0:
 # \end{aligned}
 # $$ (volumes-flux-split)
 #
-# The values in the cells give the part along the segment,
-# $\nabla u \cdot \mathbf{d} = u^- - u^+ + O(|\mathbf{d}|^2)
-# = -[\![u]\!] + O(|\mathbf{d}|^2)$: in
-# {eq}`volumes-average-flux`, this part is the two-point flux $a_I^0$ of
-# {eq}`volumes-two-point`. On a boundary facet, the boundary value gives
-# $\nabla u \cdot (\mathbf{x} - \mathbf{c}_K) = g - u_K
-# + O(|\mathbf{x} - \mathbf{c}_K|^2)$, and the part
-# along $\mathbf{x} - \mathbf{c}_K$ is $a_B^0$. The part along $\mathbf{k}$,
-# or $\mathbf{k}_B$ on the boundary, needs the gradient along the facet. The
-# piecewise constant $u$ has no gradient in a cell, and its differences
-# across the facets give the gradient along $\mathbf{d}$ alone, so it cannot
-# represent the part along the facet. We therefore introduce a piecewise
-# constant vector field $\mathbf{G}$, whose value in each cell $K$
-# approximates the gradient of the solution, $\mathbf{G}_K \approx \nabla u$,
-# and determine it from the cell values by an additional system of
-# equations, derived in {ref}`volumes-section-fit`. A constant in each cell
-# suffices, as the cell values make the scheme of first order anyway. The
-# scheme thus approximates the diffusive fluxes of
-# {eq}`volumes-exact-form` by the two-point fluxes plus a correction $a_C$ of
-# the parts along $\mathbf{k}$ and $\mathbf{k}_B$, which depends on
-# $\mathbf{G}$:
+# The values in the cells give the part along the segment, $\nabla u \cdot
+# \mathbf{d} = u^- - u^+ + O(|\mathbf{d}|^2) = -[\![u]\!] + O(|\mathbf{d}|^2)$.
+# In {eq}`volumes-average-flux`, this part is the two-point flux $a_I^0$ of
+# {eq}`volumes-two-point`. On a boundary facet, the boundary value gives $\nabla
+# u \cdot (\mathbf{x} - \mathbf{c}_K) = g - u_K + O(|\mathbf{x} -
+# \mathbf{c}_K|^2)$, and the part along $\mathbf{x} - \mathbf{c}_K$ is $a_B^0$.
+# The part along $\mathbf{k}$, or $\mathbf{k}_B$ on the boundary, needs the
+# gradient along the facet. The piecewise constant $u$ has no gradient in a
+# cell, and its differences across the facets give the gradient along
+# $\mathbf{d}$ alone. The cell values therefore cannot represent the part along
+# the facet. Instead, we introduce a piecewise constant vector field
+# $\mathbf{G}$, whose value in each cell $K$ approximates the gradient of the
+# solution, $\mathbf{G}_K \approx \nabla u$. We determine it from the cell
+# values by an additional system of equations, derived in
+# {ref}`volumes-section-fit`. A constant in each cell suffices, because the cell
+# values make the scheme of first order anyway. The scheme thus approximates the
+# diffusive fluxes of {eq}`volumes-exact-form` by the two-point fluxes plus a
+# correction $a_C$ of the parts along $\mathbf{k}$ and $\mathbf{k}_B$, which
+# depends on $\mathbf{G}$:
 #
 # $$
 # \begin{aligned}
@@ -626,7 +622,7 @@ if MPI.COMM_WORLD.rank == 0:
 #
 # The centroids are those of the domain,
 # {py:attr}`Domain.centroids <sumfem.symbolic.Domain.centroids>`, the mean of
-# the vertices of each cell, which the forms evaluate from the mesh.
+# the vertices of each cell. The forms evaluate them from the mesh.
 # {py:class}`NonOrthogonalCorrection <sumfem.models.NonOrthogonalCorrection>`
 # holds the correction on the interior facets, the first sum of
 # {eq}`volumes-correction`, as the flux of an
@@ -688,20 +684,20 @@ if MPI.COMM_WORLD.rank == 0:
 # \end{aligned}
 # $$ (volumes-gradient-condition)
 #
-# Each cell expands from its own centroid with its own gradient, so each
-# condition holds the gradient of one cell alone. On each cell,
+# Each cell expands from its own centroid with its own gradient. Each condition
+# thus holds the gradient of one cell alone. On each cell,
 # {eq}`volumes-gradient-condition` gives one equation per facet, $d + 1$ on a
 # simplex, for the $d$ components of $\mathbf{G}_K$. With more equations than
 # unknowns, the system is overdetermined: no gradient meets all of them for a
 # general $u$. We fit it by least squares instead: the gradient minimizes the
 # squared misfits of {eq}`volumes-gradient-condition`, each divided by the
-# squared length of its segment. As for the forms of the scheme, we write
-# their sum as integrals over the facets, each divided by the area $|F|$ so
-# that it counts its facet once. With $\mathbf{d}$ of
-# {eq}`volumes-normal-split`, the misfit of $K^\pm$ on an interior facet is
-# $\pm (\mathbf{G}^\pm \cdot \mathbf{d} + [\![u]\!])$ by
-# {eq}`volumes-facet-difference`. On a boundary facet, the boundary value $g$
-# at the points $\mathbf{x}$ of the facet takes the place of the other cell:
+# squared length of its segment. As for the forms of the scheme, we write their
+# sum as integrals over the facets, each divided by the area $|F|$ so that it
+# counts its facet once. With $\mathbf{d}$ of {eq}`volumes-normal-split`, the
+# misfit of $K^\pm$ on an interior facet is $\pm (\mathbf{G}^\pm \cdot
+# \mathbf{d} + [\![u]\!])$ by {eq}`volumes-facet-difference`. On a boundary
+# facet, the boundary value $g$ at the points $\mathbf{x}$ of the facet takes
+# the place of the other cell:
 #
 # $$
 # \begin{aligned}
@@ -729,13 +725,13 @@ if MPI.COMM_WORLD.rank == 0:
 # :prepend: "class LeastSquaresMisfit(Functional):\n    def functional(self):"
 # ```
 #
-# On a boundary facet, the boundary value takes the place of the neighbour, in
-# a {py:class}`BoundaryMisfit <sumfem.models.BoundaryMisfit>`, the weighted
-# square $\frac{1}{2} \int_\Gamma \theta\, e^2 \,\mathrm{d}s$ of a misfit
-# $e$. {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives the misfit
-# and weight of a boundary facet, and summed with
-# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` it
-# completes $J$:
+# On a boundary facet, the boundary value takes the place of the neighbour. Its
+# term is a {py:class}`BoundaryMisfit <sumfem.models.BoundaryMisfit>`, the
+# weighted square $\frac{1}{2} \int_\Gamma \theta\, e^2 \,\mathrm{d}s$ of a
+# misfit $e$. {py:class}`~sumfem.models.LeastSquaresDirichletMisfit` gives the
+# misfit and weight of a boundary facet, and summed with
+# {py:class}`LeastSquaresMisfit <sumfem.models.LeastSquaresMisfit>` it completes
+# $J$:
 #
 # ```{literalinclude} ../../src/sumfem/models/finite_volume.py
 # :language: python
@@ -754,11 +750,11 @@ if MPI.COMM_WORLD.rank == 0:
 # \end{aligned}
 # $$ (volumes-reconstruction)
 #
-# Each term of $J$ holds the gradient of one cell alone, so the minimum
+# With each term of $J$ holding the gradient of one cell alone, the minimum
 # decouples into one linear system per cell, of $d$ equations in the $d$
-# components of its gradient, which {ref}`volumes-section-condensation`
-# writes out. $R$ is thus linear in the cell values and the boundary value,
-# and exact for linear functions, as the conditions
+# components of its gradient. {ref}`volumes-section-condensation` writes these
+# systems out. $R$ is thus linear in the cell values and the boundary value, and
+# exact for linear functions, because the conditions
 # {eq}`volumes-gradient-condition` are.
 #
 # The scheme replaces the flow and the diffusive fluxes of
@@ -774,13 +770,13 @@ if MPI.COMM_WORLD.rank == 0:
 # \end{aligned}
 # $$ (volumes-reconstructed-scheme)
 #
-# A form, however, cannot hold $R(u)$. It integrates over one cell or one
-# facet at a time, and sees only the values of that cell or of the two cells
-# of that facet, while the reconstruction in a cell $K$ needs the values of
-# all neighbours of $K$ at once. The scheme therefore keeps $\mathbf{G}$ as a
-# second unknown, with the minimum {eq}`volumes-reconstruction` in residual
-# form as its equation: the variation of $J$ in the gradient, with $u$ held,
-# vanishes. We seek $u \in V_h^0$ and $\mathbf{G} \in (V_h^0)^d$ such that
+# A form, however, cannot hold $R(u)$. It integrates over one cell or one facet
+# at a time and sees only the values of that cell or of the two cells of that
+# facet. The reconstruction in a cell $K$ needs the values of all neighbours of
+# $K$ at once. The scheme therefore keeps $\mathbf{G}$ as a second unknown, with
+# the minimum {eq}`volumes-reconstruction` in residual form as its equation: the
+# variation of $J$ in the gradient, with $u$ held, vanishes. We seek $u \in
+# V_h^0$ and $\mathbf{G} \in (V_h^0)^d$ such that
 #
 # $$
 # \begin{aligned}
@@ -792,11 +788,11 @@ if MPI.COMM_WORLD.rank == 0:
 # \end{aligned}
 # $$ (volumes-two-point-scheme)
 #
-# For given cell values, $J$ is quadratic in the gradient with a unique
-# minimum, so the second equation holds exactly where $\mathbf{G} = R(u)$.
-# The two forms {eq}`volumes-reconstructed-scheme` and
-# {eq}`volumes-two-point-scheme` thus have the same solution $u$. Each term of
-# the second equation lies on one facet, so forms can hold it.
+# Because $J$ is quadratic in the gradient with a unique minimum for given cell
+# values, the second equation holds exactly where $\mathbf{G} = R(u)$. The two
+# forms {eq}`volumes-reconstructed-scheme` and {eq}`volumes-two-point-scheme`
+# thus have the same solution $u$. Forms can hold the second equation, because
+# each of its terms lies on one facet.
 #
 # The second equation is the variation of the sum of the two misfits above in
 # the gradient alone.
@@ -812,9 +808,9 @@ if MPI.COMM_WORLD.rank == 0:
 # gradient_equations = misfit.to_residual([G])
 # ```
 #
-# The gradients' equations involve no other cell's gradient, so
-# {ref}`volumes-section-condensation` eliminates the gradients exactly before
-# the linear solve, which applies $R$ within the solve.
+# The gradients' equations involve no other cell's gradient.
+# {ref}`volumes-section-condensation` therefore eliminates the gradients exactly
+# before the linear solve. The elimination applies $R$ within the solve.
 
 # (volumes-section-scheme)=
 # ## The models of the scheme give its residual
@@ -935,13 +931,13 @@ for case, speed in speeds.items():
         -ufl.div(kappa * ufl.grad(exact)) + ufl.dot(beta, ufl.grad(exact)) + mu * exact
     )
 
-# The meshes are unit squares of crossed triangles, each refined from the
-# last, with an even number of cells along each side so that the line between
-# the halves lies on facets. On the crossed meshes, the segment between the
-# centroids of the two cells of each facet is orthogonal to the facet, by
-# symmetry, so the correction {eq}`volumes-correction` vanishes. Warping the
-# meshes tilts the facets, while it keeps the boundary and the line between
-# the halves in place:
+# The meshes are unit squares of crossed triangles, each refined from the last,
+# with an even number of cells along each side so that the line between the
+# halves lies on facets. On the crossed meshes, symmetry makes the segment
+# between the centroids of the two cells of each facet orthogonal to the facet,
+# and the correction {eq}`volumes-correction` vanishes. Warping the meshes tilts
+# the facets, while it keeps the boundary and the line between the halves in
+# place:
 
 
 # +
@@ -1045,9 +1041,9 @@ def compute_errors(label, model, bcs, speed, meshes):
 
 # ## Two-point fluxes converge at first order on crossed meshes
 #
-# We solve the two-point scheme at both speeds on the crossed meshes, where
-# the correction vanishes, so we turn it off. We print the mesh Péclet
-# numbers {eq}`galerkin-peclet` of the right half:
+# On the crossed meshes, where the correction vanishes, we solve the two-point
+# scheme at both speeds without it. We print the mesh Péclet numbers
+# {eq}`galerkin-peclet` of the right half:
 
 # +
 errors, coarsest = {}, {}
@@ -1065,12 +1061,12 @@ for case, speed in speeds.items():
     )
 # -
 
-# At the slow flow, the scheme converges at first order across the jump. At
-# the fast flow, no mesh resolves the layer. Yet the scheme still converges
-# at first order, over the whole square and upstream of the layer. The layer
-# is far thinner than a cell, so its own error weighs little in the $L^2$
-# norm. The upwinding lets the cell values follow the solution up to the
-# layer, and the error of a constant in each cell dominates:
+# At the slow flow, the scheme converges at first order across the jump. At the
+# fast flow, no mesh resolves the layer. Yet the scheme still converges at first
+# order, over the whole square and upstream of the layer. Because the layer is
+# far thinner than a cell, its own error weighs little in the $L^2$ norm. The
+# upwinding lets the cell values follow the solution up to the layer, and the
+# error of a constant in each cell dominates:
 
 # +
 for case, regions in (("slow", [0]), ("fast", [0, 1])):
@@ -1144,10 +1140,9 @@ for label, case in runs:
     )
 # -
 
-# With the correction, the scheme converges at first order at both speeds,
-# as on the crossed meshes. Without it, the scheme loses first order at the
-# slow flow, since the two-point fluxes alone are not consistent on these
-# meshes:
+# With the correction, the scheme converges at first order at both speeds, as on
+# the crossed meshes. Without it, the scheme loses first order at the slow flow,
+# because the two-point fluxes alone are not consistent on these meshes:
 
 # +
 for case, regions in (("slow", [0]), ("fast", [0, 1])):
@@ -1162,13 +1157,12 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 # ## Condensing the gradients makes the solve cheaper
 #
 # Besides its value $u_K$, each cell $K$ has $d$ gradient unknowns, the
-# components of $\mathbf{G}_K$, one per dimension of
-# $\Omega \subset \mathbb{R}^d$. The cell values' equations may be
-# nonlinear, so the scheme is solved by Newton's method. We write the two
-# sets of equations cell by cell as residuals $\mathbf{r}_G$ and $r_u$, the
-# scheme being $\mathbf{r}_G = 0$ and $r_u = 0$. Each Newton step evaluates
-# them at the current iterate, where they do not vanish in general, and
-# linearizes them there.
+# components of $\mathbf{G}_K$, one per dimension of $\Omega \subset
+# \mathbb{R}^d$. Because the cell values' equations may be nonlinear, Newton's
+# method solves the scheme. We write the two sets of equations cell by cell as
+# residuals $\mathbf{r}_G$ and $r_u$, the scheme being $\mathbf{r}_G = 0$ and
+# $r_u = 0$. Each Newton step evaluates them at the current iterate, where they
+# do not vanish in general, and linearizes them there.
 #
 # The gradients' residual is the variation of $J$ of {eq}`volumes-gradient`
 # in a direction $\mathbf{H} \in (V_h^0)^d$, the second equation of
@@ -1192,11 +1186,11 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 # \end{aligned}
 # $$ (volumes-gradient-residual)
 #
-# The basis functions $\mathbf{H} = \mathbf{e}_i \chi_K$ of a cell $K$, with
-# the unit vectors $\mathbf{e}_i$ and the indicator function $\chi_K$ of
-# $K$, vanish outside $K$, so only the facets of $K$ remain. Their $d$ values
-# make the block $\mathbf{r}_{G,K} \in \mathbb{R}^d$ of $K$, and the blocks
-# of all cells the vector $\mathbf{r}_G$:
+# The basis functions $\mathbf{H} = \mathbf{e}_i \chi_K$ of a cell $K$, with the
+# unit vectors $\mathbf{e}_i$ and the indicator function $\chi_K$ of $K$, vanish
+# outside $K$. Only the facets of $K$ then remain. Their $d$ values make the
+# block $\mathbf{r}_{G,K} \in \mathbb{R}^d$ of $K$, and the blocks of all cells
+# the vector $\mathbf{r}_G$:
 #
 # $$
 # \begin{aligned}
@@ -1217,12 +1211,11 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 # \end{aligned}
 # $$ (volumes-gradient-derivative)
 #
-# The block is linear in the gradient of $K$, in the cell values and in
-# the boundary value, for any problem, as $J$ is quadratic. On a boundary
-# facet, with the unit vector
-# $\mathbf{e} = (\mathbf{x} - \mathbf{c}_K) / |\mathbf{x} - \mathbf{c}_K|$,
-# its integrand splits into a term in the gradient, a term in the cell value
-# and a term in the boundary value:
+# The block is linear in the gradient of $K$, in the cell values and in the
+# boundary value, for any problem, because $J$ is quadratic. On a boundary
+# facet, with the unit vector $\mathbf{e} = (\mathbf{x} - \mathbf{c}_K) /
+# |\mathbf{x} - \mathbf{c}_K|$, its integrand splits into a term in the
+# gradient, a term in the cell value and a term in the boundary value:
 #
 # $$
 # \begin{aligned}
@@ -1270,10 +1263,10 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 # $$ (volumes-gradient-rows)
 #
 # The cell values' residual has one entry per cell: the first equation of
-# {eq}`volumes-two-point-scheme` tested with the indicator function
-# $\chi_K$ of $K$. It holds the gradients of $K$ and its neighbours through
-# the correction, and may be nonlinear in the cell values, e.g. through a
-# nonlinear reaction:
+# {eq}`volumes-two-point-scheme` tested with the indicator function $\chi_K$ of
+# $K$. It holds the gradients of $K$ and its neighbours through the correction,
+# and may be nonlinear in the cell values, for example through a nonlinear
+# reaction:
 #
 # $$
 # \begin{aligned}
@@ -1284,9 +1277,9 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 # $$ (volumes-value-rows)
 #
 # Linearized at the current iterate, the gradients' rows keep $M_K$ and
-# $\mathbf{B}_{KL}$, as they are linear. The cell values' rows
-# take the derivatives in the gradients, the coefficients of the correction,
-# and in the cell values, the Jacobian of the scheme without the correction:
+# $\mathbf{B}_{KL}$, because they are linear. The cell values' rows take the
+# derivatives in the gradients, the coefficients of the correction, and in the
+# cell values, the Jacobian of the scheme without the correction:
 #
 # $$
 # \begin{aligned}
@@ -1295,10 +1288,10 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 # \end{aligned}
 # $$ (volumes-value-derivatives)
 #
-# With the gradients ordered before the cell values, the step solves a
-# system in blocks for the updates. Its gradient block $M$ holds one
-# $d \times d$ matrix $M_K$ for each cell, as no gradient's equations hold
-# another cell's gradient:
+# With the gradients ordered before the cell values, the step solves a system in
+# blocks for the updates. Its gradient block $M$ holds one $d \times d$ matrix
+# $M_K$ for each cell, because no gradient's equations hold another cell's
+# gradient:
 #
 # $$
 # \begin{aligned}
@@ -1310,7 +1303,7 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 # $$ (volumes-newton-blocks)
 #
 # Solving the first row for $\delta \mathbf{G}$ gives the updates of the
-# gradients in terms of the updates of the cell values:
+# gradients from the updates of the cell values:
 #
 # $$
 # \begin{aligned}
@@ -1331,17 +1324,17 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 #
 # A Newton step solves the two equations in three operations:
 #
-# 1. $M$ is block diagonal, so its inverse inverts each $d \times d$ matrix
-#    $M_K$ on its own, cell by cell.
+# 1. Because $M$ is block diagonal, its inverse inverts each $d \times d$
+#    matrix $M_K$ on its own, cell by cell.
 # 2. The step forms $S$ and the right-hand side of {eq}`volumes-schur` with
 #    $M^{-1}$, and solves {eq}`volumes-schur` for the updates of all cell
-#    values at once by LU. $S$ couples each cell to the neighbours of its
-#    neighbours and has one unknown per cell, so LU factorizes a smaller
-#    system than the whole one, with $d + 1$ unknowns per cell. As $M^{-1}$
-#    is the exact inverse, $\delta u$ is the same as from LU on the whole
-#    system.
+#    values at once by LU. Because $S$ has one unknown per cell, LU
+#    factorizes a smaller system than the whole one, which has $d + 1$
+#    unknowns per cell. $S$ couples each cell only to the neighbours of its
+#    neighbours and stays sparse. With the exact inverse $M^{-1}$,
+#    $\delta u$ is the same as from LU on the whole system.
 # 3. The step substitutes $\delta u$ back into
-#    {eq}`volumes-gradient-recovery`. As $M^{-1}$ is block diagonal, the
+#    {eq}`volumes-gradient-recovery`. With $M^{-1}$ block diagonal, the
 #    update $\delta \mathbf{G}_K$ of each cell follows from its own block
 #    $M_K$ and the updates of the cell values of its stencil
 #    $\mathcal{N}(K)$.
@@ -1386,12 +1379,13 @@ if MPI.COMM_WORLD.rank == 0:
 # -
 
 # In conclusion, the two-point fluxes make a finite volume scheme of first
-# order. Where the flow dominates and no mesh resolves the layer, the
-# upwinding lets the cell values follow the solution up to the layer. Where
-# the facets are not orthogonal to the segments between the centroids, the
-# scheme needs the non-orthogonal correction, with a gradient fitted in each
-# cell. {doc}`04_hybrid_finite_volumes` derives a scheme that needs no
-# correction, and {doc}`05_comparison` compares the methods.
+# order. Where the flow dominates and no mesh resolves the layer, the upwinding
+# lets the cell values follow the solution up to the layer. Where the facets are
+# not orthogonal to the segments between the centroids, the scheme needs the
+# non-orthogonal correction, with a gradient fitted in each cell. Condensing the
+# gradients removes them from the LU solve without changing the solution.
+# {doc}`04_hybrid_finite_volumes` derives a scheme that needs no correction, and
+# {doc}`05_comparison` compares the methods.
 
 # ## References
 #
