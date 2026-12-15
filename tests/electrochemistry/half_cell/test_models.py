@@ -72,11 +72,15 @@ def test_half_cells_have_consistent_units(reference):
         "c_V3",
         "c_H",
         "c_HSO4",
-        "cell_gauge",
     ]
-    assert cell.gauge is not None and cell.gauge.domain.tdim == 0
-    assert reference.half_cell(line, gauge=False).gauge is None
-    assert reference.half_cell(line, applied_voltage=0.5).gauge is None
+    # The gauge is not yet available in 1D
+    assert cell.gauge is None
+    with pytest.raises(ValueError, match="not yet available for 1D"):
+        reference.half_cell(line, gauge=True)
+    with pytest.raises(ValueError, match="no free constant"):
+        reference.half_cell(line, applied_voltage=0.5, gauge=True)
+    with pytest.raises(ValueError, match="markers of the membrane"):
+        reference.half_cell(line, membrane=None, gauge=True)
     assert_consistent(cell.model)
 
     rect = Domain("cell", "quadrilateral")
@@ -96,6 +100,9 @@ def test_half_cells_have_consistent_units(reference):
         density=density,
         viscosity=viscosity,
     )
+    assert cell.gauge is not None and cell.gauge.domain.tdim == 1
+    assert reference.half_cell(rect, electrode, gauge=False).gauge is None
+    assert reference.half_cell(rect, electrode, applied_voltage=0.5).gauge is None
     assert_consistent(cell.model)
     # The flow is data for the electrochemistry
     assert list(build_system(cell.model).known_coefficients) == ["p"]

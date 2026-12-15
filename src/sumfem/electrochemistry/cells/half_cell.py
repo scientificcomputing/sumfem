@@ -185,8 +185,8 @@ class HalfCell(abc.ABC):
     where the ratio :math:`r` of the membrane area to the collector area
     makes the total currents equal, see :meth:`balance_currents`. Other
     boundaries carry no flux. These conditions determine the potentials up
-    to a common constant, which the mean of :math:`\phi_l` over the
-    membrane :math:`\Gamma_m` fixes,
+    to a common constant, which, in two and three dimensions, the mean of
+    :math:`\phi_l` over the membrane :math:`\Gamma_m` fixes,
 
     .. math::
        :label: redox-half-cell-gauge
@@ -227,8 +227,8 @@ class HalfCell(abc.ABC):
       ``"<name>_collector_current"`` and ``"<name>_membrane_current"``: the
       first two conditions of :eq:`redox-half-cell-boundary`,
       :class:`~sumfem.models.BoundaryFlux`;
-    - for a galvanostatic cell with membrane markers and ``gauge``,
-      ``"<name>_gauge"``:
+    - for a galvanostatic cell of two or three dimensions with membrane
+      markers, unless ``gauge`` is ``False``, ``"<name>_gauge"``:
       :eq:`redox-half-cell-gauge`, a
       :class:`~sumfem.models.BoundaryConstraint`;
     - for the electrode's pores and, with a suffix ``"_channels"``, the free
@@ -304,9 +304,11 @@ class HalfCell(abc.ABC):
             cell, in V or with units, the default of the parameter
             ``"<name>.applied_voltage"``, or ``None`` for a galvanostatic
             cell.
-        gauge: Fix the common constant of the potentials of a galvanostatic
-            cell with membrane markers by :eq:`redox-half-cell-gauge`. Without
-            effect on other cells, whose potentials have no free constant.
+        gauge: Fix the common constant of the potentials by
+            :eq:`redox-half-cell-gauge`: ``None`` for a galvanostatic cell
+            of two or three dimensions with membrane markers, whose
+            potentials have one, ``True`` to require it, and ``False`` for
+            none.
         potential_degree: Degree of the Lagrange elements of the potentials.
         name: Prefix of the cell's own parameters, ``"<name>.<parameter>"``,
             and of the names of its models, ``"<name>_<model>"``. The
@@ -326,6 +328,8 @@ class HalfCell(abc.ABC):
             outlet without a velocity, a
             proton flux without membrane markers, an applied voltage
             without collector or membrane markers or with a proton flux, a
+            required gauge for a potentiostatic cell, without membrane
+            markers or in 1D, a
             reservoir concentration of an ion that the electrolyte does not
             have, an electrolyte with concentrations, a reservoir that lacks
             not exactly one ion, or with a supported electrolyte any ion, an
@@ -427,7 +431,7 @@ class HalfCell(abc.ABC):
         outlet: tuple[str, ...] = (),
         proton_flux: bool = False,
         applied_voltage: ExpressionOrDefault = None,
-        gauge: bool = True,
+        gauge: bool | None = None,
         potential_degree: int = 1,
         name: str = "cell",
         phi_s: Field | None = None,
@@ -454,6 +458,18 @@ class HalfCell(abc.ABC):
             raise ValueError(
                 "A potentiostatic cell has no given current for the protons to carry."
             )
+        if gauge and applied_voltage is not None:
+            raise ValueError(
+                "A potentiostatic cell holds its potentials by Dirichlet conditions, "
+                "so they have no free constant to gauge."
+            )
+        if gauge and membrane is None:
+            raise ValueError(
+                "The gauge needs the markers of the membrane, on which it holds the "
+                "mean electrolyte potential."
+            )
+        if gauge and domain.tdim == 1:
+            raise ValueError("The gauge is not yet available for 1D cells.")
         ions = tuple(electrolyte.ions.values())
         _check_reservoir(
             ions, reservoir, couple, isinstance(electrolyte, SupportedElectrolyte)
@@ -480,7 +496,10 @@ class HalfCell(abc.ABC):
         self._create_parameters(reservoir, applied_voltage)
         self._reaction = self._create_reaction(kinetics, velocity, mass_transfer)
         self._model = ResidualSum(
-            self._create_models(velocity, outlet, proton_flux, gauge), name=name
+            self._create_models(
+                velocity, outlet, proton_flux, gauge is not False and domain.tdim > 1
+            ),
+            name=name,
         )
         self._functionals = self._create_functionals()
 

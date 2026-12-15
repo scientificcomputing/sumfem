@@ -467,6 +467,22 @@ def test_a_subdomain_unites_the_entities_of_its_markers(square):
     assert disc.assemble_scalar(s * sides.dx("Left")) == pytest.approx(1.0)
 
 
+def test_a_subdomain_of_points_lives_on_a_point_submesh():
+    """A subdomain of dimension zero takes the parent's marked vertices, and a
+    field on it has a dof per point."""
+    mesh = dolfinx.mesh.create_unit_interval(MPI.COMM_WORLD, 4)
+    ends = {0: {"Ends": lambda x: np.isclose(x[0], 0.0) | np.isclose(x[0], 1.0)}}
+    marked = MeshData.from_locators(mesh, ends, boundary=True)
+    line = Domain("line", "interval")
+    ends_domain = Subdomain("ends", line, 0, "Ends")
+    assert ends_domain.cell_name == "point" and ends_domain.tdim == 0
+    p = Field("p", ends_domain, ("DG", 0))
+    disc = discretize([p], DomainMaps({line: marked}))
+    space = disc.function(p).function_space
+    assert space.mesh.topology.dim == 0
+    assert space.dofmap.index_map.size_global == 2
+
+
 def test_unmarked_boundary_facets_are_found(square, sides):
     mesh_data = square()
     assert len(mesh_data.unmarked_boundary_facets(sides)) == 0
