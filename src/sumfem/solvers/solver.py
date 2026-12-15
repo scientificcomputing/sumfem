@@ -404,10 +404,11 @@ class Solver:
         bcs: Dirichlet conditions, symbolic or as DOLFINx objects. Symbolic
             conditions must be on unknowns of the system.
         petsc_options: PETSc options for the SNES solver, on top of
-            :data:`DEFAULT_PETSC_OPTIONS`, and of
-            :data:`FACTORIZED_PETSC_OPTIONS` for factorized equations. An LU
-            solve without ``pc_factor_mat_solver_type`` gets the package of
-            :func:`direct_solver_options`.
+            :data:`~sumfem.solvers.solver.DEFAULT_PETSC_OPTIONS`, and of
+            :data:`~sumfem.solvers.solver.FACTORIZED_PETSC_OPTIONS` for
+            factorized equations. An LU solve without
+            ``pc_factor_mat_solver_type`` gets the package of
+            :func:`~sumfem.solvers.solver.direct_solver_options`.
         petsc_options_prefix: Options prefix of the PETSc objects. Defaults
             to a unique prefix.
         kind: PETSc matrix and vector kind, e.g. ``"nest"`` for field-split
@@ -622,10 +623,11 @@ class Solver:
 
 
 class CondensingSolver(Solver):
-    r"""Solve a system after eliminating unknowns whose equations are local to blocks.
+    r"""Newton's method that eliminates unknowns local to blocks before each solve.
 
-    With the condensed unknowns :math:`y` first and the rest :math:`x`, a
-    Newton step solves
+    With the condensed unknowns :math:`y` first, the other unknowns :math:`x`,
+    and the diagonal blocks :math:`D` of :math:`A_{yy}`, of the condensed
+    unknowns' block size, a Newton step solves
 
     .. math::
        :label: solver-condensation
@@ -633,41 +635,39 @@ class CondensingSolver(Solver):
        \begin{aligned}
          \begin{pmatrix} A_{yy} & A_{yx} \\ A_{xy} & A_{xx} \end{pmatrix}
          \begin{pmatrix} \delta y \\ \delta x \end{pmatrix}
-           &= \begin{pmatrix} r_y \\ r_x \end{pmatrix}, \\
-         S &:= A_{xx} - A_{xy} A_{yy}^{-1} A_{yx}.
+           &= -\begin{pmatrix} r_y \\ r_x \end{pmatrix}
        \end{aligned}
 
-    The equations of the condensed unknowns must couple each block of their
-    block size, e.g. the components of a vector field in one cell, to no
-    other block of them. :math:`A_{yy}` is then block diagonal, its inverse
-    exact, and the Schur complement :math:`S` exact and sparse. The solver
-    forms :math:`S` from the inverse of each block of :math:`A_{yy}`, solves
-    it by LU with the package of :func:`direct_solver_options`, and recovers
-    :math:`\delta y` block by block. It checks each Jacobian for entries of
-    :math:`A_{yy}` outside the blocks, since its sparsity pattern may hold
-    couplings, e.g. across facets, whose values vanish.
+    in two stages, with :math:`S` factorized by LU with the package of
+    :func:`~sumfem.solvers.solver.direct_solver_options`:
 
-    With the default ``kind``, the splits take the rows of their unknowns in
-    the monolithic layout, and any unknowns may be condensed together. With
-    ``kind="nest"``, the condensed unknowns must be a single field: PETSc
-    inverts the diagonal blocks of a nest block, but not of a nest of several.
+    .. math::
+       :label: solver-condensation-stages
+
+       \begin{aligned}
+         S\, \delta x &= -r_x + A_{xy} D^{-1} r_y, \qquad
+         S := A_{xx} - A_{xy} D^{-1} A_{yx}, \\
+         \delta y &= -D^{-1} \left( r_y + A_{yx}\, \delta x \right).
+       \end{aligned}
+
+    The stages solve the Newton step exactly if :math:`A_{yy} = D`.
 
     Args:
-        system: The discrete system, of several unknowns.
-        condensed: The unknowns to eliminate, all of one block size.
+        system: The discrete system.
+        condensed: The unknowns :math:`y`.
         bcs: Dirichlet conditions, as for :class:`Solver`.
-        petsc_options: PETSc options on top of those of the elimination,
-            e.g. Newton's tolerances.
+        petsc_options: PETSc options on top of those of the stages.
         petsc_options_prefix: Options prefix of the PETSc objects. Defaults
             to a unique prefix.
-        kind: ``None`` for the monolithic layout, or ``"nest"``.
+        kind: The PETSc matrix kind: ``None`` for the monolithic layout, or
+            ``"nest"``.
 
     Raises:
-        ValueError: If a condensed field is not an unknown of the system,
-            the condensed fields differ in block size, or they are all the
-            unknowns; if ``kind`` is neither ``None`` nor ``"nest"``; or if
-            ``kind="nest"`` has several condensed fields, or a system with a
-            preconditioner form, whose field splits DOLFINx sets.
+        ValueError: If ``kind`` is neither ``None`` nor ``"nest"``; if a
+            condensed field is not an unknown of the system; if the condensed
+            fields differ in block size or are all the unknowns; or, with
+            ``kind="nest"``, if there are several condensed fields or the
+            system has a preconditioner form.
     """
 
     _coupling_errors: list[str]
@@ -752,8 +752,8 @@ class CondensingSolver(Solver):
             solution in SI units.
 
         Raises:
-            ValueError: If a parameter of the system has no value, or the
-                equations of the condensed unknowns couple their blocks.
+            ValueError: If a parameter of the system has no value, or
+                :math:`A_{yy}` has an entry outside the blocks of :math:`D`.
         """
         self._coupling_errors.clear()
         try:

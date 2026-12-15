@@ -817,12 +817,12 @@ if MPI.COMM_WORLD.rank == 0:
 #
 # The residual of the scheme {eq}`volumes-two-point-scheme` sums the models
 # of the terms of its first equation and the variation of $J$ in the
-# gradient, its second equation. We can turn the correction off, to see what
-# it does:
+# gradient, its second equation. Without a gradient, the residual is that of
+# the scheme without the correction, which shows what the correction does:
 
 
 # +
-def create_two_point_residual(u, kappa, beta, mu, f, g, centroids, correct=True):
+def create_two_point_residual(u, kappa, beta, mu, f, g, centroids, G=None):
     """Create the residual of the two-point scheme.
 
     Args:
@@ -833,7 +833,8 @@ def create_two_point_residual(u, kappa, beta, mu, f, g, centroids, correct=True)
         f: The source.
         g: The boundary value.
         centroids: The centroids of the cells.
-        correct: Correct the two-point fluxes on non-orthogonal meshes.
+        G: The gradient of the correction, a piecewise constant vector field,
+            or ``None`` for the scheme without the correction.
 
     Returns:
         The sum of the models of the cells, the facets and the gradient.
@@ -846,10 +847,8 @@ def create_two_point_residual(u, kappa, beta, mu, f, g, centroids, correct=True)
         + models.InteriorUpwinding("interior_flow", u, beta)
         + models.InflowBoundary("inflow", u, beta, g)
     )
-    if not correct:
+    if G is None:
         return model
-    shape = (u.domain.geometric_dimension,)
-    G = symbolic.Field("G", u.domain, ("DG", 0, shape))
     misfit = models.LeastSquaresMisfit(
         "gradient", G, u, centroids
     ) + models.LeastSquaresDirichletMisfit("gradient_boundary", G, u, centroids, g)
@@ -1053,7 +1052,7 @@ for case, speed in speeds.items():
         print(f"{case} flow, mesh Peclet numbers {np.round(peclet, 3)}")
     u = symbolic.Field("u", domain, ("DG", 0))
     model = create_two_point_residual(
-        u, kappa, flows[case], mu, sources[case], exacts[case], centroids, False
+        u, kappa, flows[case], mu, sources[case], exacts[case], centroids
     )
     key = ("two-point", case)
     errors[key], coarsest[key] = compute_errors(
@@ -1124,15 +1123,9 @@ if MPI.COMM_WORLD.rank == 0:
 runs = (("corrected", "slow"), ("corrected", "fast"), ("uncorrected", "slow"))
 for label, case in runs:
     u = symbolic.Field("u", domain, ("DG", 0))
+    G = symbolic.Field("G", domain, ("DG", 0, (2,))) if label == "corrected" else None
     model = create_two_point_residual(
-        u,
-        kappa,
-        flows[case],
-        mu,
-        sources[case],
-        exacts[case],
-        centroids,
-        correct=label == "corrected",
+        u, kappa, flows[case], mu, sources[case], exacts[case], centroids, G
     )
     key = (label, case)
     errors[key], coarsest[key] = compute_errors(
@@ -1313,7 +1306,7 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 #
 # Substituted into the second row, it leaves one equation for the updates
 # of the cell values, with the Schur complement $S$, as in
-# {eq}`solver-condensation`:
+# {eq}`solver-condensation-stages`:
 #
 # $$
 # \begin{aligned}
@@ -1340,15 +1333,27 @@ assert np.log2(uncorrected[:-1] / uncorrected[1:]).min() < 1 - 0.15
 #    $\mathcal{N}(K)$.
 #
 # {py:class}`CondensingSolver <sumfem.solvers.CondensingSolver>` eliminates
-# the unknowns it is given this way. It checks each Jacobian for entries
-# between their blocks, which would make the elimination inexact. We solve
-# the corrected scheme at the slow flow on the finest warped mesh, once by LU
-# on the whole system and once condensed:
+# the unknowns it is given this way.
+#
+# ```{admonition} The solver inverts the diagonal blocks alone
+# :class: note
+#
+# {py:class}`CondensingSolver <sumfem.solvers.CondensingSolver>` inverts only
+# the diagonal blocks of the condensed unknowns' part of the Jacobian, and
+# uses that inverse in place of the inverse of the whole part. For the
+# gradients, the two agree, because $M$ is block diagonal. For unknowns whose
+# equations couple their blocks, they would not, and the solver raises an
+# error.
+# ```
+#
+# We solve the corrected scheme at the slow flow on the finest warped mesh,
+# once by LU on the whole system and once condensed:
 
 # +
 u = symbolic.Field("u", domain, ("DG", 0))
+G = symbolic.Field("G", domain, ("DG", 0, (2,)))
 model = create_two_point_residual(
-    u, kappa, flows["slow"], mu, sources["slow"], exacts["slow"], centroids
+    u, kappa, flows["slow"], mu, sources["slow"], exacts["slow"], centroids, G
 )
 finest = discrete.DomainMaps({domain: warped[sizes[-1]]})
 solutions, seconds = {}, {}
@@ -1356,7 +1361,6 @@ for method in ("LU", "condensed"):
     disc = discrete.discretize([model], finest)
     disc.set({c: value for c, value in known.items() if c in disc})
     system = disc[model]
-    G = next(f for f in system.symbolic.unknowns if f.name == "G")
     if method == "condensed":
         solver = solvers.CondensingSolver(system, condensed=[G])
     else:
