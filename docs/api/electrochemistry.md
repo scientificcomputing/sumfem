@@ -78,6 +78,9 @@
 .. autoclass:: FiniteVolumeNernstPlanck
    :members:
 
+.. autoclass:: HybridNernstPlanck
+   :members:
+
 .. autoclass:: DiscontinuousNernstPlanck
    :members:
 ```
@@ -155,6 +158,10 @@
    :show-inheritance:
 
 .. autoclass:: FiniteVolumeHalfCell
+   :members:
+   :show-inheritance:
+
+.. autoclass:: HybridFiniteVolumeHalfCell
    :members:
    :show-inheritance:
 

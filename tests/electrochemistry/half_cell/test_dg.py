@@ -11,6 +11,7 @@ from sumfem.electrochemistry import (
     DiscontinuousHalfCell,
     FiberCorrelation,
     FiniteVolumeHalfCell,
+    HybridFiniteVolumeHalfCell,
     RedoxHalfCell,
 )
 from sumfem.error_handling import ComponentError
@@ -44,8 +45,12 @@ def run_charge(reference, marked, steps, current=CURRENT, **options):
     """
     domain = Domain.from_mesh("cell", marked.mesh)
     cell = reference.half_cell(domain, **options)
-    continuous = isinstance(cell, RedoxHalfCell)
-    conditions = cell.inlet_conditions("Membrane") if continuous else []
+    if isinstance(cell, RedoxHalfCell):
+        conditions = cell.inlet_conditions("Membrane")
+    elif isinstance(cell, HybridFiniteVolumeHalfCell):
+        conditions = cell.inlet_conditions()
+    else:
+        conditions = []
     disc = discretize(
         [cell.model, *conditions],
         DomainMaps({domain: marked}),
@@ -134,10 +139,54 @@ def test_the_options_of_discontinuous_concentrations(reference):
     assert {"cell_electrolyte_facets", "cell_electrolyte_inlet"} <= names
 
 
-@pytest.mark.parametrize("cls", [FiniteVolumeHalfCell, DiscontinuousHalfCell])
+def test_the_options_of_the_hybrid_cell(reference):
+    """The hybrid cell has piecewise constants with Crouzeix-Raviart facet
+    unknowns, named after them, needs simplices and an inlet with an outlet,
+    fixes the facet unknowns on the inlet, and passes the protons' flux
+    through the membrane to their facet unknowns."""
+    cls = HybridFiniteVolumeHalfCell
+    with pytest.raises(ComponentError, match="simplices"):
+        reference.half_cell(Domain("cell", "quadrilateral"), cls=cls)
+    rectangle = Domain("cell", "triangle")
+    velocity = ufl.as_vector((0.0, 1e-7))
+    with pytest.raises(ValueError, match="need an inlet"):
+        reference.half_cell(
+            rectangle,
+            cls=cls,
+            velocity=velocity,
+            mass_transfer=FiberCorrelation(),
+            outlet=("Outlet",),
+        )
+    cell = reference.half_cell(
+        rectangle,
+        cls=cls,
+        velocity=velocity,
+        mass_transfer=FiberCorrelation(),
+        outlet=("Outlet",),
+        inlet=("Inlet",),
+        proton_flux=True,
+    )
+    facets = cell.facet_concentrations
+    assert set(facets) == set(cell.concentrations)
+    assert facets["V2"].name == "c_V2_facets"
+    assert facets["V2"].ufl_element().family_name == "CR"
+    conditions = cell.inlet_conditions()
+    assert {bc.field for bc in conditions} == set(facets.values())
+    names = {c.name for c in cell.model.components}
+    terms = ("drift", "diffusion_facets", "diffusion_stabilization", "inflow")
+    assert {f"cell_V2_transport_{term}" for term in terms} <= names
+    proton_flux = next(c for c in cell.model.components if c.name == "cell_proton_flux")
+    assert facets["H"] in proton_flux.fields
+    assert reference.half_cell(rectangle, cls=cls).inlet_conditions() == []
+
+
+@pytest.mark.parametrize(
+    "cls", [FiniteVolumeHalfCell, HybridFiniteVolumeHalfCell, DiscontinuousHalfCell]
+)
 def test_the_units_of_a_discontinuous_cell_with_flow(reference, cls):
     """A cell with a flow, an inlet and an outlet has consistent units, also
-    with the time derivatives of backward Euler."""
+    with the time derivatives of backward Euler, and builds with its equations
+    scaled."""
     rectangle = Domain("cell", "triangle")
     velocity = Field(
         "u", rectangle, ("Lagrange", 1, (2,)), unit=syu.m / syu.second, scale=1e-4
@@ -153,9 +202,12 @@ def test_the_units_of_a_discontinuous_cell_with_flow(reference, cls):
     build_system(cell.model, check_units=True)
     substitutions = BDF(1).substitutions(cell.model)
     build_system(cell.model, substitutions=substitutions, check_units=True)
+    build_system(cell.model, factorize_equations=True)
 
 
-@pytest.mark.parametrize("cls", [FiniteVolumeHalfCell, DiscontinuousHalfCell])
+@pytest.mark.parametrize(
+    "cls", [FiniteVolumeHalfCell, HybridFiniteVolumeHalfCell, DiscontinuousHalfCell]
+)
 def test_a_closed_discontinuous_cell_conserves_vanadium(reference, cls):
     """Without flow or inlet, the reaction turns as much V3+ into V2+ as the
     charge passed over Faraday's constant."""
@@ -178,7 +230,9 @@ def test_a_closed_discontinuous_cell_conserves_vanadium(reference, cls):
     assert abs(total) < 1e-10 * amount["V2"]
 
 
-@pytest.mark.parametrize("cls", [FiniteVolumeHalfCell, DiscontinuousHalfCell])
+@pytest.mark.parametrize(
+    "cls", [FiniteVolumeHalfCell, HybridFiniteVolumeHalfCell, DiscontinuousHalfCell]
+)
 def test_a_uniform_state_stays_uniform_in_a_flow_with_divergence(reference, cls):
     """At rest, the reservoir's concentrations stay uniform in a flow with
     divergence, as the discrete flows of the demos have."""

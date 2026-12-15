@@ -23,6 +23,7 @@ from sumfem.electrochemistry import (
     ElectrolyteConduction,
     FiberCorrelation,
     FiniteVolumeNernstPlanck,
+    HybridNernstPlanck,
     Ion,
     NernstButlerVolmer,
     NernstPlanck,
@@ -860,6 +861,108 @@ def test_finite_volume_nernst_planck(cell, supported, box, compare):
         plain.unknowns,
         model,
         [concentration, gradient],
+        box(cell),
+        [(plain_values, model_values)],
+    )
+
+
+@pytest.mark.parametrize("supported", [False, True], ids=["dilute", "supported"])
+@pytest.mark.parametrize("cell", SIMPLICES)
+def test_hybrid_nernst_planck(cell, supported, box, compare):
+    """The transport of piecewise constant V2+ with facet unknowns matches its
+    plain UFL.
+
+    V2+ fills a porous half and a free half. The terms are:
+
+    - the upwind flux of its drift, by a diverging flow and, without a
+      supporting electrolyte, migration;
+    - the hybrid diffusion: the diffusion of the Crouzeix-Raviart facet
+      unknowns, and the variation of the weighted squares of the cells'
+      remainders at their centroids;
+    - the upwind flux through the inlet on the left side;
+    - the correction of the divergence.
+    """
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh = ufl.Mesh(element("Lagrange", cell, 1, shape=(gdim,)))
+    V = ufl.FunctionSpace(mesh, element("DG", cell, 0))
+    Lam = ufl.FunctionSpace(mesh, element("CR", cell, 1))
+    Q = ufl.FunctionSpace(mesh, element("DG", cell, 0, shape=(gdim,)))
+    P = ufl.FunctionSpace(mesh, element("Lagrange", cell, 1))
+    c, lam, t, centroids = (
+        ufl.Coefficient(V),
+        ufl.Coefficient(Lam),
+        ufl.Coefficient(V),
+        ufl.Coefficient(Q),
+    )
+    phi = ufl.Coefficient(P)
+    w, mu = ufl.TestFunctions(ufl.MixedFunctionSpace(V, Lam))
+    F, R, T, D = (ufl.Constant(mesh) for _ in range(4))
+    x, n = ufl.SpatialCoordinate(mesh), ufl.FacetNormal(mesh)
+    u = create_diverging_velocity(x)
+    De = t * D
+    beta = u if supported else u - 2 * F / (R * T) * De * ufl.grad(phi)
+    normal = ufl.dot(ufl.avg(beta), n("+"))
+    upwind = normal * ufl.avg(c) + 0.5 * abs(normal) * ufl.jump(c)
+    residual = upwind * ufl.jump(w) * ufl.dS
+    bn = ufl.dot(beta, n)
+    inflow = ufl.min_value(bn, 0.0) * INLET + ufl.max_value(bn, 0.0) * c
+    residual += inflow * w * ufl.ds(1) - c * ufl.div(u) * w * ufl.dx
+    delta = gdim / (gdim + 1) * ufl.CellVolume(mesh) / ufl.FacetArea(mesh)
+    remainder = lam + ufl.dot(ufl.grad(lam), centroids - x) - c
+    squared = De / delta * remainder**2 / 2
+    J = (squared("+") + squared("-")) * ufl.dS + squared * ufl.ds
+    residual += De * ufl.dot(ufl.grad(lam), ufl.grad(mu)) * ufl.dx
+    residual += ufl.derivative(J, c, w) + ufl.derivative(J, lam, mu)
+    names = dict(D=D, t=t, centroids=centroids)
+    if not supported:
+        names.update(F=F, R=R, T=T, phi=phi)
+    plain = UFLResidual(
+        "plain",
+        residual,
+        [c, lam],
+        names={DOMAIN: mesh, "c": c, "lam": lam, **names},
+        markers={"ds": SIDES},
+    )
+
+    domain = Domain(DOMAIN, cell)
+    concentration = Field("c", domain, ("DG", 0))
+    facets = Field("lam", domain, ("CR", 1))
+    potential = Field("phi", domain, ("Lagrange", 1))
+    electrolyte = create_v2_electrolyte(domain, concentration, supported)
+    y = ufl.SpatialCoordinate(domain)
+    model = HybridNernstPlanck(
+        "V2",
+        electrolyte["V2"],
+        electrolyte,
+        potential,
+        create_model_regions(domain),
+        facets,
+        velocity=create_diverging_velocity(y),
+        inlet=("Left",),
+        inlet_value=INLET,
+    )
+    xh = ufl.SpatialCoordinate(plain.unknowns[0].domain)
+    values = {"D": 2.4e-10}
+    if not supported:
+        values.update(
+            F=electrolyte.F.default_si,
+            R=electrolyte.R.default_si,
+            T=electrolyte.T.default_si,
+        )
+    plain_values = {
+        **constants(values),
+        "plain.t": create_correction(xh),
+        "plain.centroids": xh,
+    }
+    model_values = {}
+    if not supported:
+        plain_values["plain.phi"] = create_potential(xh)
+        model_values[potential] = create_potential(y)
+    compare(
+        plain,
+        plain.unknowns,
+        model,
+        [concentration, facets],
         box(cell),
         [(plain_values, model_values)],
     )
