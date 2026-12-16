@@ -29,7 +29,7 @@ from .terminals import Field, KnownCoefficient, Parameter
 __all__ = ["System", "build_system"]
 
 Blocks1 = ufl.Form | tuple[ufl.Form, ...]
-Blocks2 = ufl.Form | tuple[tuple[ufl.Form | None, ...], ...]
+Blocks2 = FormOrZero | tuple[tuple[ufl.Form | None, ...], ...]
 
 
 def _nonempty(form: ufl.Form | ufl.ZeroBaseForm | None) -> ufl.Form | None:
@@ -68,18 +68,19 @@ def _residual_blocks(form: ufl.Form) -> tuple[ufl.Form | None, ...]:
     return typing.cast(tuple[ufl.Form | None, ...], ufl.extract_blocks(form))
 
 
-def _matrix_blocks(form: ufl.Form) -> tuple[tuple[ufl.Form | None, ...], ...]:
+def _matrix_blocks(form: FormOrZero) -> tuple[tuple[ufl.Form | None, ...], ...]:
     """Split a bilinear form into its blocks, one per test and trial function.
 
     Args:
-        form: The bilinear form, of several test and trial functions.
+        form: The bilinear form, of several test and trial functions, or a
+            zero form.
 
     Returns:
         The rows of blocks, ``None`` for a zero block.
     """
-    return typing.cast(
-        tuple[tuple[ufl.Form | None, ...], ...], ufl.extract_blocks(form)
-    )
+    # UFL splits a zero form too
+    blocks = ufl.extract_blocks(typing.cast(ufl.Form, form))
+    return typing.cast(tuple[tuple[ufl.Form | None, ...], ...], blocks)
 
 
 RESIDUAL_DEGREE = "sumfem_residual_quadrature_degree"
@@ -437,14 +438,15 @@ class System:
         missing = [f.name for f, F_i in zip(order, F_blocks) if _nonempty(F_i) is None]
         if missing:
             raise SystemBuildError(f"The equations for {missing} are empty.")
-        # A nonempty residual has a Jacobian and a preconditioner that are forms
-        assert isinstance(F, ufl.Form) and isinstance(J, ufl.Form)
-        assert P is None or isinstance(P, ufl.Form)
+        # Nonempty equations make the residual a form
+        assert isinstance(F, ufl.Form)
         if len(order) == 1:
             placed = place_subdomain_integrals
             return placed(F), placed(J), None if P is None else placed(P)
 
-        def as_block_matrix(form: ufl.Form) -> tuple[tuple[ufl.Form | None, ...], ...]:
+        def as_block_matrix(
+            form: FormOrZero,
+        ) -> tuple[tuple[ufl.Form | None, ...], ...]:
             rows = _matrix_blocks(form)
             return tuple(tuple(_placed(block) for block in row) for row in rows)
 
