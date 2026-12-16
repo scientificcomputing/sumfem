@@ -22,14 +22,14 @@ from ..error_handling import SystemBuildError
 from .components import Jacobian, Residual
 from .coordinates import Cartesian, apply_coordinates, supports_vectors
 from .domains import Domain, place_subdomain_integrals
-from .expressions import FormOrZero, replace
+from .expressions import FormOrZero, expand_form_derivatives, replace
 from .inventory import Inventory, analyze_forms
 from .terminals import Field, KnownCoefficient, Parameter
 
 __all__ = ["System", "build_system"]
 
 Blocks1 = ufl.Form | tuple[ufl.Form, ...]
-Blocks2 = ufl.Form | tuple[tuple[ufl.Form | None, ...], ...]
+Blocks2 = FormOrZero | tuple[tuple[ufl.Form | None, ...], ...]
 
 
 def _nonempty(form: ufl.Form | ufl.ZeroBaseForm | None) -> ufl.Form | None:
@@ -54,6 +54,33 @@ def _placed(form: ufl.Form | ufl.ZeroBaseForm | None) -> ufl.Form | None:
     """
     block = _nonempty(form)
     return None if block is None else place_subdomain_integrals(block)
+
+
+def _residual_blocks(form: ufl.Form) -> tuple[ufl.Form | None, ...]:
+    """Split a residual into its blocks, one per test function.
+
+    Args:
+        form: The residual, of several test functions.
+
+    Returns:
+        The block of each test function, ``None`` for a zero block.
+    """
+    return typing.cast(tuple[ufl.Form | None, ...], ufl.extract_blocks(form))
+
+
+def _matrix_blocks(form: FormOrZero) -> tuple[tuple[ufl.Form | None, ...], ...]:
+    """Split a bilinear form into its blocks, one per test and trial function.
+
+    Args:
+        form: The bilinear form, of several test and trial functions, or a
+            zero form.
+
+    Returns:
+        The rows of blocks, ``None`` for a zero block.
+    """
+    # UFL splits a zero form too
+    blocks = ufl.extract_blocks(typing.cast(ufl.Form, form))
+    return typing.cast(tuple[tuple[ufl.Form | None, ...], ...], blocks)
 
 
 RESIDUAL_DEGREE = "sumfem_residual_quadrature_degree"
@@ -335,7 +362,7 @@ class System:
             """
             form = apply_coordinates(form)
             if scale and not isinstance(form, ufl.ZeroBaseForm):
-                form = expand_derivatives(form)
+                form = expand_form_derivatives(form)
             return replace(replace(form, scale), renumber)
 
         def linearize(form: FormOrZero) -> FormOrZero:
@@ -368,7 +395,7 @@ class System:
         residual_forms = [F_m for F_m, _, _ in self._summands]
         jacobians = [J_m for _, J_m, _ in self._summands]
         preconditioners = [P_m for _, _, P_m in self._summands]
-        F = expand_derivatives(renumbered(sum_forms(residual_forms)))
+        F = expand_form_derivatives(renumbered(sum_forms(residual_forms)))
         # Tag the residual's integrals with their estimated quadrature degrees
         # before linearizing, so the Jacobian is integrated with the same ones
         if len(order) == 1:
@@ -376,7 +403,7 @@ class System:
         elif not isinstance(F, ufl.ZeroBaseForm):
             F = sum_forms(
                 with_residual_degrees(F_i)
-                for F_i in ufl.extract_blocks(F)
+                for F_i in _residual_blocks(F)
                 if F_i is not None
             )
 
@@ -388,33 +415,47 @@ class System:
             for F_m, J_m in zip(residual_forms, jacobians, strict=True)
         ]
         if all(J_m is None for J_m in jacobians):
-            J = expand_derivatives(linearize(F))
+            J = expand_form_derivatives(linearize(F))
         else:
-            J = expand_derivatives(sum_forms(jacobian_terms))
+            J = expand_form_derivatives(sum_forms(jacobian_terms))
 
         P = None
         if any(P_m is not None for P_m in preconditioners):
-            P = expand_derivatives(
+            P = expand_form_derivatives(
                 sum_forms(
                     renumbered(P_m.linearized(order)) if P_m is not None else J_m
                     for P_m, J_m in zip(preconditioners, jacobian_terms, strict=True)
                 )
             )
 
-        F_blocks = (F,) if len(order) == 1 else ufl.extract_blocks(F)
+        F_blocks: tuple[FormOrZero | None, ...]
+        if len(order) == 1:
+            F_blocks = (F,)
+        elif isinstance(F, ufl.ZeroBaseForm):
+            F_blocks = (None,) * len(order)
+        else:
+            F_blocks = _residual_blocks(F)
         missing = [f.name for f, F_i in zip(order, F_blocks) if _nonempty(F_i) is None]
         if missing:
             raise SystemBuildError(f"The equations for {missing} are empty.")
+        # Nonempty equations make the residual a form
+        assert isinstance(F, ufl.Form)
         if len(order) == 1:
             placed = place_subdomain_integrals
             return placed(F), placed(J), None if P is None else placed(P)
 
-        def as_block_matrix(form: ufl.Form) -> tuple[tuple[ufl.Form | None, ...], ...]:
-            rows = ufl.extract_blocks(form)
+        def as_block_matrix(
+            form: FormOrZero,
+        ) -> tuple[tuple[ufl.Form | None, ...], ...]:
+            rows = _matrix_blocks(form)
             return tuple(tuple(_placed(block) for block in row) for row in rows)
 
         return (
-            tuple(place_subdomain_integrals(F_i) for F_i in F_blocks),
+            tuple(
+                place_subdomain_integrals(F_i)
+                for F_i in F_blocks
+                if isinstance(F_i, ufl.Form)
+            ),
             as_block_matrix(J),
             None if P is None else as_block_matrix(P),
         )
@@ -452,7 +493,7 @@ class System:
         trial = ufl.Argument(target.ufl_function_space(), 1)
 
         def diff(form: ufl.Form) -> ufl.Form | None:
-            return _placed(expand_derivatives(ufl.derivative(form, target, trial)))
+            return _placed(expand_form_derivatives(ufl.derivative(form, target, trial)))
 
         if self.blocked:
             assert isinstance(self.residual, tuple)

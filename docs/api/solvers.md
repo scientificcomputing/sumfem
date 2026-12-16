@@ -9,6 +9,8 @@
 ```{eval-rst}
 .. autoclass:: Solver
    :members:
+
+.. autoclass:: CondensingSolver
 ```
 
 ## Time stepping
