@@ -105,7 +105,7 @@ def transient(disc, scheme, system, cell, dt, current):
 def test_1d_residual_matches_rfbnics(reference):
     marked = reference.interval()
     domain = Domain.from_mesh("cell", marked.mesh)
-    cell = reference.half_cell(domain)
+    cell = reference.half_cell(domain, gauge=False)
     scheme, system = backward_euler(cell)
     disc = discretize(
         [system],
@@ -133,6 +133,7 @@ def test_2d_residual_matches_rfbnics(reference):
         proton_flux=True,
         density=density,
         viscosity=viscosity,
+        gauge=False,
     )
     scheme, system = backward_euler(cell)
     disc = discretize(
@@ -198,6 +199,7 @@ def test_3d_residual_matches_rfbnics(reference):
         proton_flux=True,
         density=density,
         viscosity=viscosity,
+        gauge=False,
     )
     scheme, system = backward_euler(cell)
     disc = discretize(
