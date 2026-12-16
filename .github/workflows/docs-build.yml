@@ -76,6 +76,13 @@ jobs:
         id: install
         run: python3 -m pip install -e .[test,docs] --no-build-isolation
 
+      - name: Compile the forms without sum factorization
+        # The sum-factorized kernels of quadrilaterals and hexahedra take gcc
+        # far longer to compile, and the tests do not need them
+        run: |
+          mkdir -p ~/.config/ffcx
+          echo '{"sum_factorization": "never"}' > ~/.config/ffcx/ffcx_options.json
+
       - name: Run the tests
         id: tests
         if: ${{ inputs.tests }}
