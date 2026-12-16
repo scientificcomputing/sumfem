@@ -82,7 +82,7 @@ jobs:
         # mpi4py aborts every rank when one raises, rather than leaving the
         # others waiting
         run: |
-          python3 -m pytest tests
+          python3 -m pytest -n auto tests
           mpirun -n 2 python3 -m mpi4py -m pytest tests
 
       - name: Build the documentation
