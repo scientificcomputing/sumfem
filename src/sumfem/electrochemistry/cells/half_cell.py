@@ -1288,26 +1288,21 @@ class FiniteVolumeHalfCell(HalfCell):
         return ("DG", 0)
 
     @functools.cached_property
-    def gradients(self) -> typing.Mapping[str, tuple[Field, ...]]:
+    def gradients(self) -> typing.Mapping[str, Field]:
         """The least-squares gradient of each concentration, by ion name.
 
-        Each gradient is a tuple of piecewise constant fields, one per
-        component, as the check of units takes scalar quantities only. A
-        component is named ``"grad_<concentration>_<axis>"``, e.g.
-        ``"grad_c_V2_x"``.
+        Each gradient is a piecewise constant vector field named
+        ``"grad_<concentration>"``, e.g. ``"grad_c_V2"``.
         """
         domain = self._domain
         return types.MappingProxyType(
             {
-                ion: tuple(
-                    Field(
-                        f"grad_{c.name}_{axis}",
-                        domain,
-                        ("DG", 0),
-                        unit=CONCENTRATION / syu.m,
-                        scale=1e3 / domain.length_scale,
-                    )
-                    for axis in "xyz"[: domain.gdim]
+                ion: Field(
+                    f"grad_{c.name}",
+                    domain,
+                    ("DG", 0, (domain.gdim,)),
+                    unit=CONCENTRATION / syu.m,
+                    scale=1e3 / domain.length_scale,
                 )
                 for ion, c in self._concentrations.items()
             }
@@ -1354,7 +1349,7 @@ class FiniteVolumeHalfCell(HalfCell):
         Returns:
             The gradient of each concentration, by ion name.
         """
-        return {ion: ufl.as_vector(G) for ion, G in self.gradients.items()}
+        return dict(self.gradients)
 
 
 class HybridFiniteVolumeHalfCell(HalfCell):
