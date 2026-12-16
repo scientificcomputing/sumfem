@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import numpy.typing as npt
 import ufl
-from ufl.algorithms import expand_derivatives
 
 from sumfem.symbolic import Field, Residual, ResidualSum, as_expr
+from sumfem.symbolic.expressions import expand_form_derivatives
 
 from .boundary import BoundaryFlux
 from .diffusion import Source
@@ -838,5 +838,5 @@ class DivergenceCorrection(ResidualSum):
         facets = NormalVelocityJump(f"{name}_facets", field, beta)
         # Without divergence in the cells, e.g. of a piecewise constant
         # velocity, the cells have no term
-        vanishes = expand_derivatives(cells.residual()).empty()
+        vanishes = expand_form_derivatives(cells.residual()).empty()
         super().__init__([facets] if vanishes else [cells, facets], name=name)
