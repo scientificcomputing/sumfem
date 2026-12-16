@@ -454,6 +454,9 @@ class Solver:
     _nonlinear_problem: dolfinx.fem.petsc.NonlinearProblem
     """The DOLFINx problem holding the PETSc objects."""
 
+    _petsc_options: dict[str, typing.Any]
+    """The PETSc options of the SNES solver, with the defaults."""
+
     _unknown_scales: PETSc.Vec | None
     """The SI scale of its unknown on each degree of freedom, for factorized
     equations, by which Newton's iterate is divided."""
@@ -513,6 +516,7 @@ class Solver:
             and "pc_factor_mat_solver_type" not in options
         ):
             options = {**direct_solver_options(system.discretization.comm), **options}
+        self._petsc_options = options
         # NonlinearProblem accepts compiled forms, which its type hints do
         # not cover.
         forms: typing.Any = (system.residual, system.jacobian, system.preconditioner)
@@ -555,6 +559,11 @@ class Solver:
     def system(self) -> discrete_system.System:
         """The discrete system being solved."""
         return self._system
+
+    @property
+    def petsc_options(self) -> dict[str, typing.Any]:
+        """The PETSc options of the SNES solver: the defaults and those given."""
+        return dict(self._petsc_options)
 
     @property
     def nonlinear_problem(self) -> dolfinx.fem.petsc.NonlinearProblem:

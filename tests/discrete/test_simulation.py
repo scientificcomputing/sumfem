@@ -5,12 +5,15 @@ import pathlib
 
 from mpi4py import MPI
 
+import dolfinx.mesh
 import numpy as np
 import pytest
 import sympy.physics.units as syu
+import ufl
 
-from sumfem.discrete import DomainMaps, discretize
-from sumfem.solvers import BDF, Output, Simulation
+from sumfem import models
+from sumfem.discrete import DomainMaps, MeshData, discretize
+from sumfem.solvers import BDF, CondensingSolver, Output, Simulation, Solver
 from sumfem.symbolic import (
     Clock,
     DirichletBC,
@@ -150,3 +153,90 @@ def test_simulation_checks_units_on_request(toy, square, sides):
             clock=clock,
             check_units=True,
         )
+
+
+def create_transient_corrected_scheme():
+    """Create a transient corrected two-point scheme on a warped square.
+
+    The least-squares gradient ``G`` of the cell values ``u`` corrects the
+    two-point fluxes on the facets that are not orthogonal to the segments
+    between the centroids. The coefficients have units, so that the
+    equations can be factorized.
+
+    Returns:
+        The model, its two unknowns, and the domain maps.
+    """
+    mesh = dolfinx.mesh.create_unit_square(
+        MPI.COMM_WORLD, 6, 6, diagonal=dolfinx.mesh.DiagonalType.crossed
+    )
+    points = mesh.geometry.x
+    points[:, 0] += (
+        0.05 * np.sin(2 * np.pi * points[:, 0]) ** 2 * np.sin(np.pi * points[:, 1])
+    )
+    marked = MeshData.from_locators(
+        mesh, {1: {"Boundary": lambda x: np.full(x.shape[1], True)}}, boundary=True
+    )
+    square = Domain.from_mesh("square", mesh)
+    x = ufl.SpatialCoordinate(square)
+    u = Field("u", square, ("DG", 0), unit=syu.K)
+    G = Field("G", square, ("DG", 0, (2,)), unit=syu.K / syu.m)
+    length = Parameter("length", square, default=1.0, unit=syu.m)
+    kappa = Parameter("kappa", square, default=0.1, unit=syu.m**2 / syu.s)
+    rate = Parameter("rate", square, default=1.0, unit=syu.K / syu.s)
+    g = Parameter("g", square, default=0.5, unit=syu.K)
+    centroids = square.centroids
+    misfit = models.LeastSquaresMisfit(
+        "fit", G, u, centroids
+    ) + models.LeastSquaresDirichletMisfit("fit_boundary", G, u, centroids, g)
+    model = (
+        models.Accumulation("accumulation", u)
+        + models.Source("source", u, rate * ufl.sin(3 * x[0] / length))
+        + models.TwoPointFlux("two_point", u, kappa)
+        + models.TwoPointDirichlet("two_point_boundary", u, kappa, g)
+        + models.NonOrthogonalCorrection("correction", u, G, kappa, centroids)
+        + models.NonOrthogonalDirichletCorrection(
+            "correction_boundary", u, G, kappa, centroids
+        )
+        + misfit.to_residual([G])
+    )
+    return model, u, G, DomainMaps({square: marked})
+
+
+@pytest.mark.parametrize("factorize_equations", [False, True])
+def test_condensing_the_gradients_takes_the_same_steps(factorize_equations, tmp_path):
+    """Condensing the least-squares gradients eliminates them exactly, so the
+    steps of the simulation are those of LU on the whole system, and the
+    metadata records the condensation."""
+    model, u, G, maps = create_transient_corrected_scheme()
+    directory = shared_directory(tmp_path)
+    solutions, solvers = [], []
+    for condensed in ((), (G,)):
+        disc = discretize([], maps)
+        clock = Clock(u.domain, dt=0.1)
+        simulation = Simulation(
+            disc,
+            model,
+            clock=clock,
+            scheme=BDF(2),
+            factorize_equations=factorize_equations,
+            condensed=condensed,
+            output=Output(directory / f"condensed_{len(condensed)}", fields=("u",)),
+        )
+        with simulation:
+            simulation.run(num_steps=3)
+        solvers.append(simulation.solver)
+        solutions.append([disc.function(f).x.array.copy() for f in (u, G)])
+    assert type(solvers[0]) is Solver
+    assert type(solvers[1]) is CondensingSolver
+    for got, expected in zip(solutions[1], solutions[0], strict=True):
+        assert np.allclose(
+            got, expected, rtol=1e-10, atol=1e-12 * np.abs(expected).max()
+        )
+
+    MPI.COMM_WORLD.barrier()
+    metadata = json.loads((directory / "condensed_1" / "metadata.json").read_text())
+    assert metadata["model"]["condensed"] == ["G"]
+    assert metadata["petsc_options"]["pc_type"] == "fieldsplit"
+    plain = json.loads((directory / "condensed_0" / "metadata.json").read_text())
+    assert plain["model"]["condensed"] == []
+    assert plain["petsc_options"]["pc_type"] == "lu"
