@@ -9,13 +9,21 @@ from functools import singledispatchmethod
 import numpy as np
 import numpy.typing as npt
 import ufl
+from ufl.algorithms import expand_derivatives
 from ufl.algorithms.map_integrands import map_integrands
 from ufl.classes import Expr, Terminal
 from ufl.corealg.dag_traverser import DAGTraverser
 
 from ..error_handling import ComponentError
 
-__all__ = ["FormOrZero", "as_expr", "check_rank", "evaluate_constant", "replace"]
+__all__ = [
+    "FormOrZero",
+    "as_expr",
+    "check_rank",
+    "evaluate_constant",
+    "expand_form_derivatives",
+    "replace",
+]
 
 FormOrZero: typing.TypeAlias = ufl.Form | ufl.ZeroBaseForm
 """A form, or ``ufl.ZeroBaseForm`` where it is zero, which keeps its arguments."""
@@ -66,6 +74,27 @@ def as_expr(value: ufl.core.expr.Expr | npt.ArrayLike) -> ufl.core.expr.Expr:
             return ufl.as_ufl(array.item())
         return ufl.as_tensor(array.tolist())
     raise TypeError(f"Cannot use {value!r} of type {type(value).__name__} as an input.")
+
+
+@typing.overload
+def expand_form_derivatives(form: ufl.Form) -> ufl.Form: ...
+
+
+@typing.overload
+def expand_form_derivatives(form: FormOrZero) -> FormOrZero: ...
+
+
+def expand_form_derivatives(form: FormOrZero) -> FormOrZero:
+    """Expand the derivatives of a form.
+
+    Args:
+        form: The form.
+
+    Returns:
+        The form with its derivatives expanded.
+    """
+    # Expanding the derivatives of a form gives a form
+    return typing.cast(FormOrZero, expand_derivatives(form))
 
 
 @typing.overload

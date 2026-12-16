@@ -76,13 +76,20 @@ jobs:
         id: install
         run: python3 -m pip install -e .[test,docs] --no-build-isolation
 
+      - name: Compile the forms without sum factorization
+        # The sum-factorized kernels of quadrilaterals and hexahedra take gcc
+        # far longer to compile, and the tests do not need them
+        run: |
+          mkdir -p ~/.config/ffcx
+          echo '{"sum_factorization": "never"}' > ~/.config/ffcx/ffcx_options.json
+
       - name: Run the tests
         id: tests
         if: ${{ inputs.tests }}
         # mpi4py aborts every rank when one raises, rather than leaving the
         # others waiting
         run: |
-          python3 -m pytest tests
+          python3 -m pytest -n auto tests
           mpirun -n 2 python3 -m mpi4py -m pytest tests
 
       - name: Build the documentation

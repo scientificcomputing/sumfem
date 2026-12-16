@@ -15,6 +15,7 @@ from ufl.finiteelement import AbstractFiniteElement
 
 from ..error_handling import ComponentError, check_name, qualified_name
 from .coordinates import Cartesian, CoordinateSystem
+from .expressions import FormOrZero
 
 if typing.TYPE_CHECKING:
     from .terminals import Indicator
@@ -842,7 +843,15 @@ class Subdomain(Domain):
         return self._parent.marker_ids(parent_names, "facet")
 
 
-def place_subdomain_integrals(form: ufl.Form) -> ufl.Form:
+@typing.overload
+def place_subdomain_integrals(form: ufl.Form) -> ufl.Form: ...
+
+
+@typing.overload
+def place_subdomain_integrals(form: FormOrZero) -> FormOrZero: ...
+
+
+def place_subdomain_integrals(form: FormOrZero) -> FormOrZero:
     """Place the integrals of subdomains on a mesh DOLFINx can assemble.
 
     A form is assembled over one mesh. Integrals of a :class:`Subdomain`
@@ -851,6 +860,12 @@ def place_subdomain_integrals(form: ufl.Form) -> ufl.Form:
     the parent, the cell integrals move to the parent, see
     :meth:`Subdomain.on_parent`, which gives the same values.
 
+    Args:
+        form: The form, or a zero form, which has no integrals to place.
+
+    Returns:
+        The form with its integrals placed.
+
     Raises:
         ComponentError: If such a form also has other integrals of a
             subdomain, e.g. over the facets of a subdomain of facets.
@@ -858,6 +873,8 @@ def place_subdomain_integrals(form: ufl.Form) -> ufl.Form:
             functions of a submesh of facets on the parent's ridges, so the
             two kinds cannot share a form.
     """
+    if isinstance(form, ufl.ZeroBaseForm):
+        return form
     integrals = form.integrals()
     if not any(isinstance(i.ufl_domain(), Subdomain) for i in integrals):
         return form

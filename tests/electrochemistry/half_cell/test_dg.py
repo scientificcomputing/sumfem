@@ -129,7 +129,8 @@ def test_the_options_of_discontinuous_concentrations(reference):
     cell = reference.half_cell(line, cls=FiniteVolumeHalfCell, inlet=("Membrane",))
     assert cell.concentrations["V2"].ufl_element().embedded_superdegree == 0
     assert set(cell.gradients) == set(cell.concentrations)
-    assert cell.gradients["V2"][0].name == "grad_c_V2_x"
+    assert cell.gradients["V2"].name == "grad_c_V2"
+    assert cell.gradients["V2"].ufl_shape == (1,)
     names = {c.name for c in cell.model.components}
     terms = ("drift", "diffusion", "correction", "gradient", "inlet", "inflow")
     assert {f"cell_V2_transport_{term}" for term in terms} <= names
