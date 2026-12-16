@@ -258,3 +258,7 @@ _build/
 # Editors and OS
 .vscode/
 .DS_Store
+
+# Drafts of upstream issues and of PR texts, kept out of the repository
+upstream/
+pr_texts/
