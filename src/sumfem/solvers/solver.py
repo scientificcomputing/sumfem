@@ -247,7 +247,7 @@ def _set_nest_splits(
     system: discrete_system.System,
     field_splits: Mapping[str, Sequence[symbolic.Field]],
 ) -> dict[str, PETSc.IS]:
-    """Give a field-split preconditioner the rows of groups of nest blocks.
+    """Replace a field-split preconditioner's splits by groups of nest blocks.
 
     Args:
         problem: The DOLFINx problem, of the nest kind.
@@ -274,7 +274,11 @@ def _set_nest_splits(
         if len(split_block_sizes) == 1:
             index_set.setBlockSize(split_block_sizes.pop())
         splits.append((split, index_set))
-    problem.solver.getKSP().getPC().setFieldSplitIS(*splits)
+    # The Schur complement needs exactly these splits, so drop those attached
+    # to the nest blocks beforehand
+    pc = problem.solver.getKSP().getPC()
+    pc.reset()
+    pc.setFieldSplitIS(*splits)
     return dict(splits)
 
 
