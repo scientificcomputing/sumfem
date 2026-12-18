@@ -885,8 +885,11 @@ class HalfCell(abc.ABC):
         ):
             c = self._concentrations[ion]
             functionals[f"amount_{role}"] = sum(
-                region.storage * c * domain.dx(*region.markers)
-                for _, region in self._regions
+                (
+                    region.storage * c * domain.dx(*region.markers)
+                    for _, region in self._regions
+                ),
+                start=ufl.Form([]),
             )
         return types.MappingProxyType(functionals)
 
