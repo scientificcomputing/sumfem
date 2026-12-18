@@ -150,3 +150,30 @@ def test_simulation_checks_units_on_request(toy, square, sides):
             clock=clock,
             check_units=True,
         )
+
+
+def test_run_until_stops_when_the_criterion_holds(toy, square, sides):
+    """A run stops at the first step where the criterion holds, or raises."""
+    domain = Domain("cell", "triangle")
+    c = Field("c", domain, ("Lagrange", 1))
+    model = toy.Accumulation("dc", c) + toy.Diffusion("d", c)
+    disc = discretize([], DomainMaps({"cell": square()}))
+    clock = Clock(domain)
+    bcs = [DirichletBC(c, sides, 1.0)]
+    calls = []
+
+    def third_step(t: float, step: int) -> bool:
+        calls.append((t, step))
+        return step == 3
+
+    with Simulation(disc, model, bcs, clock=clock, scheme=BDF(1)) as simulation:
+        steps = [0.1, 0.2, 0.4, 0.8]
+        assert simulation.run_until(third_step, steps) == 3
+        np.testing.assert_allclose(calls, [(0.1, 1), (0.3, 2), (0.7, 3)])
+        assert float(disc.value(clock.t)) == pytest.approx(0.7)
+        assert float(disc.value(clock.dt)) == pytest.approx(0.4)
+        # The steps run out before the criterion holds again
+        with pytest.raises(RuntimeError, match="does not hold after the 2 steps"):
+            simulation.run_until(lambda t, step: False, [0.5, 0.5])
+        assert float(disc.value(clock.t)) == pytest.approx(1.7)
+        assert simulation.steps_taken == 5
