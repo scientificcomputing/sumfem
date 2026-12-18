@@ -21,6 +21,7 @@
 # - Step in time with a {py:class}`Simulation <sumfem.solvers.Simulation>`,
 #   with a backward differentiation formula or a theta scheme: backward
 #   Euler, Crank-Nicolson or forward Euler
+# - Run until a criterion holds, e.g. to a steady state
 # - Write output and metadata, and adapt the time step
 #
 # ## The problem
@@ -212,6 +213,73 @@ rates = np.log2(errors[:-1] / errors[1:])
 print(f"BDF2 in two parts: steps {[n for _, n in results]}, rates {rates.round(2)}")
 assert np.all(rates > 2 - 0.15)
 # -
+
+# ## Runs to a steady state
+#
+# Some simulations run until the solution stops changing. With a source that
+# does not depend on time, the solution of {eq}`heat-equation` approaches the
+# steady state $u_\infty$ that solves
+#
+# $$
+# \begin{aligned}
+#   -\Delta u_\infty &= f \quad \text{in } \Omega, \\
+#   u_\infty &= 1 + x^2 + 2 y^2 \quad \text{on } \partial\Omega.
+# \end{aligned}
+# $$ (heat-steady)
+#
+# The source $f = -\Delta (1 + x^2 + 2 y^2)$ makes the boundary value the
+# steady state, which the quadratic elements represent exactly. The model
+# of {eq}`heat-steady` with this source, and a simulation that starts from
+# zero:
+
+# +
+steady_model = (
+    Accumulation("dudt", u)
+    + Diffusion("diffusion", u, 1.0)
+    + Source("f", u, -ufl.div(ufl.grad(spatial)))
+)
+steady_bcs = [symbolic.DirichletBC(u, "Boundary", spatial)]
+disc = discrete.discretize([steady_model, clock], discrete.DomainMaps({domain: marked}))
+simulation = solvers.Simulation(
+    disc, steady_model, steady_bcs, clock=clock, scheme=solvers.BDF(1)
+)
+# -
+
+# We stop the run when the largest change of the solution over a step falls
+# below a tolerance $\varepsilon$,
+#
+# $$
+# \max_i \left| u_i^{n+1} - u_i^n \right| < \varepsilon,
+# $$ (steady-criterion)
+#
+# where $u_i^n$ is the $i$-th degree of freedom after step $n$. The
+# criterion is a function of the time and the step number that keeps the
+# previous solution:
+
+# +
+previous = disc[u].x.array.copy()
+
+
+def steady(t: float, step: int) -> bool:
+    change = np.max(np.abs(disc[u].x.array - previous), initial=0.0)
+    previous[:] = disc[u].x.array
+    return mesh.comm.allreduce(change, op=MPI.MAX) < 1e-10
+
+
+# -
+
+# {py:meth}`run_until <sumfem.solvers.Simulation.run_until>` takes steps of
+# given sizes until the criterion holds, and returns the number of steps.
+# Backward Euler is stable for any step, so the steps grow geometrically:
+# small steps follow the fast changes at the start, and large steps cross
+# the slow approach to the steady state. The number of steps given bounds
+# the run, which raises an error if the criterion does not hold by then:
+
+steps = simulation.run_until(steady, (0.01 * 2**k for k in range(40)))
+e = error(disc[u], lambda x: 1 + x[0] ** 2 + 2 * x[1] ** 2)
+t_steady = float(disc.value(clock.t))
+print(f"Steady after {steps} steps, at t = {t_steady:.4g}; error {e:.1e}")
+assert e < 1e-8
 
 # ## Output and metadata
 #
