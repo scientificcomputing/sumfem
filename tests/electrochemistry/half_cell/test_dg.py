@@ -79,7 +79,7 @@ def run_charge(reference, marked, steps, current=CURRENT, **options):
 def test_a_galvanostatic_cell_holds_the_membrane_potential_on_average(reference):
     """The gauge keeps the mean electrolyte potential on the membrane at zero
     while the cell charges, so that the voltage is the mean solid potential on
-    the current collector."""
+    the current collector. The cell's own means agree."""
     marked = reference.rectangle(cell_type=TRIANGLE)
     cell, disc, history = run_charge(reference, marked, 2, cls=FiniteVolumeHalfCell)
     domain = cell.phi_l.domain
@@ -91,6 +91,12 @@ def test_a_galvanostatic_cell_holds_the_membrane_potential_on_average(reference)
     assert abs(mean(cell.phi_l, "Membrane")) < 1e-12
     assert history[-1, 0] == pytest.approx(
         mean(cell.phi_s, "CurrentCollector"), abs=1e-12
+    )
+    assert cell.membrane_potential(disc) == pytest.approx(
+        mean(cell.phi_l, "Membrane"), abs=1e-14
+    )
+    assert cell.collector_potential(disc) == pytest.approx(
+        mean(cell.phi_s, "CurrentCollector"), rel=1e-14
     )
 
 
