@@ -19,6 +19,7 @@ from sumfem.electrochemistry import (
     IonTransport,
     NernstPlanck,
     PorousElectrode,
+    PorousMedium,
     Region,
     SupportedElectrolyte,
     TransientNernstPlanck,
@@ -31,6 +32,7 @@ from sumfem.symbolic import (
     KnownCoefficient,
     Parameter,
     build_system,
+    value_at_defaults,
 )
 
 CONCENTRATION = syu.mol / syu.m**3
@@ -323,6 +325,31 @@ def test_a_vanadium_electrode_has_consistent_units(domain):
     )
     system = build_system(model, check_units=True)
     assert {f.name for f in system.unknowns} >= {"phi_s", "phi_l", "c2", "c3", "h"}
+
+
+def test_the_resistance_to_flow_is_given_or_follows_from_the_fibers(domain):
+    """A porous medium uses its permeability and Forchheimer coefficient as
+    given; a fibrous electrode derives them from Kozeny and Carman's and
+    Ergun's relations."""
+    permeability = Parameter("k", domain, default=1e-10, unit=syu.m**2)
+    medium = PorousMedium("medium", domain, permeability=permeability, forchheimer=2e4)
+    assert medium.permeability() is permeability
+    assert float(value_at_defaults(medium.forchheimer())) == pytest.approx(2e4)
+    porosity, diameter, constant, length = 0.9, 1e-5, 5.55, 1e-4
+    electrode = PorousElectrode(
+        "electrode",
+        domain,
+        porosity=porosity,
+        fiber_diameter=diameter * syu.m,
+        kozeny_carman_constant=constant,
+        pore_length=length * syu.m,
+    )
+    kozeny_carman = diameter**2 * porosity**3 / (constant * (1 - porosity) ** 2)
+    ergun = 1.75 * (1 - porosity) / (length * porosity**3)
+    assert float(value_at_defaults(electrode.permeability())) == pytest.approx(
+        kozeny_carman
+    )
+    assert float(value_at_defaults(electrode.forchheimer())) == pytest.approx(ergun)
 
 
 def test_the_balanced_ion_needs_a_charge():

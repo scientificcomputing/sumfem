@@ -4,7 +4,8 @@ The package has two layers, the models importing only from the materials:
 
 - :mod:`~sumfem.electrochemistry.materials`, what cells are made of:
   :class:`Electrolyte` and :class:`SupportedElectrolyte` of :class:`Ion`,
-  :class:`RedoxCouple`, :class:`PorousElectrode` and :class:`Region`.
+  :class:`RedoxCouple`, :class:`PorousMedium` with the fibrous
+  :class:`PorousElectrode`, and :class:`Region`.
 - :mod:`~sumfem.electrochemistry.models`, the equations: charge and
   transport, :class:`ElectrolyteConduction`, :class:`NernstPlanck` and
   :class:`TransientNernstPlanck`, with the transport of discontinuous
@@ -25,6 +26,7 @@ from .materials import (
     Electrolyte,
     Ion,
     PorousElectrode,
+    PorousMedium,
     RedoxCouple,
     Region,
     SupportedElectrolyte,
@@ -60,6 +62,7 @@ __all__ = [
     "check_transported",
     "complete_by_electroneutrality",
     "PorousElectrode",
+    "PorousMedium",
     "Region",
     "SupportedElectrolyte",
     "ElectrolyteConduction",

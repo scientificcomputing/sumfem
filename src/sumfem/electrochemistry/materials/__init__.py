@@ -13,14 +13,15 @@ that the models share, and hold no equations of their own.
   one.
 - Redox couples: :class:`~sumfem.electrochemistry.RedoxCouple`, the reaction of a
   half-cell.
-- Porous electrodes: :class:`~sumfem.electrochemistry.PorousElectrode`, and the
+- Porous electrodes: :class:`~sumfem.electrochemistry.PorousMedium`, with the
+  fibrous :class:`~sumfem.electrochemistry.PorousElectrode`, and the
   :class:`~sumfem.electrochemistry.Region` of a cell filled with electrolyte.
 
-The materials import nothing from the models or the cells.
+The materials import nothing from the models.
 """
 
 from .couple import RedoxCouple
-from .electrode import PorousElectrode, Region
+from .electrode import PorousElectrode, PorousMedium, Region
 from .electrolyte import (
     Electrolyte,
     Ion,
@@ -34,6 +35,7 @@ __all__ = [
     "Electrolyte",
     "Ion",
     "PorousElectrode",
+    "PorousMedium",
     "RedoxCouple",
     "Region",
     "SupportedElectrolyte",

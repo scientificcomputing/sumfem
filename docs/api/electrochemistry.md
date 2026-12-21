@@ -41,8 +41,12 @@
 ### Porous electrodes
 
 ```{eval-rst}
+.. autoclass:: PorousMedium
+   :members:
+
 .. autoclass:: PorousElectrode
    :members:
+   :show-inheritance:
 
 .. autoclass:: Region
    :members:
