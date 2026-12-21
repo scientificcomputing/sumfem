@@ -94,6 +94,50 @@ def test_a_galvanostatic_cell_holds_the_membrane_potential_on_average(reference)
     )
 
 
+def fit_markers(cell, ion: str) -> set[int]:
+    """Return the ids of the facet markers of the boundary integrals of an ion's fit.
+
+    Args:
+        cell: A finite volume half-cell named "cell".
+        ion: The name of the ion.
+
+    Returns:
+        The ids of the facet markers.
+    """
+    components = {c.name: c for c in cell.model.components}
+    fit = components[f"cell_{ion}_transport_gradient"]
+    ids: set[int] = set()
+    for integral in fit.form.integrals():
+        if integral.integral_type() == "exterior_facet":
+            ids.update(np.atleast_1d(integral.subdomain_id()).tolist())
+    return ids
+
+
+def test_the_membrane_is_a_wall_of_the_fit_of_ions_that_do_not_cross_it(reference):
+    """Ions neither cross the membrane nor, in a supported electrolyte,
+    migrate, so they have no flux of diffusion there, and the fit of their
+    gradients takes the membrane as a wall. Protons that cross the membrane,
+    and the ions of a dilute electrolyte, which migrate, have no condition
+    there."""
+    domain = Domain("cell", "tetrahedron")
+    membrane = set(domain.marker_ids(["Membrane"], "facet"))
+    walls = set(domain.marker_ids(["Walls"], "facet"))
+    supported = reference.half_cell(
+        domain,
+        cls=FiniteVolumeHalfCell,
+        walls=("Walls",),
+        ions=reference.IONS[:4],
+        conductivity=500.0 * syu.siemens / syu.m,
+        proton_flux=True,
+    )
+    dilute = reference.half_cell(domain, cls=FiniteVolumeHalfCell, walls=("Walls",))
+    assert membrane | walls <= fit_markers(supported, "V2")
+    assert walls <= fit_markers(supported, "H")
+    assert not membrane & fit_markers(supported, "H")
+    assert walls <= fit_markers(dilute, "V2")
+    assert not membrane & fit_markers(dilute, "V2")
+
+
 def test_the_options_of_discontinuous_concentrations(reference):
     """The cells check their options and name their models.
 

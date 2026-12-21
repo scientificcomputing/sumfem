@@ -913,5 +913,5 @@ def complete_by_electroneutrality(
     for ion in ions:
         if ion.concentration is None:
             charge = sum(k.charge * complete[k.name] for k in transported)
-            complete[ion.name] = -charge / ion.charge
+            complete[ion.name] = as_expr(-charge / ion.charge)
     return complete

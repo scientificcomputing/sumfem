@@ -885,8 +885,11 @@ class HalfCell(abc.ABC):
         ):
             c = self._concentrations[ion]
             functionals[f"amount_{role}"] = sum(
-                region.storage * c * domain.dx(*region.markers)
-                for _, region in self._regions
+                (
+                    region.storage * c * domain.dx(*region.markers)
+                    for _, region in self._regions
+                ),
+                start=ufl.Form([]),
             )
         return types.MappingProxyType(functionals)
 
@@ -1296,8 +1299,16 @@ class FiniteVolumeHalfCell(HalfCell):
     On a wall, no ion has a flux of diffusion, so the fit gives the gradients no
     normal component there. The walls are the current collector, an outlet,
     and the facets marked ``walls``. The fit has no condition on other
-    boundary facets, so mark every closed wall. The membrane is not a wall,
-    as it carries current.
+    boundary facets, so mark every closed wall.
+
+    The membrane carries current but no flux of the ions, apart from the
+    protons of a proton flux. In a
+    :class:`~sumfem.electrochemistry.SupportedElectrolyte`, the ions do not
+    migrate, :eq:`supported-flux`, so an ion without a flux through the
+    membrane has no flux of diffusion there either, and the membrane is a
+    wall of its fit. In other electrolytes, the ions migrate, and their
+    diffusion balances the migration at the membrane, so the fit has no
+    condition there.
 
     Args:
         domain: The domain of the cell, of simplices.
@@ -1325,6 +1336,9 @@ class FiniteVolumeHalfCell(HalfCell):
     _outlet: tuple[str, ...]
     """Facet markers of the outlet."""
 
+    _proton_flux: bool
+    """Whether the membrane passes the current as a flux of protons."""
+
     def __init__(
         self,
         domain: Domain,
@@ -1347,6 +1361,7 @@ class FiniteVolumeHalfCell(HalfCell):
         self._inlet_markers = inlet
         self._walls = walls
         self._outlet = tuple(options.get("outlet", ()))
+        self._proton_flux = bool(options.get("proton_flux", False))
         super().__init__(domain, electrolyte, reservoir, couple, electrode, **options)
 
     def _concentration_element(self) -> ElementSpec:
@@ -1396,6 +1411,26 @@ class FiniteVolumeHalfCell(HalfCell):
             for marker in (*(self._collector or ()), *self._outlet, *self._walls)
             if marker not in inlet
         )
+        membrane = tuple(
+            marker
+            for marker in (self._membrane or ())
+            if marker not in inlet and marker not in walls
+        )
+
+        def ion_walls(ion: str) -> tuple[str, ...]:
+            """Return the walls of an ion's fit, see the class.
+
+            Args:
+                ion: The name of the ion.
+
+            Returns:
+                The facet markers of the walls.
+            """
+            crosses = self._proton_flux and ion == "H"
+            if isinstance(e, SupportedElectrolyte) and not crosses:
+                return walls + membrane
+            return walls
+
         return {
             f"{name}_{ion}": FiniteVolumeNernstPlanck(
                 f"{name}_{ion}_transport",
@@ -1408,7 +1443,7 @@ class FiniteVolumeHalfCell(HalfCell):
                 velocity,
                 inlet,
                 self._inlet[ion] if inlet else None,
-                walls,
+                ion_walls(ion),
             )
             for ion, gradient in self.gradients.items()
         }
