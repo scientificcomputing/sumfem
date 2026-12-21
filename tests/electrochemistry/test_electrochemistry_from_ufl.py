@@ -28,7 +28,6 @@ from sumfem.electrochemistry import (
     NernstButlerVolmer,
     NernstPlanck,
     PistonVelocity,
-    PorousElectrode,
     PowerLawMassTransfer,
     Region,
     SupportedElectrolyte,
@@ -37,6 +36,7 @@ from sumfem.models import (
     Diffusion,
     InteriorSymmetry,
     NitscheSymmetry,
+    PorousMedium,
     diffusivity_weight,
 )
 from sumfem.symbolic import (
@@ -129,8 +129,8 @@ def create_model_regions(domain):
     Returns:
         The two regions.
     """
-    porous = PorousElectrode("el", domain, ("LeftHalf",), porosity=POROSITY)
-    return [porous.region, Region(("RightHalf",))]
+    porous = PorousMedium("el", domain, ("LeftHalf",), porosity=POROSITY)
+    return [Region.from_medium(porous), Region(("RightHalf",))]
 
 
 def create_v2_electrolyte(domain, concentration, supported):
@@ -227,9 +227,10 @@ def test_conduction_and_transport_in_a_porous_region(cell, tortuosity, box, comp
     ]
     electrolyte = Electrolyte("e", domain, ions)
     exponent = 1.5 if tortuosity is None else np.log(0.8 / tortuosity) / np.log(0.8)
-    region = PorousElectrode(
+    medium = PorousMedium(
         "el", domain, ("LeftHalf",), porosity=0.8, bruggeman_exponent=exponent
-    ).region
+    )
+    region = Region.from_medium(medium)
     model = ElectrolyteConduction("charge", potential, electrolyte, region)
     model += NernstPlanck("V2", ions[0], electrolyte, potential, (region,), velocity=u)
     for ion in ions[1:3]:
@@ -297,7 +298,7 @@ def test_conduction_and_transport_in_a_supporting_electrolyte(cell, box, compare
     fields = [Field(name, domain, ("Lagrange", 1)) for name in ("c2", "c3")]
     ions = [Ion("V2", 2, 2.4e-10, fields[0]), Ion("V3", 3, 1.65e-11, fields[1])]
     electrolyte = SupportedElectrolyte("e", domain, ions, conductivity=34.84)
-    region = PorousElectrode("el", domain, ("LeftHalf",), porosity=0.8).region
+    region = Region.from_medium(PorousMedium("el", domain, ("LeftHalf",), porosity=0.8))
     model = ElectrolyteConduction("charge", potential, electrolyte, region)
     model += NernstPlanck("V2", ions[0], electrolyte, potential, (region,), velocity=u)
     model += NernstPlanck("V3", ions[1], electrolyte, potential, (region,))
@@ -1144,7 +1145,9 @@ def test_electrolyte_conduction_with_least_squares_gradients(cell, box, compare)
         Ion(name, z, D, field) for (name, z, D), field in zip(IONS, fields, strict=True)
     ]
     electrolyte = Electrolyte("e", domain, [*ions, Ion("SO4", -2, SULFATE)])
-    region = PorousElectrode("el", domain, ("LeftHalf",), porosity=POROSITY).region
+    region = Region.from_medium(
+        PorousMedium("el", domain, ("LeftHalf",), porosity=POROSITY)
+    )
     model = ElectrolyteConduction(
         "charge",
         potential,

@@ -18,13 +18,11 @@ from sumfem.electrochemistry import (
     Ion,
     IonTransport,
     NernstPlanck,
-    PorousElectrode,
-    PorousMedium,
     Region,
     SupportedElectrolyte,
     TransientNernstPlanck,
 )
-from sumfem.models import Accumulation, Diffusion
+from sumfem.models import Accumulation, Diffusion, FibrousMedium
 from sumfem.symbolic import (
     ComponentError,
     Domain,
@@ -32,7 +30,6 @@ from sumfem.symbolic import (
     KnownCoefficient,
     Parameter,
     build_system,
-    value_at_defaults,
 )
 
 CONCENTRATION = syu.mol / syu.m**3
@@ -302,12 +299,10 @@ def test_discontinuous_transport_stores_in_each_region(domain, degree):
 def test_a_vanadium_electrode_has_consistent_units(domain):
     ions = vanadium(domain)
     electrolyte = Electrolyte("e", domain, ions, density=1e3, viscosity=1e-3)
-    electrode = PorousElectrode(
-        "electrode", domain, porosity=0.9, specific_area=1e4, fiber_diameter=1e-5
-    )
+    felt = FibrousMedium("electrode", domain, porosity=0.9, fiber_diameter=1e-5)
     phi_s, phi_l = potentials(domain)
     u = Field("u", domain, ("Lagrange", 1, (2,)), unit=syu.m / syu.second)
-    region = electrode.region
+    region = Region.from_medium(felt)
     model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
     for ion in ions[:3]:
         model += NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity=u)
@@ -320,36 +315,11 @@ def test_a_vanadium_electrode_has_consistent_units(domain):
         "V3",
         mass_transfer=FiberCorrelation(),
         velocity=u,
-        specific_area=electrode.specific_area,
-        fiber_diameter=electrode.fiber_diameter,
+        specific_area=Parameter("a", domain, default=1e4, unit=1 / syu.m),
+        fiber_diameter=felt.fiber_diameter,
     )
     system = build_system(model, check_units=True)
     assert {f.name for f in system.unknowns} >= {"phi_s", "phi_l", "c2", "c3", "h"}
-
-
-def test_the_resistance_to_flow_is_given_or_follows_from_the_fibers(domain):
-    """A porous medium uses its permeability and Forchheimer coefficient as
-    given; a fibrous electrode derives them from Kozeny and Carman's and
-    Ergun's relations."""
-    permeability = Parameter("k", domain, default=1e-10, unit=syu.m**2)
-    medium = PorousMedium("medium", domain, permeability=permeability, forchheimer=2e4)
-    assert medium.permeability() is permeability
-    assert float(value_at_defaults(medium.forchheimer())) == pytest.approx(2e4)
-    porosity, diameter, constant, length = 0.9, 1e-5, 5.55, 1e-4
-    electrode = PorousElectrode(
-        "electrode",
-        domain,
-        porosity=porosity,
-        fiber_diameter=diameter * syu.m,
-        kozeny_carman_constant=constant,
-        pore_length=length * syu.m,
-    )
-    kozeny_carman = diameter**2 * porosity**3 / (constant * (1 - porosity) ** 2)
-    ergun = 1.75 * (1 - porosity) / (length * porosity**3)
-    assert float(value_at_defaults(electrode.permeability())) == pytest.approx(
-        kozeny_carman
-    )
-    assert float(value_at_defaults(electrode.forchheimer())) == pytest.approx(ergun)
 
 
 def test_the_balanced_ion_needs_a_charge():
@@ -420,12 +390,10 @@ def test_a_supported_electrode_has_consistent_units(domain, square):
         density=1e3,
         viscosity=1e-3,
     )
-    electrode = PorousElectrode(
-        "electrode", domain, porosity=0.9, specific_area=1e4, fiber_diameter=1e-5
-    )
+    felt = FibrousMedium("electrode", domain, porosity=0.9, fiber_diameter=1e-5)
     phi_s, phi_l = potentials(domain)
     u = Field("u", domain, ("Lagrange", 1, (2,)), unit=syu.m / syu.second)
-    region = electrode.region
+    region = Region.from_medium(felt)
     model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
     for ion in ions:
         model += NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity=u)
@@ -438,8 +406,8 @@ def test_a_supported_electrode_has_consistent_units(domain, square):
         "V3",
         mass_transfer=FiberCorrelation(),
         velocity=u,
-        specific_area=electrode.specific_area,
-        fiber_diameter=electrode.fiber_diameter,
+        specific_area=Parameter("a", domain, default=1e4, unit=1 / syu.m),
+        fiber_diameter=felt.fiber_diameter,
     )
     build_system(model, check_units=True)
     disc = discretize([model], DomainMaps({domain: square()}))

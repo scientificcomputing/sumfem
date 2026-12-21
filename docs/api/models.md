@@ -195,6 +195,15 @@
 ## Porous media
 
 ```{eval-rst}
+.. autoclass:: PorousMedium
+   :members:
+
+.. autoclass:: FibrousMedium
+   :members:
+   :show-inheritance:
+
+.. autodata:: sumfem.models.porous.BRUGGEMAN_EXPONENT
+
 .. autofunction:: bruggeman
 
 .. autofunction:: kozeny_carman
