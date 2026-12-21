@@ -180,7 +180,7 @@ class ProtonExchangeMembrane(ResidualSum):
 
     Every equation is a bulk equation on the cells of the membrane,
     ``markers``, whose thickness the mesh resolves. Its fields may extend
-    beyond them: in a :class:`~sumfem.electrochemistry.FullCell` the
+    beyond them: in a full cell the
     potential and the water live on both electrodes and the membrane, and
     each electrode's models add the equations there. The faces then need no
     term of their own for these fields: their continuity, and that of their

@@ -12,6 +12,8 @@ from sumfem.post_processing import (
     NormType,
     error,
     evaluate_at_points,
+    evaluate_over_line,
+    function_range,
     integrate,
     norm,
 )
@@ -98,3 +100,15 @@ def test_points_are_evaluated_once(mesh, corner):
     for i, v in gathered:
         x, y = points[i, 0], points[i, 1]
         np.testing.assert_allclose(v, np.column_stack((x + 2 * y, x - y)), atol=1e-14)
+
+
+def test_range_and_values_over_a_line():
+    """A linear function on an interval: its range is that of its degrees of
+    freedom, and its values over a line are exact."""
+    mesh = dolfinx.mesh.create_unit_interval(MPI.COMM_WORLD, 10)
+    function = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("Lagrange", 1)))
+    function.interpolate(lambda x: 1.0 + x[0])
+    assert function_range(function) == pytest.approx((1.0, 2.0))
+    points, values = evaluate_over_line(function, [0.0], [1.0], 5)
+    np.testing.assert_allclose(values[:, 0], 1.0 + points[:, 0])
+    assert values.shape[1] == 1

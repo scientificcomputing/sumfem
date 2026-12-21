@@ -22,16 +22,11 @@ r"""The equations of electrochemistry: residuals of the materials' fields.
   water of :class:`~sumfem.electrochemistry.SchloeglFlow`, whose current the protons of
   an electrode carry through its face,
   :class:`~sumfem.electrochemistry.MembraneProtonFlux`.
-- The flow of the electrolyte through the electrodes: any
-  :class:`~sumfem.electrochemistry.ElectrodeFlow`, e.g.
-  :class:`~sumfem.electrochemistry.DarcyFlow`, created from a
-  :class:`~sumfem.electrochemistry.FlowSetup`.
 
-The models import from the materials, and nothing from the cells.
+The models import from the materials.
 """
 
 from .charge import ElectrolyteConduction
-from .electrode_flow import DarcyFlow, ElectrodeFlow, FlowSetup
 from .kinetics import (
     ButlerVolmer,
     ElectrodeReaction,
@@ -54,12 +49,9 @@ from .transport import (
 
 __all__ = [
     "ButlerVolmer",
-    "DarcyFlow",
-    "ElectrodeFlow",
     "ElectrodeReaction",
     "ElectrolyteConduction",
     "ExchangeCurrentButlerVolmer",
-    "FlowSetup",
     "FiberCorrelation",
     "MassTransfer",
     "NernstButlerVolmer",
