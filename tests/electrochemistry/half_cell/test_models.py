@@ -145,12 +145,13 @@ def test_half_cells_have_consistent_units(reference):
     assert "cell_electrolyte_channels" in names
 
 
-def test_shared_parameters_are_used_by_flow_and_kinetics(reference):
+def test_shared_parameters_are_used_as_given(reference):
     rect = Domain("cell", "quadrilateral")
     viscosity, density = fluid(rect)
     p = Field("p", rect, ("Lagrange", 1), unit=syu.pascal)
     electrode = reference.electrode(rect)
     darcy = Darcy("darcy", p, electrode.permeability(), viscosity)
+    current = Parameter("j", rect, default=0.5, unit=syu.ampere / syu.m**2)
     cell = reference.half_cell(
         rect,
         electrode,
@@ -158,11 +159,14 @@ def test_shared_parameters_are_used_by_flow_and_kinetics(reference):
         mass_transfer=FiberCorrelation(),
         density=density,
         viscosity=viscosity,
+        current=current,
     )
     parameters = build_system(cell.model + darcy).parameters
     assert parameters["electrolyte.viscosity"] is viscosity
     assert parameters["electrode.porosity"] is electrode.porosity
     assert "darcy.viscosity" not in parameters
+    assert cell.current is current and parameters["j"] is current
+    assert "cell.current" not in parameters
 
 
 def test_a_half_cell_builds_the_kinetics_it_is_given(reference):
@@ -629,6 +633,8 @@ def test_potentiostatic_errors(reference):
         reference.half_cell(line, collector=None, applied_voltage=0.1)
     with pytest.raises(ValueError, match="no given current for the protons"):
         reference.half_cell(line, proton_flux=True, applied_voltage=0.1)
+    with pytest.raises(ValueError, match="so its current is not given"):
+        reference.half_cell(line, current=Parameter("j", line), applied_voltage=0.1)
     cell = reference.half_cell(line, applied_voltage=0.1)
     names = {c.name for c in cell.model.components}
     assert "cell_collector_current" not in names

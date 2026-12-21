@@ -300,6 +300,14 @@ class HalfCell(abc.ABC):
         proton_flux: Carry the membrane current by protons, the ion ``"H"``,
             through the membrane, the third condition of
             :eq:`redox-half-cell-boundary`. Galvanostatic cells only.
+        current: The current density :math:`j` of a galvanostatic cell, in
+            A/m^2 or with units, the default of the parameter
+            ``"<name>.current"``. An expression is used as given instead,
+            e.g. a schedule of charge and discharge in the time of a
+            :class:`~sumfem.symbolic.Clock`::
+
+                t = clock.t - clock.dt / 2  # the middle of a step
+                j = ufl.conditional(ufl.lt(t, 100.0), -50.0, 50.0)
         applied_voltage: The applied voltage :math:`V` of a potentiostatic
             cell, in V or with units, the default of the parameter
             ``"<name>.applied_voltage"``, or ``None`` for a galvanostatic
@@ -311,9 +319,8 @@ class HalfCell(abc.ABC):
             none.
         potential_degree: Degree of the Lagrange elements of the potentials.
         name: Prefix of the cell's own parameters, ``"<name>.<parameter>"``,
-            and of the names of its models, ``"<name>_<model>"``. The
-            current density :math:`j` is the parameter ``"<name>.current"``,
-            in A/m^2, and the area ratio :math:`r` ``"<name>.area_ratio"``.
+            and of the names of its models, ``"<name>_<model>"``. The area
+            ratio :math:`r` is the parameter ``"<name>.area_ratio"``.
         phi_s: The potential :math:`\phi_s` of the solid, if it exists, e.g.
             over the electrode and its current collector. Created on the
             domain otherwise.
@@ -373,7 +380,7 @@ class HalfCell(abc.ABC):
     _inlet: types.MappingProxyType[str, Parameter]
     """Reservoir concentration of each transported ion, by ion name."""
 
-    _current: Parameter
+    _current: ufl.core.expr.Expr
     """Current density through the membrane, positive on discharge."""
 
     _area_ratio: Parameter
@@ -430,6 +437,7 @@ class HalfCell(abc.ABC):
         membrane: tuple[str, ...] | None = ("Membrane",),
         outlet: tuple[str, ...] = (),
         proton_flux: bool = False,
+        current: ExpressionOrDefault = 0.0,
         applied_voltage: ExpressionOrDefault = None,
         gauge: bool | None = None,
         potential_degree: int = 1,
@@ -457,6 +465,10 @@ class HalfCell(abc.ABC):
         if applied_voltage is not None and proton_flux:
             raise ValueError(
                 "A potentiostatic cell has no given current for the protons to carry."
+            )
+        if applied_voltage is not None and isinstance(current, ufl.core.expr.Expr):
+            raise ValueError(
+                "A potentiostatic cell holds its voltage, so its current is not given."
             )
         if gauge and applied_voltage is not None:
             raise ValueError(
@@ -493,7 +505,7 @@ class HalfCell(abc.ABC):
             ions, reservoir, potential_degree, phi_s, phi_l, concentrations
         )
         self._electrolyte = electrolyte.with_concentrations(self._concentrations)
-        self._create_parameters(reservoir, applied_voltage)
+        self._create_parameters(reservoir, current, applied_voltage)
         self._reaction = self._create_reaction(kinetics, velocity, mass_transfer)
         self._model = ResidualSum(
             self._create_models(
@@ -550,17 +562,19 @@ class HalfCell(abc.ABC):
     def _create_parameters(
         self,
         reservoir: typing.Mapping[str, float | sympy.Expr],
+        current: ExpressionOrDefault,
         applied_voltage: ExpressionOrDefault,
     ) -> None:
         """Create the parameters of the cell.
 
-        These are the reservoir concentrations, the current density, the
-        area ratio, the kinetic parameters of the couple, and the applied
-        voltage of a potentiostatic cell.
+        These are the reservoir concentrations, the current density unless
+        it is an expression, the area ratio, the kinetic parameters of the
+        couple, and the applied voltage of a potentiostatic cell.
 
         Args:
             reservoir: The default reservoir concentration of each
                 transported ion.
+            current: The current density, or its default.
             applied_voltage: The applied voltage, or its default, or
                 ``None`` for a galvanostatic cell, which then has no such
                 parameter.
@@ -579,10 +593,10 @@ class HalfCell(abc.ABC):
                 for ion, value in reservoir.items()
             }
         )
-        self._current = Parameter(
+        self._current = expression_or_parameter(
             f"{name}.current",
+            current,
             domain,
-            default=0.0,
             unit=syu.ampere / syu.m**2,
             doc="Current density through the membrane, positive on discharge",
         )
@@ -944,8 +958,12 @@ class HalfCell(abc.ABC):
         return self._inlet
 
     @property
-    def current(self) -> Parameter:
-        """Current density through the membrane, positive on discharge."""
+    def current(self) -> ufl.core.expr.Expr:
+        """Current density through the membrane, positive on discharge.
+
+        The parameter ``"<name>.current"``, unless the current was given as
+        an expression.
+        """
         return self._current
 
     @property
