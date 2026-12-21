@@ -1094,21 +1094,61 @@ class HalfCell(abc.ABC):
         )
         discretization.set({self._area_ratio: ratio})
 
+    def collector_potential(self, discretization: Discretization) -> float:
+        """The mean solid potential on the current collector, in V.
+
+        Args:
+            discretization: The discretization of the cell.
+
+        Returns:
+            The mean potential.
+
+        Raises:
+            ValueError: For a cell without collector markers.
+        """
+        if self._collector is None:
+            raise ValueError("The collector potential needs the collector's markers.")
+        assemble = discretization.assemble_scalar
+        f = self._functionals
+        return assemble(f["collector_potential"]) / assemble(f["collector_area"])
+
+    def membrane_potential(self, discretization: Discretization) -> float:
+        """The mean electrolyte potential on the membrane, in V.
+
+        Args:
+            discretization: The discretization of the cell.
+
+        Returns:
+            The mean potential.
+
+        Raises:
+            ValueError: For a cell without membrane markers.
+        """
+        if self._membrane is None:
+            raise ValueError("The membrane potential needs the membrane's markers.")
+        assemble = discretization.assemble_scalar
+        f = self._functionals
+        return assemble(f["membrane_potential"]) / assemble(f["membrane_area"])
+
     def voltage(self, discretization: Discretization) -> float:
         """The half-cell voltage in V.
 
-        That is the mean solid potential on the current collector minus the
-        mean electrolyte potential on the membrane.
+        That is the :meth:`collector_potential` minus the
+        :meth:`membrane_potential`.
+
+        Args:
+            discretization: The discretization of the cell.
+
+        Returns:
+            The voltage.
 
         Raises:
             ValueError: For a cell without collector or membrane markers.
         """
         self._check_boundaries("voltage")
-        assemble = discretization.assemble_scalar
-        f = self._functionals
-        return assemble(f["collector_potential"]) / assemble(
-            f["collector_area"]
-        ) - assemble(f["membrane_potential"]) / assemble(f["membrane_area"])
+        return self.collector_potential(discretization) - self.membrane_potential(
+            discretization
+        )
 
     def current_density(self, discretization: Discretization) -> float:
         """The current density through the membrane, positive on discharge.

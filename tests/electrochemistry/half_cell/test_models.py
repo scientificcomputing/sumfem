@@ -445,6 +445,10 @@ def test_a_resolved_collector_and_membrane_carry_no_currents(reference):
     assert not any("current" in name for name in names)
     with pytest.raises(ValueError, match="resolves them"):
         cell.voltage(None)
+    with pytest.raises(ValueError, match="needs the collector's markers"):
+        cell.collector_potential(None)
+    with pytest.raises(ValueError, match="needs the membrane's markers"):
+        cell.membrane_potential(None)
     with pytest.raises(ValueError, match="needs its markers"):
         reference.half_cell(domain, membrane=None, proton_flux=True)
 
