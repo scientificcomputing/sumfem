@@ -39,8 +39,9 @@
   :class:`ForchheimerDrag` and grad-div stabilization, :class:`GradDiv`,
   summed into :class:`NavierStokes`, :class:`Brinkman` and
   :class:`BrinkmanForchheimer`.
-- Effective properties of porous media: the Bruggeman, Kozeny-Carman and
-  Ergun relations.
+- Porous media: :class:`PorousMedium`, with the fibrous :class:`FibrousMedium`,
+  and their effective properties, the Bruggeman, Kozeny-Carman and Ergun
+  relations.
 
 Models of electrochemistry are in :mod:`sumfem.electrochemistry`.
 """
@@ -111,6 +112,9 @@ from .operators import (
     weighted_average,
 )
 from .porous import (
+    BRUGGEMAN_EXPONENT,
+    FibrousMedium,
+    PorousMedium,
     bruggeman,
     ergun_coefficient,
     kozeny_carman,
@@ -182,6 +186,9 @@ __all__ = [
     "normal_projection",
     "restricted",
     "tangential_projection",
+    "BRUGGEMAN_EXPONENT",
+    "FibrousMedium",
+    "PorousMedium",
     "bruggeman",
     "ergun_coefficient",
     "kozeny_carman",

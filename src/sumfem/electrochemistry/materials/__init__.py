@@ -1,4 +1,4 @@
-"""What the cells are made of: ions, electrolytes, couples and electrodes.
+"""What the cells are made of: ions, electrolytes, and the regions they fill.
 
 These describe materials and their properties, as parameters and the expressions of them
 that the models share, and hold no equations of their own.
@@ -11,16 +11,12 @@ that the models share, and hold no equations of their own.
   :func:`~sumfem.electrochemistry.check_balance` and
   :func:`~sumfem.electrochemistry.complete_by_electroneutrality` for the ion without
   one.
-- Redox couples: :class:`~sumfem.electrochemistry.RedoxCouple`, the reaction of a
-  half-cell.
-- Porous electrodes: :class:`~sumfem.electrochemistry.PorousElectrode`, and the
-  :class:`~sumfem.electrochemistry.Region` of a cell filled with electrolyte.
+- Regions: :class:`~sumfem.electrochemistry.Region`, a part of a cell filled with
+  electrolyte, e.g. the pores of a :class:`~sumfem.models.PorousMedium`.
 
-The materials import nothing from the models or the cells.
+The materials import nothing from the electrochemistry models.
 """
 
-from .couple import RedoxCouple
-from .electrode import PorousElectrode, Region
 from .electrolyte import (
     Electrolyte,
     Ion,
@@ -29,12 +25,11 @@ from .electrolyte import (
     check_transported,
     complete_by_electroneutrality,
 )
+from .region import Region
 
 __all__ = [
     "Electrolyte",
     "Ion",
-    "PorousElectrode",
-    "RedoxCouple",
     "Region",
     "SupportedElectrolyte",
     "check_balance",

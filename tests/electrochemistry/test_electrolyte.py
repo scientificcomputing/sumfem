@@ -18,12 +18,11 @@ from sumfem.electrochemistry import (
     Ion,
     IonTransport,
     NernstPlanck,
-    PorousElectrode,
     Region,
     SupportedElectrolyte,
     TransientNernstPlanck,
 )
-from sumfem.models import Accumulation, Diffusion
+from sumfem.models import Accumulation, Diffusion, FibrousMedium
 from sumfem.symbolic import (
     ComponentError,
     Domain,
@@ -300,12 +299,10 @@ def test_discontinuous_transport_stores_in_each_region(domain, degree):
 def test_a_vanadium_electrode_has_consistent_units(domain):
     ions = vanadium(domain)
     electrolyte = Electrolyte("e", domain, ions, density=1e3, viscosity=1e-3)
-    electrode = PorousElectrode(
-        "electrode", domain, porosity=0.9, specific_area=1e4, fiber_diameter=1e-5
-    )
+    felt = FibrousMedium("electrode", domain, porosity=0.9, fiber_diameter=1e-5)
     phi_s, phi_l = potentials(domain)
     u = Field("u", domain, ("Lagrange", 1, (2,)), unit=syu.m / syu.second)
-    region = electrode.region
+    region = Region.from_medium(felt)
     model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
     for ion in ions[:3]:
         model += NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity=u)
@@ -318,8 +315,8 @@ def test_a_vanadium_electrode_has_consistent_units(domain):
         "V3",
         mass_transfer=FiberCorrelation(),
         velocity=u,
-        specific_area=electrode.specific_area,
-        fiber_diameter=electrode.fiber_diameter,
+        specific_area=Parameter("a", domain, default=1e4, unit=1 / syu.m),
+        fiber_diameter=felt.fiber_diameter,
     )
     system = build_system(model, check_units=True)
     assert {f.name for f in system.unknowns} >= {"phi_s", "phi_l", "c2", "c3", "h"}
@@ -393,12 +390,10 @@ def test_a_supported_electrode_has_consistent_units(domain, square):
         density=1e3,
         viscosity=1e-3,
     )
-    electrode = PorousElectrode(
-        "electrode", domain, porosity=0.9, specific_area=1e4, fiber_diameter=1e-5
-    )
+    felt = FibrousMedium("electrode", domain, porosity=0.9, fiber_diameter=1e-5)
     phi_s, phi_l = potentials(domain)
     u = Field("u", domain, ("Lagrange", 1, (2,)), unit=syu.m / syu.second)
-    region = electrode.region
+    region = Region.from_medium(felt)
     model = ElectrolyteConduction("charge", phi_l, electrolyte, region)
     for ion in ions:
         model += NernstPlanck(ion.name, ion, electrolyte, phi_l, (region,), velocity=u)
@@ -411,8 +406,8 @@ def test_a_supported_electrode_has_consistent_units(domain, square):
         "V3",
         mass_transfer=FiberCorrelation(),
         velocity=u,
-        specific_area=electrode.specific_area,
-        fiber_diameter=electrode.fiber_diameter,
+        specific_area=Parameter("a", domain, default=1e4, unit=1 / syu.m),
+        fiber_diameter=felt.fiber_diameter,
     )
     build_system(model, check_units=True)
     disc = discretize([model], DomainMaps({domain: square()}))

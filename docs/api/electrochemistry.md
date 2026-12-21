@@ -31,19 +31,9 @@
 .. autofunction:: complete_by_electroneutrality
 ```
 
-### Redox couples
+### Regions
 
 ```{eval-rst}
-.. autoclass:: RedoxCouple
-   :members:
-```
-
-### Porous electrodes
-
-```{eval-rst}
-.. autoclass:: PorousElectrode
-   :members:
-
 .. autoclass:: Region
    :members:
 ```

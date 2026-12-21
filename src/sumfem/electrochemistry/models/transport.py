@@ -125,9 +125,9 @@ class NernstPlanck(IonTransport):
     Example:
         The transport of an ion through the pores of an electrode and free
         channels. Each :class:`~sumfem.electrochemistry.Region` holds the
-        cell markers and the porosity of its cells. A
-        :class:`~sumfem.electrochemistry.PorousElectrode` gives its pores as
-        :attr:`~sumfem.electrochemistry.PorousElectrode.region`::
+        cell markers and the porosity of its cells, e.g. the pores of a
+        :class:`~sumfem.models.PorousMedium`, see
+        :meth:`~sumfem.electrochemistry.Region.from_medium`::
 
             pores = Region(("Electrode",), porosity=0.94)
             channels = Region(("Channels",))
