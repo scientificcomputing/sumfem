@@ -12,7 +12,7 @@ import pathlib
 import platform
 import typing
 import weakref
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 import petsc4py
 from petsc4py import PETSc
@@ -32,7 +32,7 @@ from ..symbolic.components import Residual
 from ..symbolic.system import build_system
 from ..symbolic.terminals import Parameter
 from ..symbolic.time import Clock, time_derivative_expressions, time_derivative_fields
-from .solver import DEFAULT_PETSC_OPTIONS, FACTORIZED_PETSC_OPTIONS, Solver
+from .solver import CondensingSolver, Solver
 from .time_stepping import AdaptiveTimeStep, TimeScheme
 
 Callback = typing.Callable[[float, int], None]
@@ -64,9 +64,10 @@ class Simulation:
 
     The model is prepared with the time-stepping scheme and built into a
     system once. Each step sets the clock and the scheme's weights, solves
-    the system with a :class:`~sumfem.solvers.solver.Solver`, and advances
-    the history. A steady problem needs no simulation: solve the model with
-    a :class:`~sumfem.solvers.solver.Solver`.
+    the system with a :class:`~sumfem.solvers.solver.Solver`, or a
+    :class:`~sumfem.solvers.solver.CondensingSolver` if unknowns are
+    condensed, and advances the history. A steady problem needs no
+    simulation: solve the model with a :class:`~sumfem.solvers.solver.Solver`.
 
     A simulation may run in parts, e.g. to change a load or the step size
     between them. The first run starts the history from the current values;
@@ -104,14 +105,18 @@ class Simulation:
             Newton's absolute tolerance its meaning: a reference time far
             below the steps makes the scaled residual small, and stops
             Newton's method early.
+        condensed: Unknowns that each Newton step eliminates before its
+            solve, e.g. least-squares gradients, see
+            :class:`~sumfem.solvers.solver.CondensingSolver`. None by default.
 
     The simulation declares on the discretization what it creates: the
     clock, the system with the terminals of the time-stepping scheme, and
     its symbolic boundary conditions.
 
     Raises:
-        ValueError: Without a clock, or if the model has time derivatives but
-            no scheme is given.
+        ValueError: Without a clock, if the model has time derivatives but
+            no scheme is given, or if the condensed unknowns are not valid,
+            see :class:`~sumfem.solvers.solver.CondensingSolver`.
     """
 
     _discretization: Discretization
@@ -129,8 +134,8 @@ class Simulation:
     _solver: Solver
     """The solver of one step."""
 
-    _petsc_options: dict[str, typing.Any]
-    """The PETSc options given, for the metadata."""
+    _condensed: tuple[str, ...]
+    """The names of the unknowns the solver condenses."""
 
     _output: Output | None
     """Where and what to write, if anything."""
@@ -163,6 +168,7 @@ class Simulation:
         check_units: bool = False,
         factorize_equations: bool = False,
         time_scale: float | None = None,
+        condensed: Sequence[symbolic.Field] = (),
     ):
         if clock is None:
             raise ValueError(
@@ -173,8 +179,8 @@ class Simulation:
         self._model = model
         self._clock = clock
         self._scheme = scheme
-        self._petsc_options = dict(petsc_options or {})
         self._output = output
+        self._condensed = tuple(field.name for field in condensed)
         self._started = False
         self._steps_taken = 0
         self._step_sizes = []
@@ -206,7 +212,12 @@ class Simulation:
             time_scale=time_scale,
         )
         discretization.add(system)
-        self._solver = Solver(discretization[system], bcs, petsc_options, kind=kind)
+        if condensed:
+            self._solver = CondensingSolver(
+                discretization[system], condensed, bcs, petsc_options, kind=kind
+            )
+        else:
+            self._solver = Solver(discretization[system], bcs, petsc_options, kind=kind)
 
     @property
     def discretization(self) -> Discretization:
@@ -378,11 +389,7 @@ class Simulation:
                 "unit": str(parameter.unit),
                 "doc": parameter.doc,
             }
-        options = {
-            **DEFAULT_PETSC_OPTIONS,
-            **(FACTORIZED_PETSC_OPTIONS if system.equation_scales else {}),
-            **self._petsc_options,
-        }
+        options = self._solver.petsc_options
         time = {
             "t0": float(disc.value(self._clock.t)),
             "dt": float(disc.value(self._clock.dt))
@@ -400,6 +407,7 @@ class Simulation:
                 "component": self._model.name,
                 "summands": [m.name for m in self._model.components],
                 "unknowns": [f.name for f in system.unknowns],
+                "condensed": list(self._condensed),
                 "known_coefficients": list(system.known_coefficients),
                 "equation_scales": dict(system.equation_scales),
             },
