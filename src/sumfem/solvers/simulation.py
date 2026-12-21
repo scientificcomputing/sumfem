@@ -38,6 +38,9 @@ from .time_stepping import AdaptiveTimeStep, TimeScheme
 Callback = typing.Callable[[float, int], None]
 """Called after a step with the time and the step number."""
 
+Criterion = typing.Callable[[float, int], bool]
+"""Called after a step with the time and the step number: whether to stop."""
+
 __all__ = ["AdaptiveSimulation", "Output", "Simulation", "owned", "versions"]
 
 
@@ -288,6 +291,43 @@ class Simulation:
             self._solver.solve()
             self._finish_step(t, dt, callback)
         self._end()
+
+    def run_until(self, done: Criterion, steps: Iterable[float]) -> int:
+        """Take time steps of the given sizes until a criterion holds.
+
+        The run starts from the clock's time, as :meth:`run` does. After each
+        step, ``done`` is called with the time and the step number, counted
+        over all runs since the start, and the run stops when it returns
+        true, e.g. at a steady state. The clock keeps the time and the size of
+        the last step.
+
+        Args:
+            done: Whether to stop after a step. It may also raise an
+                exception, e.g. to stop a run that diverges.
+            steps: The sizes of the time steps, in order, e.g. growing up to a
+                largest size. Their number bounds the run.
+
+        Returns:
+            The number of steps of the run.
+
+        Raises:
+            RuntimeError: If the steps run out before ``done`` returns true.
+        """
+        t = self._start()
+        count = 0
+        try:
+            for count, dt in enumerate(steps, start=1):
+                t += dt
+                self._set_time(t, dt)
+                self._solver.solve()
+                self._finish_step(t, dt, None)
+                if done(t, self._steps_taken):
+                    return count
+        finally:
+            self._end()
+        raise RuntimeError(
+            f"The criterion does not hold after the {count} steps given."
+        )
 
     def _start(self) -> float:
         """Start a run, and return the time.
