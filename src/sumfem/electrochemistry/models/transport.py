@@ -574,9 +574,12 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
        \end{aligned}
 
     Where the drift does not cross the boundary, e.g. on a wall, the two
-    conditions coincide. Boundary facets that are neither inlet, outlet nor
-    closed, e.g. a membrane that a flux of the ion crosses, have no condition
-    in the fit.
+    conditions coincide. The closed condition needs cells that resolve the
+    boundary layer it describes: a layer far thinner than the cells, e.g. while
+    a current sets in at a membrane, gives the fit a normal derivative that the
+    cell values do not support. Boundary facets that are neither inlet, outlet
+    nor closed, e.g. a membrane that a flux of the ion crosses, have no
+    condition in the fit.
 
     Two terms are left to other models:
 
