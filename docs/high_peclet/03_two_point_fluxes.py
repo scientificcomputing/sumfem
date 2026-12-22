@@ -883,9 +883,9 @@ if MPI.COMM_WORLD.rank == 0:
 # condition reduces to the first. The two differ only where the drift crosses
 # the boundary.
 # {py:class}`~sumfem.electrochemistry.FiniteVolumeNernstPlanck` takes the first
-# on its outlets and the third on its closed boundaries. Its inlets take the value $u_\text{in}$ instead,
-# with the Dirichlet misfit above. The test problem below has values on its
-# whole boundary, so it needs none of them.
+# on its outlets and the third on its closed boundaries. Its inlets take the value
+# $u_\text{in}$ instead, with the Dirichlet misfit above. The test problem below has
+# values on its whole boundary, so it needs none of them.
 
 # (volumes-section-scheme)=
 # ## The models of the scheme give its residual
