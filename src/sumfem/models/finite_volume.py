@@ -386,10 +386,10 @@ class LeastSquaresDirichletMisfit(BoundaryMisfit):
 
 
 class LeastSquaresNeumannMisfit(BoundaryMisfit):
-    r"""The misfit of a gradient of piecewise constants to a zero normal derivative.
+    r"""The misfit of a gradient of piecewise constants to a normal derivative.
 
-    On a boundary where the field has no normal derivative, e.g. a wall
-    without flux, the misfit and the weight of
+    On a boundary where the field has a known normal derivative :math:`g`,
+    e.g. zero where the diffusion has no flux, the misfit and the weight of
     :class:`~sumfem.models.BoundaryMisfit`, with the outward normal
     :math:`\mathbf{n}` and averaged over each facet :math:`F`, are
 
@@ -397,7 +397,7 @@ class LeastSquaresNeumannMisfit(BoundaryMisfit):
        :label: fv-least-squares-neumann-misfit
 
        \begin{aligned}
-         e &= \mathbf{n} \cdot \mathbf{G}_K, \\
+         e &= \mathbf{n} \cdot \mathbf{G}_K - g, \\
          \theta &= \frac{1}{|F|}.
        \end{aligned}
 
@@ -407,6 +407,8 @@ class LeastSquaresNeumannMisfit(BoundaryMisfit):
             vectors, or a vector of the fields of its components.
         markers: Facet markers of the boundary ``Gamma``. Empty for the whole
             boundary.
+        derivative: The normal derivative :math:`g` on the boundary, e.g. of
+            a balance of fluxes. Zero by default.
     """
 
     def __init__(
@@ -414,10 +416,11 @@ class LeastSquaresNeumannMisfit(BoundaryMisfit):
         name: str,
         gradient: ufl.core.expr.Expr,
         markers: tuple[str, ...] = (),
+        derivative: ufl.core.expr.Expr | float = 0.0,
     ):
         domain = extract_unique_domain(gradient)
-        normal = ufl.dot(gradient, ufl.FacetNormal(domain))
-        super().__init__(name, normal, 1 / ufl.FacetArea(domain), markers)
+        misfit = ufl.dot(gradient, ufl.FacetNormal(domain)) - derivative
+        super().__init__(name, misfit, 1 / ufl.FacetArea(domain), markers)
 
 
 def _check_facet_field(field: Field) -> None:

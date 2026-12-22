@@ -166,6 +166,33 @@ def test_the_least_squares_gradient_of_a_linear_field_between_walls_is_exact(
     assert np.allclose(values, [1.0, 0.0], atol=1e-12)
 
 
+def test_the_least_squares_gradient_takes_a_normal_derivative_on_the_walls(box):
+    """A linear field, with its values on the left and right sides and its
+    normal derivative at the bottom and top: the fitted gradient is the
+    field's gradient in every cell, the corners too."""
+    domain = Domain("square", "triangle")
+    u = Field("u", domain, ("DG", 0))
+    G = Field("G", domain, ("DG", 0, (2,)))
+    centroids = KnownCoefficient("centroids", domain, ("DG", 0, (2,)))
+    x = ufl.SpatialCoordinate(domain)
+    exact = x[0] + 2 * x[1]
+    derivative = ufl.dot(ufl.grad(exact), ufl.FacetNormal(domain))
+    misfit = (
+        LeastSquaresMisfit("gradient", G, u, centroids)
+        + LeastSquaresDirichletMisfit("ends", G, u, centroids, exact, ("Left", "Right"))
+        + LeastSquaresNeumannMisfit("walls", G, ("Bottom", "Top"), derivative)
+    )
+    residual = misfit.to_residual([G])
+    disc = discretize([residual], DomainMaps({domain: box("triangle")}))
+    disc.set({centroids: x, u: exact})
+    Solver(disc[residual]).solve()
+    error = disc.function(G) - disc[ufl.grad(exact)]
+    mesh = disc.function(G).function_space.mesh
+    squared = dolfinx.fem.form(ufl.inner(error, error) * ufl.dx(domain=mesh))
+    total = mesh.comm.allreduce(dolfinx.fem.assemble_scalar(squared), op=MPI.SUM)
+    assert np.sqrt(total) < 1e-12
+
+
 @pytest.mark.parametrize("correct", [True, False])
 def test_two_point_fluxes_converge_on_skewed_meshes_only_when_corrected(
     correct, create_exact_solution
