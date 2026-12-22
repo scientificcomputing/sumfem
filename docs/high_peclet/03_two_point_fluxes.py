@@ -812,6 +812,81 @@ if MPI.COMM_WORLD.rank == 0:
 # {ref}`volumes-section-condensation` therefore eliminates the gradients exactly
 # before the linear solve. The elimination applies $R$ within the solve.
 
+# (volumes-section-fit-boundary)=
+# #### Boundary conditions of the fit
+#
+# A classical inhomogeneous Neumann condition for these problems prescribes
+# the diffusive flux $q$:
+#
+# $$
+# \begin{aligned}
+#   -\kappa \nabla u \cdot \mathbf{n} &= q.
+# \end{aligned}
+# $$ (volumes-neumann-condition)
+#
+# The fit then takes the normal derivative $h = -q / \kappa$ there, with the
+# misfit of the normal component of the gradient:
+#
+# $$
+# \begin{aligned}
+#   e &= \mathbf{n} \cdot \mathbf{G} - h.
+# \end{aligned}
+# $$ (volumes-neumann-misfit)
+#
+# {py:class}`~sumfem.models.LeastSquaresNeumannMisfit` gives this misfit, with
+# the weight $1 / |F|$:
+#
+# ```{literalinclude} ../../src/sumfem/models/finite_volume.py
+# :language: python
+# :pyobject: LeastSquaresNeumannMisfit
+# :start-at: def __init__
+# :prepend: class LeastSquaresNeumannMisfit(BoundaryMisfit):
+# ```
+#
+# With a drift $\boldsymbol{\beta}$, a condition often prescribes the total
+# flux $\hat{q}$ instead, the diffusive and the advective flux together:
+#
+# $$
+# \begin{aligned}
+#   -\kappa \nabla u \cdot \mathbf{n} + (\boldsymbol{\beta} \cdot \mathbf{n})\, u
+#     &= \hat{q}.
+# \end{aligned}
+# $$ (volumes-robin-condition)
+#
+# The fit then takes the normal derivative
+#
+# $$
+# \begin{aligned}
+#   h &= \frac{(\boldsymbol{\beta} \cdot \mathbf{n})\, u - \hat{q}}{\kappa}.
+# \end{aligned}
+# $$ (volumes-robin-derivative)
+#
+# Advective problems have three such boundaries: an outlet, which the flow
+# leaves without diffusion, an inlet after Danckwerts
+# {footcite}`Danckwerts1953`, where the diffusion makes up the difference to
+# the inflow of the inlet value $u_\text{in}$, and a closed boundary, which
+# nothing crosses, e.g. a wall:
+#
+# $$
+# \begin{aligned}
+#   -\kappa \nabla u \cdot \mathbf{n} &= 0
+#     && \text{on an outlet}, \\
+#   -\kappa \nabla u \cdot \mathbf{n} + (\boldsymbol{\beta} \cdot \mathbf{n})\, u
+#     &= (\boldsymbol{\beta} \cdot \mathbf{n})\, u_\text{in}
+#     && \text{on an inlet}, \\
+#   -\kappa \nabla u \cdot \mathbf{n} + (\boldsymbol{\beta} \cdot \mathbf{n})\, u &= 0
+#     && \text{on a closed boundary}.
+# \end{aligned}
+# $$ (volumes-advective-boundaries)
+#
+# On a wall, $\boldsymbol{\beta} \cdot \mathbf{n} = 0$, and the third
+# condition reduces to the first. The two differ only where the drift crosses
+# the boundary.
+# {py:class}`~sumfem.electrochemistry.FiniteVolumeNernstPlanck` takes the first
+# on its outlets and the third on its closed boundaries. Its inlets take the value
+# $u_\text{in}$ instead, with the Dirichlet misfit above. The test problem below has
+# values on its whole boundary, so it needs none of them.
+
 # (volumes-section-scheme)=
 # ## The models of the scheme give its residual
 #

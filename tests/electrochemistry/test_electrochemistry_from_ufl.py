@@ -759,7 +759,9 @@ def test_finite_volume_nernst_planck(cell, supported, box, compare):
       supporting electrolyte, migration;
     - the corrected two-point fluxes of its diffusion;
     - its least-squares gradient, a second unknown, with the inlet value on
-      the left side and walls on the others;
+      the left side, an outlet on the right, where the flow leaves, and
+      closed boundaries at the bottom and top, where the diffusion carries
+      back what the drift carries across;
     - the upwind flux through the inlet;
     - the correction of the divergence.
     """
@@ -806,8 +808,10 @@ def test_finite_volume_nernst_planck(cell, supported, box, compare):
         / (2 * ufl.dot(to_b, to_b) * area)
         * ufl.ds(1)
     )
-    walls = (2, 3, 4)
-    misfit += ufl.dot(G, n) ** 2 / (2 * area) * ufl.ds(walls)
+    outlets, closed = (2,), (3, 4)
+    misfit += ufl.dot(G, n) ** 2 / (2 * area) * ufl.ds(outlets)
+    balance = ufl.dot(beta, n) * c / De
+    misfit += (ufl.dot(G, n) - balance) ** 2 / (2 * area) * ufl.ds(closed)
     residual += ufl.derivative(misfit, G, v)
     names = dict(D=D, t=t, centroids=centroids)
     if not supported:
@@ -838,7 +842,8 @@ def test_finite_volume_nernst_planck(cell, supported, box, compare):
         velocity=create_diverging_velocity(y),
         inlet=("Left",),
         inlet_value=INLET,
-        walls=tuple(SIDES[i] for i in walls),
+        outlets=tuple(SIDES[i] for i in outlets),
+        closed=tuple(SIDES[i] for i in closed),
     )
     xh = ufl.SpatialCoordinate(plain.unknowns[0].domain)
     values = {"D": 2.4e-10}

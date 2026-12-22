@@ -249,6 +249,24 @@ def test_facet_models_need_a_discontinuous_concentration_of_their_degree(domain,
             )
 
 
+@pytest.mark.parametrize("other", ["inlet", "outlets"])
+def test_a_closed_boundary_is_neither_an_inlet_nor_an_outlet(domain, other):
+    """A boundary without flux has no inlet value and no outlet's condition."""
+    c = Field("c", domain, ("DG", 0), unit=CONCENTRATION)
+    ions = [Ion("V2", 2, 2.4e-10, c), Ion("SO4", -2, 1.065e-9)]
+    electrolyte = Electrolyte("e", domain, ions)
+    _, phi_l = potentials(domain)
+    G = Field("G", domain, ("DG", 0, (2,)))
+    centroids = KnownCoefficient("centroids", domain, ("DG", 0, (2,)))
+    options = {other: ("Membrane",), "closed": ("Membrane",)}
+    if other == "inlet":
+        options["inlet_value"] = 1.0
+    with pytest.raises(ValueError, match="'Membrane'"):
+        FiniteVolumeNernstPlanck(
+            "V2", ions[0], electrolyte, phi_l, [Region()], G, centroids, **options
+        )
+
+
 def test_diffusion_charge_needs_the_value_of_every_transported_ion(domain):
     electrolyte = Electrolyte("e", domain, vanadium(domain))
     with pytest.raises(ValueError, match="'H'"):

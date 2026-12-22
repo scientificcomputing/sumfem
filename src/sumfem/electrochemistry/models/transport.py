@@ -533,7 +533,8 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
       :math:`\mathbf{G}`, the variation in :math:`\mathbf{G}` of the sum of
       :class:`~sumfem.models.LeastSquaresMisfit`,
       :class:`~sumfem.models.LeastSquaresDirichletMisfit` of the inlet value
-      and :class:`~sumfem.models.LeastSquaresNeumannMisfit` on the walls;
+      and :class:`~sumfem.models.LeastSquaresNeumannMisfit` on the outlets
+      and the closed boundaries;
     - with an inlet, ``"<name>_inlet"``: the two-point flux to the inlet
       value, :class:`~sumfem.models.TwoPointDirichlet`, and
       ``"<name>_inlet_correction"``: its correction,
@@ -543,10 +544,39 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
     - with a flow, ``"<name>_divergence"``: the correction of the divergence of
       the discrete flow, :class:`~sumfem.models.DivergenceCorrection`.
 
-    On the walls, e.g. the current collector, an outlet and closed walls, the
-    diffusion has no flux, and the fit gives :math:`\mathbf{G}` no normal
-    derivative. Boundary facets that are neither inlet nor wall, e.g. a
-    membrane that carries current, have no condition in the fit.
+    The fit takes the normal derivative of :math:`c` on a boundary from the
+    boundary's flux, with the fitted gradient in place of :math:`\nabla c`,
+    see :class:`~sumfem.models.LeastSquaresNeumannMisfit`:
+
+    .. math::
+       :label: fv-nernst-planck-boundary-flux
+
+       \begin{aligned}
+         \mathbf{N} \cdot \mathbf{n} &= -D_\text{eff}\, \mathbf{n} \cdot \mathbf{G}
+           + (\boldsymbol{\beta} \cdot \mathbf{n})\, c.
+       \end{aligned}
+
+    An outlet stops only the diffusive part of this flux, so the drift, e.g.
+    the flow out, still crosses it. A closed boundary, e.g. the current
+    collector, a wall or a membrane that the ion does not cross, stops the
+    whole flux, so the diffusion carries back whatever the drift carries
+    across. The fit therefore imposes
+
+    .. math::
+       :label: fv-nernst-planck-closed
+
+       \begin{aligned}
+         -D_\text{eff}\, \mathbf{n} \cdot \mathbf{G} &= 0
+           && \text{on an outlet}, \\
+         -D_\text{eff}\, \mathbf{n} \cdot \mathbf{G}
+           + (\boldsymbol{\beta} \cdot \mathbf{n})\, c &= 0
+           && \text{on a closed boundary}.
+       \end{aligned}
+
+    Where the drift does not cross the boundary, e.g. on a wall, the two
+    conditions coincide. Boundary facets that are neither inlet, outlet nor
+    closed, e.g. a membrane that a flux of the ion crosses, have no condition
+    in the fit.
 
     Two terms are left to other models:
 
@@ -572,11 +602,15 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
             zero, without advection.
         inlet: Facet markers of the inlet. Empty for none.
         inlet_value: The concentration at the inlet, needed with an inlet.
-        walls: Facet markers of the walls. Empty for none.
+        outlets: Facet markers of the outlets, which the drift leaves without
+            diffusion. Empty for none.
+        closed: Facet markers of the closed boundaries, without flux. Empty
+            for none.
 
     Raises:
-        ValueError: If the ion is not in the electrolyte, or an inlet has no
-            value.
+        ValueError: If the ion is not in the electrolyte, an inlet has no
+            value, or a facet marker is closed and also an inlet or an
+            outlet.
         TypeError: If the ion follows from electroneutrality.
         ComponentError: If the field of the ion is continuous, or of degree
             one or higher, on cells other than simplices, or without
@@ -610,9 +644,16 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
         velocity: ufl.core.expr.Expr | None = None,
         inlet: tuple[str, ...] = (),
         inlet_value: ufl.core.expr.Expr | float | None = None,
-        walls: tuple[str, ...] = (),
+        outlets: tuple[str, ...] = (),
+        closed: tuple[str, ...] = (),
     ):
         check_transported(ion, electrolyte)
+        overlap = set(closed) & (set(inlet) | set(outlets))
+        if overlap:
+            raise ValueError(
+                f"The facet markers {sorted(overlap)} of {name!r} are closed, "
+                "and also an inlet or an outlet."
+            )
         check_discontinuous(
             ion.field, f"The concentration of {ion.name!r}", max_degree=0
         )
@@ -642,11 +683,16 @@ class FiniteVolumeNernstPlanck(ResidualSum, IonTransport):
                     f"{name}_inlet_correction", c, G, diffusivity, centroids, inlet
                 ),
             ]
-            misfit = misfit + LeastSquaresDirichletMisfit(
+            misfit += LeastSquaresDirichletMisfit(
                 f"{name}_fit_inlet", G, c, centroids, value, inlet
             )
-        if walls:
-            misfit = misfit + LeastSquaresNeumannMisfit(f"{name}_fit_walls", G, walls)
+        if outlets:
+            misfit += LeastSquaresNeumannMisfit(f"{name}_fit_outlets", G, outlets)
+        if closed:
+            normal = ufl.dot(drift, ufl.FacetNormal(c.domain))
+            misfit += LeastSquaresNeumannMisfit(
+                f"{name}_fit_closed", G, closed, derivative=normal * c / diffusivity
+            )
         facets = _create_drift_models(name, ion, drift, velocity, inlet, value)
         drifts = [] if facets is None else [facets]
         fit = misfit.to_residual(components, name=f"{name}_gradient")
