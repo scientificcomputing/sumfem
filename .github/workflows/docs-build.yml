@@ -76,6 +76,43 @@ jobs:
         id: install
         run: python3 -m pip install -e .[test,docs] --no-build-isolation
 
+      - name: Fingerprint the FEniCS packages of the image
+        id: fenics
+        # Without a fingerprint, the forms are compiled without a cache
+        continue-on-error: true
+        # The names of FFCx's compiled modules depend on the forms, the options
+        # and the version strings of Basix, UFL and FFCx, which stay the same
+        # between nightly images, so a cache of another image may hold stale
+        # modules. The fingerprint changes with every installed file instead:
+        # it hashes DOLFINx's commit, the records in which pip hashes the files
+        # of each package, and Basix's C++ library, which tabulates the elements
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import hashlib
+          import importlib.metadata
+          import pathlib
+
+          import basix  # noqa: F401
+          import dolfinx
+
+          digest = hashlib.sha256(dolfinx.git_commit_hash.encode())
+          for package in ("fenics-basix", "fenics-ufl", "fenics-ffcx", "fenics-dolfinx"):
+              record = importlib.metadata.distribution(package).read_text("RECORD")
+              digest.update(record.encode())
+          maps = pathlib.Path("/proc/self/maps").read_text().splitlines()
+          for library in sorted({line.split()[-1] for line in maps if "libbasix" in line}):
+              digest.update(pathlib.Path(library).read_bytes())
+          print(f"hash={digest.hexdigest()}")
+          EOF
+
+      - name: Restore the compiled forms of this image
+        id: restore-forms
+        if: ${{ steps.fenics.outputs.hash != '' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/fenics
+          key: compiled-forms-docs-${{ runner.arch }}-${{ steps.fenics.outputs.hash }}
+
       - name: Compile the forms without sum factorization
         # The sum-factorized kernels of quadrilaterals and hexahedra take gcc
         # far longer to compile, and the tests do not need them
@@ -95,6 +132,16 @@ jobs:
       - name: Build the documentation
         id: book
         run: jupyter-book build .
+
+      - name: Save the compiled forms of this image
+        # Also when a test or a page fails, as the forms compiled before are valid
+        if: >-
+          ${{ always() && steps.restore-forms.outcome == 'success'
+          && steps.restore-forms.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/fenics
+          key: ${{ steps.restore-forms.outputs.cache-primary-key }}
 
       - name: Package the HTML
         run: tar -czf "$ASSET" -C _build/html .
