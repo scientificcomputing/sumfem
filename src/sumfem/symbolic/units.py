@@ -14,7 +14,15 @@ The analysis needs a typical magnitude of everything in the equations:
   :attr:`~sumfem.symbolic.terminals.Field.scale`,
 - each domain contributes its
   :attr:`~sumfem.symbolic.domains.Domain.length_scale`,
-- time derivatives ``field.dot`` contribute a reference time, ``time_scale``.
+- time derivatives ``field.dot`` contribute a reference time, ``time_scale``,
+  in seconds: the derivative of a field has the size of the field's scale
+  divided by it.
+
+The reference time is not the length of a simulation. For dimensionless
+groups, it is the time over which the solution changes appreciably, e.g. a
+diffusion time. For the sizes of equations solved one time step at a time, it
+is the step, the default of :class:`~sumfem.solvers.Simulation`, so that the
+change over one step is of order one.
 
 Analyse the semi-discrete system, built without a time-stepping scheme, to
 get Pi groups in terms of the reference time rather than of the time step.
@@ -23,13 +31,16 @@ get Pi groups in terms of the reference time rather than of the time step.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 import typing
 
+import numpy as np
 import sympy
 import sympy.physics.units as syu
 import ufl
 import ufl_units
+from sympy.physics.units.dimensions import Dimension
 from ufl_units import InconsistentDimensions, Quantity, QuantityMixin
 
 from ..error_handling import ComponentError, qualified_name
@@ -91,13 +102,34 @@ def _integration_domain(field: Field, form: ufl.Form) -> Domain:
     return domain
 
 
-def _mapping(form: ufl.Form, domain: Domain, time_scale: float) -> dict:
-    """Reference quantities of the domain, the fields and their time derivatives."""
-    mapping: dict = {
-        domain: Quantity(domain, domain.length_scale, syu.meter, f"L_{domain.name}")
+_ReferenceMap = dict[Domain | ufl.Coefficient, ufl.core.expr.Expr]
+"""The domain and the fields of an equation, each mapped to its reference
+quantity times itself, as ufl-units transforms an equation."""
+
+
+def _mapping(
+    form: ufl.Form,
+    domain: Domain,
+    time_scale: float,
+    reference: typing.Callable[..., Quantity],
+) -> _ReferenceMap:
+    """Map the domain, the fields and their time derivatives to their references.
+
+    Args:
+        form: An equation.
+        domain: The domain the equation is integrated over.
+        time_scale: The reference time of the time derivatives, in seconds.
+        reference: Creates a reference quantity from its domain, scale, unit
+            and symbol, as :class:`ufl_units.Quantity` does, returning the
+            same quantity for the same arguments.
+
+    Returns:
+        The mapping of each object to its reference times itself.
+    """
+    mapping: _ReferenceMap = {
+        domain: reference(domain, domain.length_scale, syu.meter, f"L_{domain.name}")
     }
-    references: dict[int, Quantity] = {}
-    time_reference = Quantity(domain, time_scale, syu.second, "t_ref")
+    time_reference = reference(domain, time_scale, syu.second, "t_ref")
     for c in form.coefficients():
         if isinstance(c, Field):
             field, role = c, None
@@ -105,37 +137,107 @@ def _mapping(form: ufl.Form, domain: Domain, time_scale: float) -> dict:
             field, role = c.field, c.role
         else:
             continue
-        reference = references.get(field.count())
-        if reference is None:
-            reference = Quantity(domain, field.scale, field.unit, f"{field.name}_ref")
-            references[field.count()] = reference
+        field_reference = reference(
+            domain, field.scale, field.unit, f"{field.name}_ref"
+        )
         if role is FieldRole.DOT:
-            mapping[c] = reference / time_reference * c
+            mapping[c] = field_reference / time_reference * c
         else:
-            mapping[c] = reference * c
+            mapping[c] = field_reference * c
     for c in form.coefficients():
         if isinstance(c, TimeDerivative):
             # A time derivative has the dimension of its expression per time
-            fields = {}
-            for field in c.fields:
-                reference = references.get(field.count())
-                if reference is None:
-                    reference = Quantity(
-                        domain, field.scale, field.unit, f"{field.name}_ref"
-                    )
-                    references[field.count()] = reference
-                fields[field] = reference * field
+            fields = {
+                f: reference(domain, f.scale, f.unit, f"{f.name}_ref") * f
+                for f in c.fields
+            }
             mapping[c] = ufl.replace(c.expression, fields) / time_reference
     return mapping
 
 
-def _quantities(
-    field: Field, form: ufl.Form, time_scale: float
-) -> tuple[list[QuantityMixin], dict]:
-    """The quantities of an equation, and the mapping."""
-    domain = _integration_domain(field, form)
-    mapping = _mapping(form, domain, time_scale)
-    return ufl_units.collect_quantities(form, mapping=mapping), mapping
+def _analysed_equations(
+    system: System, time_scale: float
+) -> typing.Iterator[tuple[Field, ufl.Form, list[QuantityMixin], _ReferenceMap]]:
+    """Give each equation of a system with its quantities and mapping.
+
+    The equations share their reference quantities.
+
+    Args:
+        system: The system.
+        time_scale: The reference time of the time derivatives, in seconds.
+
+    Yields:
+        The unknown, the equation, its quantities and the mapping of its
+        fields and domain to their references.
+    """
+    # Each quantity converts its unit with sympy, which is slow, so the
+    # equations share them
+    reference = functools.cache(Quantity)
+    for field, form in _equations(system):
+        domain = _integration_domain(field, form)
+        mapping = _mapping(form, domain, time_scale, reference)
+        quantities = ufl_units.collect_quantities(form, mapping=mapping)
+        yield field, form, quantities, mapping
+
+
+def _factorize(
+    field: Field,
+    form: ufl.Form,
+    quantities: list[QuantityMixin],
+    mapping: _ReferenceMap,
+) -> ufl_units.FactorizedExpr:
+    """Factorize an equation, or one of its terms.
+
+    Args:
+        field: The unknown of the equation.
+        form: The equation, or one of its terms.
+        quantities: The quantities of the equation.
+        mapping: The mapping of the equation's fields and domain to their
+            references.
+
+    Returns:
+        The factorized form.
+
+    Raises:
+        UnitError: If the form is dimensionally inconsistent.
+    """
+    try:
+        return ufl_units.factorize(form, quantities, mapping=mapping)
+    except InconsistentDimensions as error:
+        raise UnitError(
+            f"The equation for {field.name!r} is dimensionally inconsistent. {error}"
+        ) from error
+
+
+_EXPONENT_TOLERANCE = 1e-12
+"""The tolerance of comparing exponents of base dimensions. UFL holds a
+literal exponent such as 1/3 as the nearest float, so exponents built from it
+agree up to rounding only, as in ufl-units."""
+
+
+def _same_dimension(
+    first: np.ndarray, other: np.ndarray, quantities: list[QuantityMixin]
+) -> bool:
+    """Whether two exponent vectors of quantities carry the same dimension.
+
+    Args:
+        first: The exponent of each quantity in one term.
+        other: The exponent of each quantity in another term.
+        quantities: The quantities.
+
+    Returns:
+        Whether the exponents of every base dimension agree, up to
+        :data:`_EXPONENT_TOLERANCE`.
+    """
+    difference: dict[Dimension, float] = {}
+    for quantity, exponent in zip(quantities, other - first, strict=True):
+        for dimension, power in quantity.dimensional_dependencies.items():
+            difference[dimension] = difference.get(dimension, 0.0) + float(
+                exponent
+            ) * float(power)
+    return all(
+        math.isclose(d, 0.0, abs_tol=_EXPONENT_TOLERANCE) for d in difference.values()
+    )
 
 
 def equation_dimensions(
@@ -145,14 +247,17 @@ def equation_dimensions(
 
     Args:
         system: The system.
-        time_scale: Reference time in seconds, for time derivatives.
+        time_scale: The reference time of the time derivatives, in seconds:
+            the derivative of a field has the size of its scale divided by
+            it. Not the length of a simulation, but the time over which the
+            solution changes appreciably, e.g. a diffusion time, or the time
+            step for equations solved one step at a time.
 
     Raises:
         UnitError: If an equation is dimensionally inconsistent.
     """
     dimensions = {}
-    for field, form in _equations(system):
-        quantities, mapping = _quantities(field, form, time_scale)
+    for field, form, quantities, mapping in _analysed_equations(system, time_scale):
         try:
             dimensions[field.name] = ufl_units.get_dimension(
                 form, quantities, mapping=mapping
@@ -170,20 +275,17 @@ def check_units(system: System, time_scale: float = 1.0) -> None:
 
     Args:
         system: The system.
-        time_scale: Reference time in seconds, for time derivatives.
+        time_scale: The reference time of the time derivatives, in seconds:
+            the derivative of a field has the size of its scale divided by
+            it. Not the length of a simulation, but the time over which the
+            solution changes appreciably, e.g. a diffusion time, or the time
+            step for equations solved one step at a time.
 
     Raises:
         UnitError: Naming the first dimensionally inconsistent equation.
     """
-    for field, form in _equations(system):
-        quantities, mapping = _quantities(field, form, time_scale)
-        try:
-            ufl_units.factorize(form, quantities, mapping=mapping)
-        except InconsistentDimensions as error:
-            raise UnitError(
-                f"The equation for {field.name!r} is dimensionally inconsistent. "
-                f"{error}"
-            ) from error
+    for field, form, quantities, mapping in _analysed_equations(system, time_scale):
+        _factorize(field, form, quantities, mapping)
 
 
 def equation_scales(system: System, time_scale: float = 1.0) -> dict[str, float]:
@@ -197,35 +299,43 @@ def equation_scales(system: System, time_scale: float = 1.0) -> dict[str, float]
 
     Args:
         system: The system.
-        time_scale: Reference time in seconds, for time derivatives.
+        time_scale: The reference time of the time derivatives, in seconds:
+            the derivative of a field has the size of its scale divided by
+            it. Not the length of a simulation, but the time over which the
+            solution changes appreciably, e.g. a diffusion time, or the time
+            step for equations solved one step at a time.
 
     Raises:
         UnitError: If an equation is dimensionally inconsistent.
     """
-    # Terms of different dimension have no common size
-    check_units(system, time_scale)
     scales = {}
-    for field, form in _equations(system):
-        quantities, mapping = _quantities(field, form, time_scale)
-        sizes = []
+    for field, form, quantities, mapping in _analysed_equations(system, time_scale):
+        # Each term is factorized once, for its size, and the terms of an
+        # equation must agree in dimension, which also checks the units
+        sizes, factors = [], []
         for integral in form.integrals():
-            try:
-                term = ufl_units.factorize(
-                    ufl.Form([integral]), quantities, mapping=mapping
-                )
-            except InconsistentDimensions as error:
-                raise UnitError(
-                    f"A term of the equation for {field.name!r} is dimensionally "
-                    f"inconsistent. {error}"
-                ) from error
-            if term.factor is not None:
-                sizes.append(
-                    abs(
-                        math.prod(
-                            float(q.factor) ** float(e)
-                            for q, e in zip(quantities, term.factor, strict=True)
-                        )
+            term = _factorize(field, ufl.Form([integral]), quantities, mapping)
+            if term.factor is None:
+                continue
+            sizes.append(
+                abs(
+                    math.prod(
+                        float(q.factor) ** float(e)
+                        for q, e in zip(quantities, term.factor, strict=True)
                     )
+                )
+            )
+            factors.append(term.factor)
+        for factor in factors[1:]:
+            if not _same_dimension(factors[0], factor, quantities):
+                first, other = (
+                    ufl_units.expand(f, [q.dimension for q in quantities])
+                    for f in (factors[0], factor)
+                )
+                raise UnitError(
+                    f"The equation for {field.name!r} is dimensionally "
+                    f"inconsistent. Its terms have the dimensions {first} and "
+                    f"{other}."
                 )
         scales[field.name] = max(sizes, default=1.0) or 1.0
     return scales
@@ -268,7 +378,11 @@ def pi_groups(
 
     Args:
         system: The system.
-        time_scale: Reference time in seconds, for time derivatives.
+        time_scale: The reference time of the time derivatives, in seconds:
+            the derivative of a field has the size of its scale divided by
+            it. Not the length of a simulation, but the time over which the
+            solution changes appreciably, e.g. a diffusion time, or the time
+            step for equations solved one step at a time.
         repeating: The quantities to build every group from, given by the
             objects whose scales the analysis uses: a
             :class:`~sumfem.symbolic.Domain` for its ``length_scale``, a
@@ -296,8 +410,7 @@ def pi_groups(
             # [PiGroup(expression=L_domain**2*q/(T_ref*kappa), value=...)]
     """
     by_symbol: dict[str, QuantityMixin] = {}
-    for field, form in _equations(system):
-        quantities, _ = _quantities(field, form, time_scale)
+    for _, _, quantities, _ in _analysed_equations(system, time_scale):
         for quantity in quantities:
             by_symbol.setdefault(str(quantity.symbol), quantity)
     if not repeating:

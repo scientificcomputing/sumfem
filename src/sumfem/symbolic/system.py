@@ -627,8 +627,12 @@ def build_system(
             their SI values. :attr:`System.equation_scales` records the sizes.
             This checks units too, since the sizes are only meaningful for
             consistent equations.
-        time_scale: Reference time in seconds for time derivatives, used by
-            the unit check and the equation sizes.
+        time_scale: The reference time of the time derivatives, in seconds,
+            for the unit check and the equation sizes: the derivative of a
+            field has the size of its scale divided by it. Not the length of
+            a simulation, but the time over which the solution changes
+            appreciably, e.g. a diffusion time, or the time step for
+            equations solved one step at a time.
 
     Raises:
         SystemBuildError: If the component has no equations, if a hand-written

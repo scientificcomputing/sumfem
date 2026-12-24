@@ -177,6 +177,28 @@ def test_repeating_quantities_must_make_up_the_others(rod, repeating, message):
         pi_groups(system, repeating=repeating)
 
 
+class RoundedPowers(Residual):
+    """``c^0.1 c^0.2 + c^0.3``, two terms whose exponents of ``c`` agree up to
+    the rounding of floats only."""
+
+    def __init__(self, name, c):
+        super().__init__(name)
+        self.c = c
+
+    def residual(self):
+        c = self.c
+        dx = ufl.Measure("dx", domain=c.domain)
+        return c**0.1 * c**0.2 * c.v * dx + c**0.3 * c.v * dx(1)
+
+
+def test_equation_scales_accept_exponents_equal_up_to_rounding(rod):
+    c = Field("c", rod, ("Lagrange", 1), unit=syu.m, scale=2.0)
+    system = build_system(RoundedPowers("powers", c))
+    check_units(system)
+    # Both terms are c_ref^0.3 L
+    assert equation_scales(system) == {"c": pytest.approx(2.0**0.3 * 0.05)}
+
+
 def test_equation_scales_use_the_largest_term(rod):
     T = Field("T", rod, ("Lagrange", 1), unit=syu.K, scale=10.0)
     scales = equation_scales(build_system(HeatConduction("heat", T)))
