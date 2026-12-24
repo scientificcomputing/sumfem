@@ -242,6 +242,62 @@ def test_condensing_the_gradients_takes_the_same_steps(factorize_equations, tmp_
     assert plain["petsc_options"]["pc_type"] == "lu"
 
 
+def test_field_splits_reach_the_solver(tmp_path):
+    """A field-split preconditioner with LU on each split makes GMRES solve
+    each step to its tolerance, so the steps are those of LU on the whole
+    system, and the metadata records the splits."""
+    model, u, G, maps = create_transient_corrected_scheme()
+    directory = shared_directory(tmp_path)
+    iterative = {
+        "ksp_type": "gmres",
+        "ksp_rtol": 1e-13,
+        "ksp_atol": 0.0,
+        "pc_type": "fieldsplit",
+        "pc_fieldsplit_type": "multiplicative",
+        "fieldsplit_values_pc_type": "lu",
+        "fieldsplit_gradient_pc_type": "lu",
+    }
+    splits = {"values": [u], "gradient": [G]}
+    solutions = []
+    for name, options, field_splits in (
+        ("lu", None, None),
+        ("split", iterative, splits),
+    ):
+        disc = discretize([], maps)
+        simulation = Simulation(
+            disc,
+            model,
+            clock=Clock(u.domain, dt=0.1),
+            scheme=BDF(2),
+            petsc_options=options,
+            field_splits=field_splits,
+            output=Output(directory / name, fields=("u",)),
+        )
+        with simulation:
+            simulation.run(num_steps=3)
+        solutions.append([disc.function(f).x.array.copy() for f in (u, G)])
+    for got, expected in zip(solutions[1], solutions[0], strict=True):
+        assert np.allclose(
+            got, expected, rtol=1e-10, atol=1e-12 * np.abs(expected).max()
+        )
+
+    MPI.COMM_WORLD.barrier()
+    metadata = json.loads((directory / "split" / "metadata.json").read_text())
+    assert metadata["model"]["field_splits"] == {"values": ["u"], "gradient": ["G"]}
+    plain = json.loads((directory / "lu" / "metadata.json").read_text())
+    assert plain["model"]["field_splits"] is None
+
+    with pytest.raises(ValueError, match="no other splits"):
+        Simulation(
+            discretize([], maps),
+            model,
+            clock=Clock(u.domain, dt=0.1),
+            scheme=BDF(2),
+            condensed=[G],
+            field_splits=splits,
+        )
+
+
 def test_run_until_stops_when_the_criterion_holds(toy, square, sides):
     """A run stops at the first step where the criterion holds, or raises."""
     domain = Domain("cell", "triangle")

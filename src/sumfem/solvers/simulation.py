@@ -108,6 +108,9 @@ class Simulation:
         condensed: Unknowns that each Newton step eliminates before its
             solve, e.g. least-squares gradients, see
             :class:`~sumfem.solvers.solver.CondensingSolver`. None by default.
+        field_splits: The unknowns of each split of a field-split
+            preconditioner, by the split's name, see
+            :class:`~sumfem.solvers.solver.Solver`. ``None`` for no splits.
 
     The simulation declares on the discretization what it creates: the
     clock, the system with the terminals of the time-stepping scheme, and
@@ -115,8 +118,10 @@ class Simulation:
 
     Raises:
         ValueError: Without a clock, if the model has time derivatives but
-            no scheme is given, or if the condensed unknowns are not valid,
-            see :class:`~sumfem.solvers.solver.CondensingSolver`.
+            no scheme is given, if the condensed unknowns are not valid,
+            see :class:`~sumfem.solvers.solver.CondensingSolver`, if the field
+            splits are not valid, see :class:`~sumfem.solvers.solver.Solver`,
+            or if both are given.
     """
 
     _discretization: Discretization
@@ -136,6 +141,9 @@ class Simulation:
 
     _condensed: tuple[str, ...]
     """The names of the unknowns the solver condenses."""
+
+    _field_splits: dict[str, list[str]] | None
+    """The names of the unknowns of each field split, if any."""
 
     _output: Output | None
     """Where and what to write, if anything."""
@@ -169,6 +177,7 @@ class Simulation:
         factorize_equations: bool = False,
         time_scale: float | None = None,
         condensed: Sequence[symbolic.Field] = (),
+        field_splits: Mapping[str, Sequence[symbolic.Field]] | None = None,
     ):
         if clock is None:
             raise ValueError(
@@ -180,7 +189,18 @@ class Simulation:
         self._clock = clock
         self._scheme = scheme
         self._output = output
+        if condensed and field_splits is not None:
+            raise ValueError(
+                "Condensing unknowns sets the field splits of the condensed "
+                "unknowns and the rest, so no other splits can be given."
+            )
         self._condensed = tuple(field.name for field in condensed)
+        self._field_splits = None
+        if field_splits is not None:
+            self._field_splits = {
+                split: [field.name for field in fields]
+                for split, fields in field_splits.items()
+            }
         self._started = False
         self._steps_taken = 0
         self._step_sizes = []
@@ -217,7 +237,13 @@ class Simulation:
                 discretization[system], condensed, bcs, petsc_options, kind=kind
             )
         else:
-            self._solver = Solver(discretization[system], bcs, petsc_options, kind=kind)
+            self._solver = Solver(
+                discretization[system],
+                bcs,
+                petsc_options,
+                kind=kind,
+                field_splits=field_splits,
+            )
 
     @property
     def discretization(self) -> Discretization:
@@ -408,6 +434,7 @@ class Simulation:
                 "summands": [m.name for m in self._model.components],
                 "unknowns": [f.name for f in system.unknowns],
                 "condensed": list(self._condensed),
+                "field_splits": self._field_splits,
                 "known_coefficients": list(system.known_coefficients),
                 "equation_scales": dict(system.equation_scales),
             },
