@@ -43,10 +43,10 @@
 # of the electrons in the film $\Omega$ is
 #
 # $$
-#   -\nabla \cdot \left( \kappa_e \nabla T_e \right) + G (T_e - T_l) = S,
+#   -\nabla \cdot \left( \kappa_e \nabla T_e \right) + g (T_e - T_l) = S,
 # $$ (segregated-strong-first)
 #
-# with the coupling constant $G$ and the absorbed laser power $S$. Below a
+# with the coupling constant $g$ and the absorbed laser power $S$. Below a
 # critical temperature, the electron conductivity grows with the electron
 # temperature and falls with the lattice temperature {cite}`Bonn2000`,
 #
@@ -59,7 +59,7 @@
 # conduction term {cite}`Bonn2000`:
 #
 # $$
-#   -G (T_e - T_l) + h (T_l - T_0) = 0,
+#   -g (T_e - T_l) + h (T_l - T_0) = 0,
 # $$ (segregated-strong-second)
 #
 # with the heat transfer coefficient $h$ to the substrate and the substrate
@@ -76,13 +76,13 @@
 #
 # $$
 #   F_e(T_e, T_l; v_e) = \int_\Omega \kappa_e \nabla T_e \cdot \nabla v_e
-#   + G (T_e - T_l) v_e - S v_e \,\mathrm{d}x,
+#   + g (T_e - T_l) v_e - S v_e \,\mathrm{d}x,
 # $$ (segregated-first)
 #
 # and that of $T_l$, with the test function $v_l$, is
 #
 # $$
-#   F_l(T_e, T_l; v_l) = \int_\Omega - G (T_e - T_l) v_l
+#   F_l(T_e, T_l; v_l) = \int_\Omega - g (T_e - T_l) v_l
 #   + h (T_l - T_0) v_l \,\mathrm{d}x.
 # $$ (segregated-second)
 #
@@ -134,13 +134,13 @@ from sumfem.models import Diffusion, RateReaction, Source
 # The film is the unit square, and the temperatures are linear Lagrange
 # fields on it. We scale the temperatures by the substrate temperature and
 # choose all coefficients of order one, so the model is dimensionless. The
-# coupling constant $G$ is a parameter, so that we can change it on the
+# coupling constant $g$ is a parameter, so that we can change it on the
 # discretization later. The laser spot sits in the centre of the film.
 
 domain = symbolic.Domain("film", "triangle")
 T_e = symbolic.Field("T_e", domain, ("Lagrange", 1))
 T_l = symbolic.Field("T_l", domain, ("Lagrange", 1))
-G = symbolic.Parameter("G", domain, default=1.0)
+g = symbolic.Parameter("g", domain, default=1.0)
 kappa_0 = 1.0
 h, T_0 = 1.0, 1.0
 x = ufl.SpatialCoordinate(domain)
@@ -153,7 +153,7 @@ S = 5.0 * ufl.exp(-20.0 * ((x[0] - 0.5) ** 2 + (x[1] - 0.5) ** 2))
 
 model = (
     Diffusion("electron_conduction", T_e, kappa_0 * T_e / T_l)
-    + RateReaction("exchange", {T_e: 1}, {T_l: 1}, rate=G * (T_e - T_l))
+    + RateReaction("exchange", {T_e: 1}, {T_l: 1}, rate=g * (T_e - T_l))
     + RateReaction("substrate", {T_l: 1}, {}, rate=h * (T_l - T_0))
     + Source("laser", T_e, S)
 )
@@ -239,11 +239,11 @@ disc = discrete.discretize([model, first, second], maps)
 #     &= \int_\Omega \kappa_e \nabla \delta T_e \cdot \nabla v_e
 #       + \frac{\partial \kappa_e}{\partial T_e} \delta T_e
 #         \nabla T_e \cdot \nabla v_e
-#       + G \, \delta T_e \, v_e \,\mathrm{d}x, \\
+#       + g \, \delta T_e \, v_e \,\mathrm{d}x, \\
 #     \frac{\partial F_e}{\partial T_l}[\delta T_l; v_e]
 #     &= \int_\Omega \frac{\partial \kappa_e}{\partial T_l} \delta T_l
 #         \nabla T_e \cdot \nabla v_e
-#       - G \, \delta T_l \, v_e \,\mathrm{d}x.
+#       - g \, \delta T_l \, v_e \,\mathrm{d}x.
 #   \end{aligned}
 # $$ (segregated-jacobian-first)
 #
@@ -253,9 +253,9 @@ disc = discrete.discretize([model, first, second], maps)
 # $$
 #   \begin{aligned}
 #     \frac{\partial F_l}{\partial T_e}[\delta T_e; v_l]
-#     &= -\int_\Omega G \, \delta T_e \, v_l \,\mathrm{d}x, \\
+#     &= -\int_\Omega g \, \delta T_e \, v_l \,\mathrm{d}x, \\
 #     \frac{\partial F_l}{\partial T_l}[\delta T_l; v_l]
-#     &= \int_\Omega (G + h) \, \delta T_l \, v_l \,\mathrm{d}x.
+#     &= \int_\Omega (g + h) \, \delta T_l \, v_l \,\mathrm{d}x.
 #   \end{aligned}
 # $$ (segregated-jacobian-second)
 #
@@ -360,10 +360,10 @@ print(
 # multiplies the change of the previous iteration by the contraction
 #
 # $$
-#   \rho := \frac{G}{G + h},
+#   \rho := \frac{g}{g + h},
 # $$ (segregated-contraction)
 #
-# with the coupling constant $G$ of the exchange and the heat transfer
+# with the coupling constant $g$ of the exchange and the heat transfer
 # coefficient $h$ to the substrate, from {eq}`segregated-strong-second`.
 # Because the edges are insulated, conduction does not change the means. The
 # exchange and the loss to the substrate alone therefore decide how fast the
@@ -387,14 +387,14 @@ print(
 # previous $T_l$:
 #
 # $$
-#   G (\bar T_e^{n+1} - \bar T_l^n) = \bar S.
+#   g (\bar T_e^{n+1} - \bar T_l^n) = \bar S.
 # $$ (segregated-mean-first)
 #
 # The second stage with $v_l = 1$ relates the means of the new $T_e$ and the
 # new $T_l$:
 #
 # $$
-#   -G \bar T_e^{n+1} + (G + h) \bar T_l^{n+1} = h T_0.
+#   -g \bar T_e^{n+1} + (g + h) \bar T_l^{n+1} = h T_0.
 # $$ (segregated-mean-second)
 #
 # These balances involve only the means, so they hold exactly, even though
@@ -411,8 +411,8 @@ print(
 # $n$ and $n + 1$ and subtract the first from the second:
 #
 # $$
-#   -G \left( \bar T_e^{n+1} - \bar T_e^n \right)
-#   + (G + h) \left( \bar T_l^{n+1} - \bar T_l^n \right) = 0.
+#   -g \left( \bar T_e^{n+1} - \bar T_e^n \right)
+#   + (g + h) \left( \bar T_l^{n+1} - \bar T_l^n \right) = 0.
 # $$ (segregated-mean-change-second)
 #
 # We solve {eq}`segregated-mean-change-second` for the change of the mean
@@ -422,8 +422,8 @@ print(
 # $$
 #   \begin{aligned}
 #     \bar T_l^{n+1} - \bar T_l^n
-#     &= \frac{G}{G + h} \left( \bar T_e^{n+1} - \bar T_e^n \right) \\
-#     &= \frac{G}{G + h} \left( \bar T_l^n - \bar T_l^{n-1} \right).
+#     &= \frac{g}{g + h} \left( \bar T_e^{n+1} - \bar T_e^n \right) \\
+#     &= \frac{g}{g + h} \left( \bar T_l^n - \bar T_l^{n-1} \right).
 #   \end{aligned}
 # $$ (segregated-mean-change)
 #
@@ -432,80 +432,9 @@ print(
 # about the rest of the fields, and the loop measures the change of the
 # whole fields.
 #
-# To find the rate of the whole fields, we first take a linear system of two
-# fields with the coefficient vectors $\mathbf{u}$ and $\mathbf{v}$:
-#
-# $$
-#   \begin{bmatrix} A_{uu} & A_{uv} \\ A_{vu} & A_{vv} \end{bmatrix}
-#   \begin{bmatrix} \mathbf{u} \\ \mathbf{v} \end{bmatrix}
-#   = \begin{bmatrix} \mathbf{f}_u \\ \mathbf{f}_v \end{bmatrix}.
-# $$ (segregated-block-system)
-#
-# Block Gauss–Seidel solves the first block row for $\mathbf{u}$ with the
-# previous $\mathbf{v}$, and then the second block row for $\mathbf{v}$ with
-# the new $\mathbf{u}$:
-#
-# $$
-#   \begin{aligned}
-#     A_{uu} \mathbf{u}^{n+1} &= \mathbf{f}_u - A_{uv} \mathbf{v}^n, \\
-#     A_{vv} \mathbf{v}^{n+1} &= \mathbf{f}_v - A_{vu} \mathbf{u}^{n+1}.
-#   \end{aligned}
-# $$ (segregated-block-stages)
-#
-# As for the means, we write {eq}`segregated-block-stages` for the
-# iterations $n$ and $n + 1$ and subtract the first from the second. The
-# changes $\boldsymbol{\delta}_u^{n+1} := \mathbf{u}^{n+1} - \mathbf{u}^n$
-# and $\boldsymbol{\delta}_v^{n+1} := \mathbf{v}^{n+1} - \mathbf{v}^n$ then
-# satisfy
-#
-# $$
-#   \begin{aligned}
-#     A_{uu} \boldsymbol{\delta}_u^{n+1} &= -A_{uv} \boldsymbol{\delta}_v^n, \\
-#     A_{vv} \boldsymbol{\delta}_v^{n+1} &= -A_{vu} \boldsymbol{\delta}_u^{n+1}.
-#   \end{aligned}
-# $$ (segregated-block-changes)
-#
-# For $n \geq 1$, the second equation of {eq}`segregated-block-changes`
-# gives the change of $\mathbf{v}$ in terms of the change of $\mathbf{u}$
-# in the same iteration:
-#
-# $$
-#   \boldsymbol{\delta}_v^{n+1}
-#   = -A_{vv}^{-1} A_{vu} \boldsymbol{\delta}_u^{n+1}.
-# $$ (segregated-block-change-v)
-#
-# We insert {eq}`segregated-block-change-v` into the first equation of
-# {eq}`segregated-block-changes` for the next iteration, $n + 2$:
-#
-# $$
-#   \begin{aligned}
-#     A_{uu} \boldsymbol{\delta}_u^{n+2}
-#     &= -A_{uv} \boldsymbol{\delta}_v^{n+1} \\
-#     &= A_{uv} A_{vv}^{-1} A_{vu} \boldsymbol{\delta}_u^{n+1}.
-#   \end{aligned}
-# $$ (segregated-block-change-u)
-#
-# We multiply {eq}`segregated-block-change-u` by $A_{uu}^{-1}$. Each
-# iteration then multiplies the change of $\mathbf{u}$ by a matrix $C$:
-#
-# $$
-#   \begin{aligned}
-#     \boldsymbol{\delta}_u^{n+2} &= C \boldsymbol{\delta}_u^{n+1}, \\
-#     C &:= A_{uu}^{-1} A_{uv} A_{vv}^{-1} A_{vu}.
-#   \end{aligned}
-# $$ (segregated-coupling-product)
-#
-# {cite}`Keyes2013` (Section 3.1.2) call $C$ the product of the coupling
-# blocks. The matrix in {eq}`segregated-block-change-v` does not depend on
-# $n$, so the change of $\mathbf{v}$ follows the change of $\mathbf{u}$ and
-# shrinks at least as fast.
-#
-# Our stages are nonlinear, because the conductivity
-# {eq}`segregated-conductivity` depends on both temperatures. With the
-# residual vectors {eq}`segregated-residual-vectors`, the first stage solves
-# $\mathbf{F}_e$ for $\mathbf{T}_e$ with the previous $\mathbf{T}_l$, and
-# the second stage solves $\mathbf{F}_l$ for $\mathbf{T}_l$ with the new
-# $\mathbf{T}_e$:
+# To find the rate of the whole fields, we write the stages
+# {eq}`segregated-gauss-seidel` with the residual vectors
+# {eq}`segregated-residual-vectors`:
 #
 # $$
 #   \begin{aligned}
@@ -514,53 +443,117 @@ print(
 #   \end{aligned}
 # $$ (segregated-nonlinear-stages)
 #
-# We write the first stage for the iterations $n$ and $n + 1$, subtract the
-# first from the second, and expand the difference in a Taylor series about
-# $(\mathbf{T}_e^n, \mathbf{T}_l^{n-1})$, with the blocks
-# {eq}`segregated-jacobian-blocks` evaluated there. With the changes
-# $\boldsymbol{\delta}_e^{n+1} := \mathbf{T}_e^{n+1} - \mathbf{T}_e^n$ and
-# $\boldsymbol{\delta}_l^{n+1} := \mathbf{T}_l^{n+1} - \mathbf{T}_l^n$,
-# this expansion reads
+# The solution $(\mathbf{T}_e^*, \mathbf{T}_l^*)$ of the coupled model
+# satisfies
+#
+# $$
+#   \begin{aligned}
+#     \mathbf{F}_e(\mathbf{T}_e^*, \mathbf{T}_l^*) &= \mathbf{0}, \\
+#     \mathbf{F}_l(\mathbf{T}_e^*, \mathbf{T}_l^*) &= \mathbf{0}.
+#   \end{aligned}
+# $$ (segregated-solution)
+#
+# We write each iterate as the solution plus its error:
+#
+# $$
+#   \begin{aligned}
+#     \mathbf{T}_e^n &= \mathbf{T}_e^* + \mathbf{e}_e^n, \\
+#     \mathbf{T}_l^n &= \mathbf{T}_l^* + \mathbf{e}_l^n.
+#   \end{aligned}
+# $$ (segregated-errors)
+#
+# The blocks {eq}`segregated-jacobian-blocks` of the Jacobian at the
+# solution are fixed matrices:
+#
+# $$
+#   \begin{aligned}
+#     A_{ee} &:= J_{ee}(\mathbf{T}_e^*, \mathbf{T}_l^*), &
+#     A_{el} &:= J_{el}(\mathbf{T}_e^*, \mathbf{T}_l^*), \\
+#     A_{le} &:= J_{le}(\mathbf{T}_e^*, \mathbf{T}_l^*), &
+#     A_{ll} &:= J_{ll}(\mathbf{T}_e^*, \mathbf{T}_l^*).
+#   \end{aligned}
+# $$ (segregated-blocks-at-solution)
+#
+# We insert {eq}`segregated-errors` into the first equation of
+# {eq}`segregated-nonlinear-stages` and expand it in a Taylor series about
+# the solution, in the direction $(\mathbf{e}_e^{n+1}, \mathbf{e}_l^n)$. By
+# {eq}`segregated-solution`, the term of order zero vanishes:
 #
 # $$
 #   \begin{aligned}
 #     \mathbf{0}
-#     &= \mathbf{F}_e(\mathbf{T}_e^{n+1}, \mathbf{T}_l^n)
-#       - \mathbf{F}_e(\mathbf{T}_e^n, \mathbf{T}_l^{n-1}) \\
-#     &= J_{ee} \boldsymbol{\delta}_e^{n+1}
-#       + J_{el} \boldsymbol{\delta}_l^n
-#       + \mathcal{O}\left( \lVert \boldsymbol{\delta} \rVert^2 \right).
+#     &= \mathbf{F}_e(\mathbf{T}_e^* + \mathbf{e}_e^{n+1},
+#       \mathbf{T}_l^* + \mathbf{e}_l^n) \\
+#     &= \mathbf{F}_e(\mathbf{T}_e^*, \mathbf{T}_l^*)
+#       + A_{ee} \mathbf{e}_e^{n+1} + A_{el} \mathbf{e}_l^n
+#       + \mathcal{O}\left( \lVert \mathbf{e} \rVert^2 \right) \\
+#     &= A_{ee} \mathbf{e}_e^{n+1} + A_{el} \mathbf{e}_l^n
+#       + \mathcal{O}\left( \lVert \mathbf{e} \rVert^2 \right).
 #   \end{aligned}
 # $$ (segregated-taylor-first)
 #
-# The second stage gives, in the same way, an expansion about
-# $(\mathbf{T}_e^n, \mathbf{T}_l^n)$:
-#
-# $$
-#   \mathbf{0}
-#   = J_{le} \boldsymbol{\delta}_e^{n+1}
-#     + J_{ll} \boldsymbol{\delta}_l^{n+1}
-#     + \mathcal{O}\left( \lVert \boldsymbol{\delta} \rVert^2 \right).
-# $$ (segregated-taylor-second)
-#
-# Near the solution $(\mathbf{T}_e^*, \mathbf{T}_l^*)$, the Jacobians in
-# {eq}`segregated-taylor-first` and {eq}`segregated-taylor-second` differ
-# from those at the solution by terms of the order of the distance to the
-# solution. Replacing them therefore adds only products of two small
-# quantities. Without these terms, the changes satisfy
-# {eq}`segregated-block-changes` with $\mathbf{u} = \mathbf{T}_e$,
-# $\mathbf{v} = \mathbf{T}_l$, and the blocks
-# {eq}`segregated-jacobian-blocks` of the Jacobian of Newton's method at the
-# solution:
+# In the same way, we insert {eq}`segregated-errors` into the second
+# equation of {eq}`segregated-nonlinear-stages` and expand it about the
+# solution, in the direction $(\mathbf{e}_e^{n+1}, \mathbf{e}_l^{n+1})$:
 #
 # $$
 #   \begin{aligned}
-#     A_{uu} &:= J_{ee}(\mathbf{T}_e^*, \mathbf{T}_l^*), &
-#     A_{uv} &:= J_{el}(\mathbf{T}_e^*, \mathbf{T}_l^*), \\
-#     A_{vu} &:= J_{le}(\mathbf{T}_e^*, \mathbf{T}_l^*), &
-#     A_{vv} &:= J_{ll}(\mathbf{T}_e^*, \mathbf{T}_l^*).
+#     \mathbf{0}
+#     &= \mathbf{F}_l(\mathbf{T}_e^* + \mathbf{e}_e^{n+1},
+#       \mathbf{T}_l^* + \mathbf{e}_l^{n+1}) \\
+#     &= A_{le} \mathbf{e}_e^{n+1} + A_{ll} \mathbf{e}_l^{n+1}
+#       + \mathcal{O}\left( \lVert \mathbf{e} \rVert^2 \right).
 #   \end{aligned}
-# $$ (segregated-blocks-at-solution)
+# $$ (segregated-taylor-second)
+#
+# Near the solution, the errors are small, and we drop the terms of second
+# order. For a constant conductivity, both stages are linear, and these
+# terms vanish. The second relation, {eq}`segregated-taylor-second`, then
+# gives the error of $\mathbf{T}_l$ in terms of the error of $\mathbf{T}_e$
+# in the same iteration:
+#
+# $$
+#   \mathbf{e}_l^{n+1} = -A_{ll}^{-1} A_{le} \mathbf{e}_e^{n+1}.
+# $$ (segregated-error-l)
+#
+# We insert {eq}`segregated-error-l` into the first relation,
+# {eq}`segregated-taylor-first`, for the next iteration, $n + 2$:
+#
+# $$
+#   \begin{aligned}
+#     A_{ee} \mathbf{e}_e^{n+2}
+#     &= -A_{el} \mathbf{e}_l^{n+1} \\
+#     &= A_{el} A_{ll}^{-1} A_{le} \mathbf{e}_e^{n+1}.
+#   \end{aligned}
+# $$ (segregated-error-e)
+#
+# We multiply {eq}`segregated-error-e` from the left by $A_{ee}^{-1}$. Each
+# iteration then multiplies the error of $\mathbf{T}_e$ by a matrix $C$:
+#
+# $$
+#   \begin{aligned}
+#     \mathbf{e}_e^{n+2} &= C \mathbf{e}_e^{n+1}, \\
+#     C &:= A_{ee}^{-1} A_{el} A_{ll}^{-1} A_{le}.
+#   \end{aligned}
+# $$ (segregated-coupling-product)
+#
+# {cite}`Keyes2013` (Section 3.1.2) call $C$ the product of the coupling
+# blocks of a linear system. The matrix in {eq}`segregated-error-l` does not
+# depend on $n$, so the error of $\mathbf{T}_l$ follows the error of
+# $\mathbf{T}_e$ and shrinks at least as fast.
+#
+# The loop measures changes, which are differences of errors. By
+# {eq}`segregated-coupling-product`, they contract by the same matrix:
+#
+# $$
+#   \begin{aligned}
+#     \boldsymbol{\delta}_e^{n+2}
+#     &:= \mathbf{T}_e^{n+2} - \mathbf{T}_e^{n+1}
+#       = \mathbf{e}_e^{n+2} - \mathbf{e}_e^{n+1} \\
+#     &= C \left( \mathbf{e}_e^{n+1} - \mathbf{e}_e^n \right)
+#       = C \boldsymbol{\delta}_e^{n+1}.
+#   \end{aligned}
+# $$ (segregated-change-contraction)
 #
 # To keep the analysis short, we take a constant conductivity
 # $\kappa_e = \kappa_0$, so that the derivatives of the conductivity in
@@ -571,8 +564,8 @@ print(
 #
 # $$
 #   \begin{aligned}
-#     A_{uu} &= \kappa_0 K + G M, & A_{uv} &= -G M, \\
-#     A_{vu} &= -G M, & A_{vv} &= (G + h) M.
+#     A_{ee} &= \kappa_0 K + g M, & A_{el} &= -g M, \\
+#     A_{le} &= -g M, & A_{ll} &= (g + h) M.
 #   \end{aligned}
 # $$ (segregated-blocks)
 #
@@ -580,48 +573,77 @@ print(
 #
 # $$
 #   \begin{aligned}
-#     C &= \left( \kappa_0 K + G M \right)^{-1} (-G M)
-#       \left( (G + h) M \right)^{-1} (-G M) \\
-#     &= \frac{G^2}{G + h} \left( \kappa_0 K + G M \right)^{-1} M.
+#     C &= \left( \kappa_0 K + g M \right)^{-1} (-g M)
+#       \left( (g + h) M \right)^{-1} (-g M) \\
+#     &= \frac{g^2}{g + h} \left( \kappa_0 K + g M \right)^{-1} M.
 #   \end{aligned}
 # $$ (segregated-coupling-product-model)
 #
-# The eigenvectors $\varphi_k$ of the discrete conduction with insulated
-# edges satisfy
+# To find how fast $C$ shrinks the error, we look for its eigenvectors
+# $\varphi_k$ and eigenvalues $\mu_k$:
 #
 # $$
-#   K \varphi_k = \lambda_k M \varphi_k.
+#   C \varphi_k = \mu_k \varphi_k.
+# $$ (segregated-eigen-coupling)
+#
+# We insert {eq}`segregated-coupling-product-model` and multiply from the
+# left by $\kappa_0 K + g M$:
+#
+# $$
+#   \frac{g^2}{g + h} M \varphi_k
+#   = \mu_k \left( \kappa_0 K + g M \right) \varphi_k.
+# $$ (segregated-eigen-coupling-expanded)
+#
+# The matrix $C$ is a product of invertible matrices, so $\mu_k \neq 0$. We
+# collect the terms with $K$ on the right and divide by $\kappa_0 \mu_k$.
+# The eigenvectors of $C$ are then the eigenvectors of the discrete
+# conduction with insulated edges:
+#
+# $$
+#   \begin{aligned}
+#     K \varphi_k &= \lambda_k M \varphi_k, \\
+#     \lambda_k &:= \frac{g}{\kappa_0 \mu_k}
+#       \left( \frac{g}{g + h} - \mu_k \right).
+#   \end{aligned}
 # $$ (segregated-eigenvectors)
 #
-# We multiply {eq}`segregated-eigenvectors` by $\kappa_0$ and add
-# $G M \varphi_k$ on both sides:
+# Because $K$ and $M$ are symmetric and $M$ is positive definite, the
+# eigenvalues $\lambda_k$ are real, and the eigenvectors form a basis. We
+# expand the error of $\mathbf{T}_e$ after the first iteration in this
+# basis, with the coefficients $c_k$, and apply
+# {eq}`segregated-coupling-product` $m$ times:
 #
 # $$
-#   \left( \kappa_0 K + G M \right) \varphi_k
-#   = \left( G + \kappa_0 \lambda_k \right) M \varphi_k.
-# $$ (segregated-eigenvectors-shifted)
+#   \mathbf{e}_e^{m+1} = C^m \mathbf{e}_e^1
+#   = \sum_k c_k \, \mu_k^m \, \varphi_k.
+# $$ (segregated-error-modes)
 #
-# We solve {eq}`segregated-eigenvectors-shifted` for
-# $\left( \kappa_0 K + G M \right)^{-1} M \varphi_k$ and insert it into
-# {eq}`segregated-coupling-product-model`. The eigenvectors $\varphi_k$ are
-# therefore also eigenvectors of $C$:
+# We solve the definition of $\lambda_k$ in {eq}`segregated-eigenvectors`
+# for $\mu_k$ and write it with the contraction
+# {eq}`segregated-contraction` of the means:
 #
 # $$
-#   C \varphi_k = \frac{G}{G + h} \, \frac{G}{G + \kappa_0 \lambda_k}
-#   \, \varphi_k.
+#   \mu_k = \frac{g}{g + h} \, \frac{g}{g + \kappa_0 \lambda_k}
+#   = \rho \, \frac{g}{g + \kappa_0 \lambda_k}.
 # $$ (segregated-mode-contraction)
 #
 # The stiffness matrix $K$ is symmetric positive semidefinite, and on the
 # connected mesh only the constant vector lies in its kernel. Only the
 # constant vector therefore has $\lambda_0 = 0$, and all other eigenvalues
-# $\lambda_k$ are positive. The largest eigenvalue of $C$ is therefore
-# {eq}`segregated-contraction`, the contraction of the means. With the
-# blocks {eq}`segregated-blocks`, {eq}`segregated-block-change-v` relates
-# the changes of the two temperatures:
+# $\lambda_k$ are positive. The second factor of
+# {eq}`segregated-mode-contraction` is therefore one for the constant vector
+# and smaller than one for all other eigenvectors. In
+# {eq}`segregated-error-modes`, the part of the error along the constant
+# vector shrinks by $\rho^m$, and all other parts shrink faster. After a few
+# iterations, the error therefore shrinks by $\rho$ in each iteration.
+#
+# With the blocks {eq}`segregated-blocks`, {eq}`segregated-error-l` makes
+# the error of $\mathbf{T}_l$ a fixed multiple of that of $\mathbf{T}_e$.
+# Their differences, the changes, keep this ratio:
 #
 # $$
 #   \boldsymbol{\delta}_l^{n+1}
-#   = \frac{G}{G + h} \boldsymbol{\delta}_e^{n+1}.
+#   = \frac{g}{g + h} \boldsymbol{\delta}_e^{n+1}.
 # $$ (segregated-change-ratio)
 #
 # Both changes therefore shrink at the same rate. For the nonlinear
@@ -633,7 +655,7 @@ print(
 # {eq}`segregated-contraction`.
 
 for coupling in (0.1, 1.0, 10.0):
-    disc.set({G: coupling})
+    disc.set({g: coupling})
     for field in (T_e, T_l):
         disc.function(field).x.array[:] = T_0
     iterations, changes = solve_segregated(stage_solvers, (T_e, T_l))
@@ -641,7 +663,7 @@ for coupling in (0.1, 1.0, 10.0):
     measured = changes[middle] / changes[middle - 1]
     predicted = coupling / (coupling + h)
     print(
-        f"G = {coupling:4.1f}: {iterations:3d} iterations, "
+        f"g = {coupling:4.1f}: {iterations:3d} iterations, "
         f"contraction {measured:.4f}, predicted {predicted:.4f}"
     )
 
