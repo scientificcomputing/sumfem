@@ -216,6 +216,8 @@
 ## Operators
 
 ```{eval-rst}
+.. autofunction:: adjoint_flux
+
 .. autofunction:: apply_coefficient
 
 .. autofunction:: diffusivity_weight
@@ -231,4 +233,6 @@
 .. autofunction:: upwind_weight
 
 .. autofunction:: weighted_average
+
+.. autodata:: ViscousFlux
 ```

@@ -1242,18 +1242,19 @@ def test_symmetry_terms_of_the_diffusion_charge(cell, box, compare):
     values = {name: g for (name, _, _), g in zip(IONS, inlet, strict=True)}
     transport = domain.piecewise({r.markers: r.transport for r in regions}, cover=True)
     charge = electrolyte.diffusion_charge()
+    flux = create_transport_flux(transport)
     model = (
         InteriorSymmetry(
             "charge_facets",
             potential,
-            transport,
+            flux,
             diffusivity_weight(transport),
             quantity=charge,
         )
         + NitscheSymmetry(
             "charge_inlet",
             potential,
-            transport,
+            flux,
             electrolyte.diffusion_charge(values),
             ("Left",),
             quantity=charge,
@@ -1280,6 +1281,19 @@ def test_symmetry_terms_of_the_diffusion_charge(cell, box, compare):
     )
 
 
+def create_transport_flux(transport):
+    """Create the viscous flux of the transport factor, for the charge's facets.
+
+    Args:
+        transport: The transport factor ``t``, piecewise by region.
+
+    Returns:
+        The flux ``F(u, grad_u) = t grad_u``, whose homogeneity tensor is
+        ``t I``.
+    """
+    return lambda u, grad_u: transport * grad_u
+
+
 def create_reduced_charge(potential, electrolyte, regions, inlet, reservoir, facets):
     """Create the charge equation of the electrolyte as a half-cell builds it.
 
@@ -1304,17 +1318,18 @@ def create_reduced_charge(potential, electrolyte, regions, inlet, reservoir, fac
     domain = potential.domain
     transport = domain.piecewise({r.markers: r.transport for r in regions}, cover=True)
     quantity = electrolyte.diffusion_charge()
+    flux = create_transport_flux(transport)
     charge += InteriorSymmetry(
         "charge_facets",
         potential,
-        transport,
+        flux,
         diffusivity_weight(transport),
         quantity=quantity,
     )
     charge += NitscheSymmetry(
         "charge_inlet",
         potential,
-        transport,
+        flux,
         electrolyte.diffusion_charge(reservoir),
         inlet,
         quantity=quantity,
