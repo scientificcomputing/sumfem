@@ -34,7 +34,13 @@ from ufl.domain import extract_unique_domain
 from ..error_handling import ComponentError, check_name
 from .domains import Domain
 from .elements import ElementSpec
-from .expressions import FormOrZero, as_expr, check_rank, replace
+from .expressions import (
+    FormOrZero,
+    as_expr,
+    check_rank,
+    replace,
+    select_arguments,
+)
 from .inventory import Inventory, analyze_forms, collect_inventory
 from .si import Unit
 from .terminals import (
@@ -501,6 +507,71 @@ class Residual(Component):
             [m.jacobian_term or m.to_jacobian() for m in self.components]
         )
 
+    # Selection
+
+    def equations_for(self, fields: typing.Sequence[Field]) -> Residual:
+        r"""The terms of this residual in the equations of the given fields.
+
+        The residual is a sum over the equations of its fields,
+
+        .. math::
+           :label: residual-equations
+
+           F(u; v) = \sum_f F_f(u; v_f),
+
+        with the test function :math:`v_f` of the field :math:`f`. The
+        selection of the fields :math:`S` keeps their equations,
+
+        .. math::
+           :label: selected-equations
+
+           F_S(u; v) = \sum_{f \in S} F_f(u; v_f),
+
+        which is the residual with :math:`v_g = 0` for every other field
+        :math:`g`. A system of the selection solves for the fields in
+        :math:`S`, and takes the others as data, e.g. from another stage of a
+        segregated scheme. Its derived Jacobian is :math:`\partial F_f /
+        \partial u_g` for :math:`f, g \in S`, and a hand-written Jacobian or
+        preconditioner keeps these blocks too.
+
+        Args:
+            fields: The fields whose equations to keep.
+
+        Returns:
+            The selected terms of each summand that has any, summed under the
+            name of this residual.
+
+        Raises:
+            ComponentError: If no field is given, or the residual has no
+                equation for one of them.
+
+        Example:
+            A segregated scheme solves for ``a`` with ``b`` fixed, then for
+            ``b`` with ``a`` fixed, until neither changes::
+
+                first = model.equations_for([a])
+                second = model.equations_for([b])
+        """
+        selected = tuple(fields)
+        if not selected:
+            raise ComponentError(
+                f"Selecting equations of {self.name!r} needs at least one field."
+            )
+        missing = [f.name for f in selected if not _contains(self.equations, f)]
+        if missing:
+            raise ComponentError(
+                f"{self.name!r} has no equation for {missing}, only for "
+                f"{[f.name for f in self.equations]}."
+            )
+        summands: list[Residual] = [
+            _SelectedEquations(m, selected)
+            for m in self.components
+            if any(_contains(m.equations, f) for f in selected)
+        ]
+        if not isinstance(self, ResidualSum):
+            return summands[0]
+        return ResidualSum(summands, name=self.name)
+
     # Summation
 
     def __add__(self, other: object) -> ResidualSum:
@@ -765,6 +836,45 @@ class _Linearized(Residual):
         return copy, replacements
 
 
+class _SelectedEquations(Residual):
+    """The terms of a summand in the equations of some fields.
+
+    Args:
+        original: The summand, with an equation for at least one field.
+        fields: The fields whose equations to keep.
+    """
+
+    def __init__(self, original: Residual, fields: tuple[Field, ...]):
+        super().__init__(original.name)
+        self._original = original
+        self._fields = fields
+
+    def residual(self) -> FormOrZero:
+        """The original's terms in the test functions of the fields."""
+        form = self._original.form
+        parts = [f.count() for f in self._fields]
+        if isinstance(form, ufl.Form):
+            selected = select_arguments(form, parts)
+            if selected is not None:
+                return selected
+        kept = [f for f in self._fields if _contains(self._original.equations, f)]
+        return ufl.ZeroBaseForm((kept[0].v,))
+
+    def jacobian(self) -> Jacobian | None:
+        """The original's hand-written Jacobian, if any, in the fields."""
+        term = self._original.jacobian_term
+        return None if term is None else term.equations_for(self._fields)
+
+    def preconditioner(self) -> Jacobian | None:
+        """The original's preconditioner, if any, in the fields."""
+        term = self._original.preconditioner_term
+        return None if term is None else term.equations_for(self._fields)
+
+    def __repr__(self) -> str:
+        fields = [f.name for f in self._fields]
+        return f"{type(self).__name__}({self.name!r}, fields={fields})"
+
+
 class Jacobian(Component):
     """Base class for a reusable bilinear form: a linearization or preconditioner.
 
@@ -865,6 +975,46 @@ class Jacobian(Component):
     ) -> Jacobian:
         return _FormJacobian(self.name, replace(self.form, mapping))
 
+    def equations_for(self, fields: typing.Sequence[Field]) -> Jacobian:
+        """The blocks of this Jacobian in the equations of the given fields.
+
+        The blocks :math:`\\partial F_f / \\partial u_g` for :math:`f, g` in
+        the fields, as in :meth:`Residual.equations_for`. The other fields
+        are data in a system of the selection, so their columns are dropped.
+
+        Args:
+            fields: The fields whose test and trial functions to keep.
+
+        Returns:
+            The summands with selected blocks. If none has any, a zero form
+            in the test and trial function of the first field, which must be
+            an unknown of the system the Jacobian is used in.
+
+        Raises:
+            ComponentError: If no field is given, as a zero form needs the
+                test and trial function of one.
+        """
+        selected = tuple(fields)
+        if not selected:
+            raise ComponentError(
+                f"Selecting blocks of {self.name!r} needs at least one field."
+            )
+        summands = [
+            term for m in self.components if (term := m._selected(selected)) is not None
+        ]
+        if not summands:
+            zero = ufl.ZeroBaseForm((selected[0].v, selected[0].du))
+            return _FormJacobian(self.name, zero)
+        return _sum_jacobians(summands)
+
+    def _selected(self, fields: tuple[Field, ...]) -> Jacobian | None:
+        """This summand's blocks in the fields, or ``None`` if it has none."""
+        form = self.form
+        if not isinstance(form, ufl.Form):
+            return None
+        selected = select_arguments(form, [f.count() for f in fields])
+        return None if selected is None else _FormJacobian(self.name, selected)
+
 
 class JacobianSum(_Sum[Jacobian], Jacobian):
     """The sum of several Jacobians, flattened like a :class:`ResidualSum`.
@@ -932,6 +1082,25 @@ class _ResidualDerivative(Jacobian):
         if fields is not None:
             fields = tuple(typing.cast(Field, mapping.get(f, f)) for f in fields)
         return _ResidualDerivative(self.name, replace(self._residual, mapping), fields)
+
+    def _selected(self, fields: tuple[Field, ...]) -> Jacobian | None:
+        # The rows of the selected equations, linearized in the selected
+        # fields only. None without such rows, or without such fields
+        linearized = self._fields
+        if linearized is not None:
+            linearized = tuple(f for f in linearized if _contains(fields, f))
+        residual = self._residual
+        if not isinstance(residual, ufl.Form) or linearized == ():
+            return None
+        selected = select_arguments(residual, [f.count() for f in fields])
+        if selected is None:
+            return None
+        return _ResidualDerivative(self.name, selected, linearized)
+
+
+def _contains(fields: typing.Sequence[Field], field: Field) -> bool:
+    """Whether the field is one of the fields, by identity."""
+    return any(f is field for f in fields)
 
 
 def _derivative(
@@ -1067,6 +1236,21 @@ class Functional(Component):
         return _FunctionalDerivative(
             self, self.fields if fields is None else tuple(fields), name
         )
+
+    def equations_for(self, fields: typing.Sequence[Field]) -> Residual:
+        """The equations of the functional's stationary point in the fields.
+
+        The variation in the given fields, :meth:`to_residual`, drops every
+        term that does not depend on them. It is the selection of
+        :meth:`Residual.equations_for` from the variation in all fields.
+
+        Args:
+            fields: The fields whose equations to write.
+
+        Returns:
+            The residual of the variation in the fields.
+        """
+        return self.to_residual(fields)
 
 
 class FunctionalSum(_Sum[Functional], Functional):

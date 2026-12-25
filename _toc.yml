@@ -25,6 +25,7 @@ parts:
       - file: "docs/tutorials/12_nonlinear_energy_functionals.py"
       - file: "docs/tutorials/11_lagrange_multipliers.py"
       - file: "docs/tutorials/13_hybridized_finite_volumes.py"
+      - file: "docs/tutorials/14_segregated_solves.py"
   - caption: "Demos"
     chapters:
       - file: "examples/heat_bdf2.py"

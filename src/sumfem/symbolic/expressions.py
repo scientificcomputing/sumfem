@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import numbers
 import typing
 from functools import singledispatchmethod
@@ -9,7 +10,8 @@ from functools import singledispatchmethod
 import numpy as np
 import numpy.typing as npt
 import ufl
-from ufl.algorithms import expand_derivatives
+from ufl.algorithms import FormSplitter, expand_derivatives
+from ufl.algorithms.analysis import extract_arguments
 from ufl.algorithms.map_integrands import map_integrands
 from ufl.classes import Expr, Terminal
 from ufl.corealg.dag_traverser import DAGTraverser
@@ -23,6 +25,7 @@ __all__ = [
     "evaluate_constant",
     "expand_form_derivatives",
     "replace",
+    "select_arguments",
 ]
 
 FormOrZero: typing.TypeAlias = ufl.Form | ufl.ZeroBaseForm
@@ -166,6 +169,33 @@ class _Replacer(DAGTraverser):
     @process.register(Terminal)
     def _(self, o: Terminal) -> Expr:
         return self._mapping.get(o, o)
+
+
+def select_arguments(form: ufl.Form, parts: typing.Collection[int]) -> ufl.Form | None:
+    """The terms of a form in the given test and trial functions.
+
+    The sum of the blocks of ``ufl.extract_blocks`` in these arguments. Each
+    block sets the other arguments to zero, and leaves derivatives
+    unevaluated, with zero directions for them. Integrals that lose an
+    argument number, e.g. a derivative in zero directions only, are dropped.
+
+    Args:
+        form: A form, e.g. a residual or a Jacobian.
+        parts: The ``part`` of each argument to keep, the
+            :meth:`~ufl.Coefficient.count` of its field.
+
+    Returns:
+        The selected terms, or ``None`` if none is left.
+    """
+    rank = len({a.number() for a in form.arguments()})
+    splitter = FormSplitter()
+    integrals = [
+        integral
+        for block in itertools.product(parts, repeat=rank)
+        for integral in splitter.split(form, *block).integrals()
+        if len({a.number() for a in extract_arguments(integral.integrand())}) == rank
+    ]
+    return ufl.Form(integrals) if integrals else None
 
 
 def evaluate_constant(expr: ufl.core.expr.Expr) -> float | npt.NDArray[np.float64]:
