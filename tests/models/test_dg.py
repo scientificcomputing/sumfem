@@ -29,6 +29,7 @@ from sumfem.models import (
     Outflow,
     Reaction,
     Source,
+    Stokes,
     UpwindFlux,
     WeightedInteriorPenalty,
 )
@@ -142,6 +143,288 @@ def test_nitsche_dirichlet(
     )
 
 
+def create_plain_stress(viscosity, u):
+    """Create the viscous stress of a velocity in plain UFL.
+
+    Args:
+        viscosity: The dynamic viscosity.
+        u: The velocity.
+
+    Returns:
+        The stress ``2 mu epsilon(u)``.
+    """
+    return 2 * viscosity * ufl.sym(ufl.grad(u))
+
+
+def create_stress_flux(viscosity):
+    """Create the viscous flux of the stress, as the models take it.
+
+    Args:
+        viscosity: The dynamic viscosity.
+
+    Returns:
+        The flux ``F(u, grad_u) = 2 mu sym(grad_u)``.
+    """
+    return lambda u, grad_u: 2 * viscosity * ufl.sym(grad_u)
+
+
+def create_diffusive_flux(diffusivity):
+    """Create the viscous flux of a scalar diffusivity, as the models take it.
+
+    Args:
+        diffusivity: The diffusivity.
+
+    Returns:
+        The flux ``F(u, grad_u) = kappa grad_u``.
+    """
+    return lambda u, grad_u: diffusivity * grad_u
+
+
+@pytest.mark.parametrize("cell", ALL_CELLS)
+def test_weighted_interior_stress_penalty(
+    cell,
+    box,
+    compare,
+    simplex_domain,
+    create_dg_space,
+    create_diffusivity_values,
+    create_diffusivity,
+):
+    """The weighted averages of the viscous stress, and the penalty, of a
+    viscosity that jumps: the symmetry term from the homogeneity tensor is the
+    consistency term with its arguments swapped."""
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh, V = create_dg_space(cell, 2, shape=(gdim,))
+    uh, w = ufl.Coefficient(V), ufl.TestFunction(V)
+    domain = simplex_domain
+    mu_h, mu = create_diffusivity(mesh, domain)
+    mp, mm = mu_h("+"), mu_h("-")
+    n, h = ufl.FacetNormal(mesh)("+"), ufl.avg(create_plain_facet_size(mesh))
+
+    def average(v):
+        """The average of the stress weighted by the other side's viscosity."""
+        stress = create_plain_stress(mu_h, v)
+        return (mm * stress("+") + mp * stress("-")) / (mp + mm)
+
+    gamma = mp * mm / (mp + mm)
+    F = (
+        10.0 * gamma / h * ufl.inner(ufl.jump(uh), ufl.jump(w))
+        - ufl.inner(ufl.dot(average(uh), n), ufl.jump(w))
+        - ufl.inner(ufl.dot(average(w), n), ufl.jump(uh))
+    ) * ufl.dS
+    plain = UFLResidual(
+        "plain", F, uh, names={simplex_domain.name: mesh, "kappa": mu_h}
+    )
+
+    u = Field("u", domain, ("DG", 2, (gdim,)))
+    model = WeightedInteriorPenalty("a", u, mu, 10.0, flux=create_stress_flux(mu))
+    compare(
+        plain,
+        [plain.field],
+        model,
+        [u],
+        box(cell),
+        [create_diffusivity_values(plain, mu, domain)],
+    )
+
+
+@pytest.mark.parametrize("cell", ALL_CELLS)
+def test_nitsche_stress_dirichlet(
+    cell,
+    box,
+    compare,
+    simplex_domain,
+    create_dg_space,
+    create_diffusivity_values,
+    create_diffusivity,
+):
+    """Nitsche's terms of a boundary velocity with the viscous stress: the
+    symmetry term from the homogeneity tensor is the consistency term with its
+    arguments swapped."""
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh, V = create_dg_space(cell, 1, shape=(gdim,))
+    uh, w = ufl.Coefficient(V), ufl.TestFunction(V)
+    domain = simplex_domain
+    mu_h, mu = create_diffusivity(mesh, domain)
+    xh, n = ufl.SpatialCoordinate(mesh), ufl.FacetNormal(mesh)
+    g = ufl.as_vector([1 + (i + 1) * xh[gdim - 1] for i in range(gdim)])
+    h = create_plain_facet_size(mesh)
+    F = (
+        5.0 * mu_h / h * ufl.inner(uh - g, w)
+        - ufl.inner(ufl.dot(create_plain_stress(mu_h, uh), n), w)
+        - ufl.inner(uh - g, ufl.dot(create_plain_stress(mu_h, w), n))
+    ) * ufl.ds(1)
+    names = {simplex_domain.name: mesh, "kappa": mu_h}
+    plain = UFLResidual("plain", F, uh, names=names, markers={"ds": {1: "Left"}})
+
+    u = Field("u", domain, ("DG", 1, (gdim,)))
+    x = ufl.SpatialCoordinate(domain)
+    value = ufl.as_vector([1 + (i + 1) * x[gdim - 1] for i in range(gdim)])
+    flux = create_stress_flux(mu)
+    model = NitscheDirichlet("a", u, mu, value, 5.0, markers=("Left",), flux=flux)
+    compare(
+        plain,
+        [plain.field],
+        model,
+        [u],
+        box(cell),
+        [create_diffusivity_values(plain, mu, domain)],
+    )
+
+
+def create_skew_matrix(gdim):
+    """Create a matrix that is not symmetric, but for intervals.
+
+    Args:
+        gdim: The dimension.
+
+    Returns:
+        The matrix with ones on the diagonal and ``(i - j) / 2`` off it.
+    """
+    return ufl.as_matrix(
+        [[1.0 if i == j else (i - j) / 2 for j in range(gdim)] for i in range(gdim)]
+    )
+
+
+def test_nonlinear_flux_takes_the_homogeneity_tensor(
+    cell,
+    box,
+    compare,
+    simplex_domain,
+    create_dg_space,
+    create_diffusivity_values,
+    create_diffusivity,
+):
+    """The symmetry terms of the flux ``kappa (1 + u^2) K grad(u)``, with ``K``
+    not symmetric: the adjoint flux is ``kappa (1 + q^2) K^T grad(w)``, at the
+    field inside and at the boundary value on the boundary, not the flux of
+    the test function."""
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh, V = create_dg_space(cell, 2)
+    uh, w = ufl.Coefficient(V), ufl.TestFunction(V)
+    domain = simplex_domain
+    kappa_h, kappa = create_diffusivity(mesh, domain)
+    K = create_skew_matrix(gdim)
+    kp, km = kappa_h("+"), kappa_h("-")
+    xh, n = ufl.SpatialCoordinate(mesh), ufl.FacetNormal(mesh)
+    h = create_plain_facet_size(mesh)
+    g = 1 + xh[gdim - 1]
+
+    def average(v):
+        """The average weighted by the other side's diffusivity."""
+        return (km * v("+") + kp * v("-")) / (kp + km)
+
+    flux_u = kappa_h * (1 + uh**2) * ufl.dot(K, ufl.grad(uh))
+    adjoint = kappa_h * (1 + uh**2) * ufl.dot(K.T, ufl.grad(w))
+    boundary_adjoint = kappa_h * (1 + g**2) * ufl.dot(K.T, ufl.grad(w))
+    gamma = kp * km / (kp + km)
+    F = (
+        10.0 * gamma / ufl.avg(h) * ufl.jump(uh) * ufl.jump(w)
+        - ufl.dot(average(flux_u), n("+")) * ufl.jump(w)
+        - ufl.dot(average(adjoint), n("+")) * ufl.jump(uh)
+    ) * ufl.dS + (
+        5.0 * kappa_h / h * (uh - g) * w
+        - ufl.dot(flux_u, n) * w
+        - ufl.dot(boundary_adjoint, n) * (uh - g)
+    ) * ufl.ds(1)
+    names = {simplex_domain.name: mesh, "kappa": kappa_h}
+    plain = UFLResidual("plain", F, uh, names=names, markers={"ds": {1: "Left"}})
+
+    u = Field("u", domain, ("DG", 2))
+    value = 1 + ufl.SpatialCoordinate(domain)[gdim - 1]
+
+    def flux(v, grad_v):
+        """The nonlinear, anisotropic flux."""
+        return kappa * (1 + v**2) * ufl.dot(K, grad_v)
+
+    model = WeightedInteriorPenalty("a", u, kappa, 10.0, flux=flux) + NitscheDirichlet(
+        "b", u, kappa, value, 5.0, markers=("Left",), flux=flux
+    )
+    compare(
+        plain,
+        [plain.field],
+        model,
+        [u],
+        box(cell),
+        [create_diffusivity_values(plain, kappa, domain)],
+    )
+
+
+def test_stokes_flux_adds_the_pressure_on_the_facets(
+    cell,
+    box,
+    compare,
+    simplex_domain,
+    create_dg_space,
+    create_diffusivity_values,
+    create_diffusivity,
+):
+    """Discontinuous Stokes flow with the facet terms of
+    :meth:`Stokes.viscous_flux`: its pressure adds the averaged pressure
+    against the normal jumps of the test function, and the pressure against
+    its normal component on the boundary."""
+    gdim = ufl.Cell(cell).topological_dimension
+    mesh, V = create_dg_space(cell, 2, shape=(gdim,))
+    _, Q = create_dg_space(cell, 1)
+    Q = ufl.FunctionSpace(mesh, Q.ufl_element())
+    uh, ph = ufl.Coefficient(V), ufl.Coefficient(Q)
+    w, r = ufl.TestFunctions(ufl.MixedFunctionSpace(V, Q))
+    domain = simplex_domain
+    mu_h, mu = create_diffusivity(mesh, domain)
+    mp, mm = mu_h("+"), mu_h("-")
+    xh, n = ufl.SpatialCoordinate(mesh), ufl.FacetNormal(mesh)
+    h = create_plain_facet_size(mesh)
+    g = ufl.as_vector([1 + (i + 1) * xh[gdim - 1] for i in range(gdim)])
+    identity = ufl.Identity(gdim)
+
+    def average(v):
+        """The average weighted by the other side's viscosity."""
+        return (mm * v("+") + mp * v("-")) / (mp + mm)
+
+    stress_u = create_plain_stress(mu_h, uh) - ph * identity
+    stress_w = create_plain_stress(mu_h, w)
+    gamma = mp * mm / (mp + mm)
+    F = (
+        ufl.inner(create_plain_stress(mu_h, uh), ufl.sym(ufl.grad(w))) * ufl.dx
+        - ph * ufl.div(w) * ufl.dx
+        - ufl.div(uh) * r * ufl.dx
+        + (
+            10.0 * gamma / ufl.avg(h) * ufl.inner(ufl.jump(uh), ufl.jump(w))
+            - ufl.inner(ufl.dot(average(stress_u), n("+")), ufl.jump(w))
+            - ufl.inner(ufl.dot(average(stress_w), n("+")), ufl.jump(uh))
+        )
+        * ufl.dS
+        + (
+            5.0 * mu_h / h * ufl.inner(uh - g, w)
+            - ufl.inner(ufl.dot(stress_u, n), w)
+            - ufl.inner(uh - g, ufl.dot(stress_w, n))
+        )
+        * ufl.ds(1)
+    )
+    names = {simplex_domain.name: mesh, "kappa": mu_h, "u": uh, "p": ph}
+    plain = UFLResidual("plain", F, [uh, ph], names=names, markers={"ds": {1: "Left"}})
+
+    u = Field("u", domain, ("DG", 2, (gdim,)))
+    p = Field("p", domain, ("DG", 1))
+    x = ufl.SpatialCoordinate(domain)
+    value = ufl.as_vector([1 + (i + 1) * x[gdim - 1] for i in range(gdim)])
+    flow = Stokes("flow", u, p, mu)
+    flux = flow.viscous_flux
+    model = (
+        flow
+        + WeightedInteriorPenalty("interior", u, mu, 10.0, flux=flux)
+        + NitscheDirichlet("wall", u, mu, value, 5.0, markers=("Left",), flux=flux)
+    )
+    compare(
+        plain,
+        plain.unknowns,
+        model,
+        [u, p],
+        box(cell),
+        [create_diffusivity_values(plain, mu, domain)],
+    )
+
+
 def test_symmetric_interior_penalty(
     cell,
     box,
@@ -169,8 +452,8 @@ def test_symmetric_interior_penalty(
     u = Field("u", domain, ("DG", 2))
     model = (
         InteriorPenalty("p", u, ufl.avg(kappa), 10.0)
-        + InteriorConsistency("c", u, kappa)
-        + InteriorSymmetry("s", u, kappa)
+        + InteriorConsistency("c", u, create_diffusive_flux(kappa))
+        + InteriorSymmetry("s", u, create_diffusive_flux(kappa))
     )
     compare(
         plain,
@@ -205,7 +488,7 @@ def test_interior_symmetry_of_another_quantity(
 
     u = Field("u", domain, ("DG", 1))
     q = u**2 + ufl.SpatialCoordinate(domain)[0]
-    model = InteriorSymmetry("a", u, kappa, quantity=q)
+    model = InteriorSymmetry("a", u, create_diffusive_flux(kappa), quantity=q)
     compare(
         plain,
         [plain.field],
@@ -240,7 +523,8 @@ def test_nitsche_symmetry_of_another_quantity(
     u = Field("u", domain, ("DG", 1))
     x = ufl.SpatialCoordinate(domain)
     q, value = u**2 + x[0], 1 + x[gdim - 1]
-    model = NitscheSymmetry("a", u, kappa, value, ("Left",), quantity=q)
+    flux = create_diffusive_flux(kappa)
+    model = NitscheSymmetry("a", u, flux, value, ("Left",), quantity=q)
     compare(
         plain,
         [plain.field],

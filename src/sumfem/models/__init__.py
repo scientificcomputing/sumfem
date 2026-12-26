@@ -13,7 +13,9 @@
   :class:`InteriorConsistency` and :class:`InteriorSymmetry` with a
   :func:`weighted_average`, and on the boundary :class:`NitscheDirichlet`, the
   sum of :class:`NitschePenalty`, :class:`NitscheConsistency` and
-  :class:`NitscheSymmetry`; upwinding of advection in convective form,
+  :class:`NitscheSymmetry`, of any viscous flux, e.g. the stress of
+  :class:`Stokes`, with the :func:`adjoint_flux` of the flux;
+  upwinding of advection in convective form,
   :class:`InteriorUpwinding` with :class:`InflowBoundary`, or conservative
   form, :class:`UpwindFlux`, with :class:`DivergenceCorrection` for a discrete
   flow that is not free of divergence; the fluxes through the interior facets
@@ -102,6 +104,8 @@ from .interface import (
     InterfacePenaltyEnergy,
 )
 from .operators import (
+    ViscousFlux,
+    adjoint_flux,
     apply_coefficient,
     diffusivity_weight,
     facet_size,
@@ -175,6 +179,8 @@ __all__ = [
     "InteriorConsistency",
     "InteriorSymmetry",
     "diffusivity_weight",
+    "adjoint_flux",
+    "ViscousFlux",
     "upwind_weight",
     "weighted_average",
     "centroid_to_facet_distance",

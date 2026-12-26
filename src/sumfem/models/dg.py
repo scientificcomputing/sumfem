@@ -1,11 +1,8 @@
 """Facet terms of discontinuous Galerkin discretizations.
 
-The terms of a scalar equation of advection and diffusion on the facets of a
-field of a discontinuous element, which the cell terms of
-:class:`~sumfem.models.Diffusion` and the advection models need: weighted
-interior penalties and Nitsche's terms for the diffusion, upwinding for the
-advection, and the correction of advection by a discrete flow that is not
-divergence free.
+Interior penalties and Nitsche's terms of a viscous flux, upwinding of
+advection, and the correction of advection by a discrete flow with
+divergence, for discontinuous fields and H(div) velocities.
 """
 
 from __future__ import annotations
@@ -19,8 +16,11 @@ from sumfem.symbolic.expressions import expand_form_derivatives
 from .boundary import BoundaryFlux
 from .diffusion import Source
 from .operators import (
+    ViscousFlux,
+    adjoint_flux,
     diffusivity_weight,
     facet_size,
+    normal_outer,
     restricted,
     upwind_weight,
     weighted_average,
@@ -42,6 +42,18 @@ __all__ = [
     "UpwindFlux",
     "WeightedInteriorPenalty",
 ]
+
+
+def _diffusive_flux(diffusivity: ufl.core.expr.Expr) -> ViscousFlux:
+    """Create the viscous flux of a scalar diffusivity.
+
+    Args:
+        diffusivity: The scalar diffusivity ``kappa``.
+
+    Returns:
+        The flux ``F(u, grad_u) = kappa grad_u``.
+    """
+    return lambda u, grad_u: diffusivity * grad_u
 
 
 class InteriorPenalty(Residual):
@@ -105,23 +117,25 @@ class InteriorPenalty(Residual):
 
 
 class InteriorConsistency(Residual):
-    r"""The averaged flux of a field against the jumps of its test function.
+    r"""The averaged viscous flux of a field against the jumps of its test function.
 
     The term :eq:`dg-interior-consistency` comes from integrating the
-    diffusion by parts in each cell. The flux is averaged by
-    :func:`weighted_average`.
+    divergence of the viscous flux by parts in each cell, as in `Houston and
+    Sime (2018) <https://doi.org/10.1137/17M1129751>`_. The flux is averaged
+    by :func:`weighted_average`.
 
     Args:
         name: Name of the model.
-        field: The field ``u``, of a discontinuous element.
-        diffusivity: The scalar diffusivity ``kappa``.
+        field: The field ``u``, of a discontinuous or an H(div) element.
+        flux: The viscous flux ``F(u, grad_u)``, e.g.
+            :meth:`~sumfem.models.Diffusion.viscous_flux`.
         weight: The weight ``omega`` of the ``"+"`` side in the average.
     """
 
     _field: Field
     """The field."""
-    _diffusivity: ufl.core.expr.Expr
-    """The diffusivity."""
+    _flux: ViscousFlux
+    """The viscous flux."""
     _weight: ufl.core.expr.Expr
     """The weight of the ``"+"`` side."""
 
@@ -129,16 +143,16 @@ class InteriorConsistency(Residual):
         self,
         name: str,
         field: Field,
-        diffusivity: ufl.core.expr.Expr | float,
+        flux: ViscousFlux,
         weight: ufl.core.expr.Expr | float = 0.5,
     ):
         super().__init__(name)
         self._field = field
-        self._diffusivity = as_expr(diffusivity)
+        self._flux = flux
         self._weight = as_expr(weight)
 
-    def flux_form(self, u: ufl.core.expr.Expr, w: ufl.core.expr.Expr) -> ufl.Form:
-        r"""The averaged flux of one argument against the jumps of the other.
+    def residual(self) -> ufl.Form:
+        r"""The averaged flux of the field against the jumps of the test function.
 
         With the normal :math:`\mathbf{n}` out of the ``"+"`` side of an
         interior facet and the average :eq:`dg-weighted-average`,
@@ -148,44 +162,36 @@ class InteriorConsistency(Residual):
 
            \begin{aligned}
              c_I(u, w) &= -\sum_F \int_F
-               \{\kappa \nabla u\}_\omega \cdot \mathbf{n}\, [\![w]\!]
-               \,\mathrm{d}s.
+               \{\mathbf{F}(u, \nabla u)\}_\omega :
+               ([\![w]\!] \otimes \mathbf{n}) \,\mathrm{d}s,
            \end{aligned}
 
-        Args:
-            u: The argument whose flux is averaged.
-            w: The argument whose jumps are taken.
+        where :math:`[\![w]\!] \otimes \mathbf{n} = [\![w]\!]\, \mathbf{n}`
+        for a scalar :math:`w`.
 
         Returns:
             The form over the interior facets.
         """
-        domain = self._field.domain
+        u, w, domain = self._field, self._field.v, self._field.domain
         n = ufl.FacetNormal(domain)("+")
-        flux = weighted_average(self._diffusivity * ufl.grad(u), self._weight)
+        flux = weighted_average(self._flux(u, ufl.grad(u)), self._weight)
         jump = restricted(w, "+") - restricted(w, "-")
-        return -ufl.inner(ufl.dot(flux, n), jump) * domain.dS()
-
-    def residual(self) -> ufl.Form:
-        """The form :math:`c_I(u, w)` of the field and its test function.
-
-        Returns:
-            The form over the interior facets.
-        """
-        return self.flux_form(self._field, self._field.v)
+        return -ufl.inner(flux, normal_outer(jump, n)) * domain.dS()
 
 
 class InteriorSymmetry(InteriorConsistency):
-    r"""The jumps of a quantity against the averaged flux of a test function.
+    r"""The jumps of a quantity against the averaged adjoint flux of a test function.
 
-    The term :eq:`dg-interior-symmetry` makes the diffusion symmetric in the
-    field and its test function. The jumped quantity defaults to the field.
-    Another quantity, e.g. an expression of other fields, puts its jumps into
-    the equation of the field.
+    The term :eq:`dg-interior-symmetry` of `Houston and Sime (2018)
+    <https://doi.org/10.1137/17M1129751>`_. The jumped quantity defaults to
+    the field. Another quantity, e.g. an expression of other fields, puts its
+    jumps into the equation of the field.
 
     Args:
         name: Name of the model.
         field: The field whose test function ``w`` the average takes.
-        diffusivity: The scalar diffusivity ``kappa`` of the average.
+        flux: The viscous flux ``F(u, grad_u)``, whose homogeneity tensor the
+            term takes.
         weight: The weight ``omega`` of the ``"+"`` side in the average.
         quantity: The jumped quantity ``q``. Defaults to the field.
     """
@@ -197,28 +203,39 @@ class InteriorSymmetry(InteriorConsistency):
         self,
         name: str,
         field: Field,
-        diffusivity: ufl.core.expr.Expr | float,
+        flux: ViscousFlux,
         weight: ufl.core.expr.Expr | float = 0.5,
         quantity: ufl.core.expr.Expr | None = None,
     ):
-        super().__init__(name, field, diffusivity, weight)
+        super().__init__(name, field, flux, weight)
         self._quantity = field if quantity is None else as_expr(quantity)
 
     def residual(self) -> ufl.Form:
-        r"""The consistency form with its arguments swapped.
+        r"""The jumps of the quantity against the averaged adjoint flux.
+
+        With the adjoint flux :eq:`adjoint-flux` at the quantity,
 
         .. math::
            :label: dg-interior-symmetry
 
            \begin{aligned}
-             s_I(q, w) &= c_I(w, q) = -\sum_F \int_F [\![q]\!]\,
-               \{\kappa \nabla w\}_\omega \cdot \mathbf{n} \,\mathrm{d}s.
+             s_I(q, w) &= -\sum_F \int_F
+               \{\mathbb{G}(q, \nabla q)^\top \nabla w\}_\omega :
+               ([\![q]\!] \otimes \mathbf{n}) \,\mathrm{d}s.
            \end{aligned}
+
+        For a flux :math:`\mathbb{G} \nabla u` whose tensor is symmetric and
+        independent of :math:`u`, e.g. :math:`\kappa \nabla u`,
+        :math:`s_I(u, w) = c_I(w, u)`.
 
         Returns:
             The form over the interior facets.
         """
-        return self.flux_form(self._field.v, self._quantity)
+        q, w, domain = self._quantity, self._field.v, self._field.domain
+        n = ufl.FacetNormal(domain)("+")
+        flux = weighted_average(adjoint_flux(self._flux, q, w), self._weight)
+        jump = restricted(q, "+") - restricted(q, "-")
+        return -ufl.inner(flux, normal_outer(jump, n)) * domain.dS()
 
 
 class WeightedInteriorPenalty(ResidualSum):
@@ -260,12 +277,20 @@ class WeightedInteriorPenalty(ResidualSum):
     :class:`NitscheDirichlet` on the boundary. For piecewise constants, use
     :class:`~sumfem.models.TwoPointFlux` instead.
 
+    For a velocity of an H(div) element, only the tangential jumps remain,
+    and the pressure in the flux of :class:`~sumfem.models.Stokes` adds
+    nothing.
+
     Args:
         name: Name of the sum, and prefix of its summands' names.
-        field: The field ``u``, of a discontinuous element.
-        diffusivity: The scalar diffusivity ``kappa``.
+        field: The field ``u``, of a discontinuous or an H(div) element.
+        diffusivity: The scalar diffusivity ``kappa`` of the weights and the
+            penalty.
         penalty: The penalty constant ``alpha``, e.g. ten times the square of
             the degree.
+        flux: The viscous flux ``F(u, grad_u)``, e.g.
+            :meth:`~sumfem.models.Stokes.viscous_flux` with the viscosity as
+            the diffusivity. Defaults to ``kappa grad_u``.
     """
 
     def __init__(
@@ -274,15 +299,18 @@ class WeightedInteriorPenalty(ResidualSum):
         field: Field,
         diffusivity: ufl.core.expr.Expr | float,
         penalty: ufl.core.expr.Expr | float,
+        flux: ViscousFlux | None = None,
     ):
         kappa = as_expr(diffusivity)
         weight = diffusivity_weight(kappa)
         coefficient = restricted(kappa, "+") * weight
+        if flux is None:
+            flux = _diffusive_flux(kappa)
         super().__init__(
             [
                 InteriorPenalty(f"{name}_penalty", field, coefficient, penalty),
-                InteriorConsistency(f"{name}_consistency", field, kappa, weight),
-                InteriorSymmetry(f"{name}_symmetry", field, kappa, weight),
+                InteriorConsistency(f"{name}_consistency", field, flux, weight),
+                InteriorSymmetry(f"{name}_symmetry", field, flux, weight),
             ],
             name=name,
         )
@@ -356,23 +384,24 @@ class NitschePenalty(Residual):
 
 
 class NitscheConsistency(Residual):
-    r"""The flux of a field out of the boundary against its test function.
+    r"""The viscous flux of a field out of the boundary against its test function.
 
     The term :eq:`dg-nitsche-consistency` is the boundary term of the
-    diffusion integrated by parts.
+    divergence of the viscous flux integrated by parts.
 
     Args:
         name: Name of the model.
         field: The field ``u``.
-        diffusivity: The scalar diffusivity ``kappa``.
+        flux: The viscous flux ``F(u, grad_u)``, e.g.
+            :meth:`~sumfem.models.Diffusion.viscous_flux`.
         markers: Facet markers of the boundary ``Gamma``. Empty for the whole
             boundary.
     """
 
     _field: Field
     """The field."""
-    _diffusivity: ufl.core.expr.Expr
-    """The diffusivity."""
+    _flux: ViscousFlux
+    """The viscous flux."""
     _markers: tuple[str, ...]
     """Facet markers of the boundary."""
 
@@ -380,16 +409,16 @@ class NitscheConsistency(Residual):
         self,
         name: str,
         field: Field,
-        diffusivity: ufl.core.expr.Expr | float,
+        flux: ViscousFlux,
         markers: tuple[str, ...] = (),
     ):
         super().__init__(name)
         self._field = field
-        self._diffusivity = as_expr(diffusivity)
+        self._flux = flux
         self._markers = tuple(markers)
 
-    def flux_form(self, u: ufl.core.expr.Expr, w: ufl.core.expr.Expr) -> ufl.Form:
-        r"""The flux of one argument out of the boundary against the other.
+    def residual(self) -> ufl.Form:
+        r"""The flux of the field out of the boundary against the test function.
 
         With the outward normal :math:`\mathbf{n}`,
 
@@ -398,42 +427,31 @@ class NitscheConsistency(Residual):
 
            \begin{aligned}
              c_B(u, w) &= -\sum_{F \subset \Gamma} \int_F
-               \kappa \nabla u \cdot \mathbf{n}\, w \,\mathrm{d}s.
+               \mathbf{F}(u, \nabla u) : (w \otimes \mathbf{n}) \,\mathrm{d}s.
            \end{aligned}
 
-        Args:
-            u: The argument whose flux is taken.
-            w: The argument the flux is tested with.
-
         Returns:
             The form over the boundary.
         """
-        domain = self._field.domain
+        u, w, domain = self._field, self._field.v, self._field.domain
         n = ufl.FacetNormal(domain)
-        flux = ufl.dot(self._diffusivity * ufl.grad(u), n)
-        return -ufl.inner(flux, w) * domain.ds(*self._markers)
-
-    def residual(self) -> ufl.Form:
-        """The form :math:`c_B(u, w)` of the field and its test function.
-
-        Returns:
-            The form over the boundary.
-        """
-        return self.flux_form(self._field, self._field.v)
+        flux = self._flux(u, ufl.grad(u))
+        return -ufl.inner(flux, normal_outer(w, n)) * domain.ds(*self._markers)
 
 
 class NitscheSymmetry(NitscheConsistency):
-    r"""A quantity less its boundary value against the flux of a test function.
+    r"""A quantity less its boundary value against the adjoint flux of a test function.
 
-    The term :eq:`dg-nitsche-symmetry` makes the diffusion symmetric in the
-    field and its test function. The quantity defaults to the field.
-    Another quantity, e.g. an expression of other fields, puts its boundary
-    value into the equation of the field.
+    The term :eq:`dg-nitsche-symmetry` of `Houston and Sime (2018)
+    <https://doi.org/10.1137/17M1129751>`_. The quantity defaults to the
+    field. Another quantity, e.g. an expression of other fields, puts its
+    boundary value into the equation of the field.
 
     Args:
         name: Name of the model.
         field: The field whose test function ``w`` the flux takes.
-        diffusivity: The scalar diffusivity ``kappa`` of the flux.
+        flux: The viscous flux ``F(u, grad_u)``, whose homogeneity tensor the
+            term takes.
         value: The boundary value ``g`` of the quantity.
         markers: Facet markers of the boundary ``Gamma``. Empty for the whole
             boundary.
@@ -449,32 +467,41 @@ class NitscheSymmetry(NitscheConsistency):
         self,
         name: str,
         field: Field,
-        diffusivity: ufl.core.expr.Expr | float,
+        flux: ViscousFlux,
         value: ufl.core.expr.Expr | float,
         markers: tuple[str, ...] = (),
         quantity: ufl.core.expr.Expr | None = None,
     ):
-        super().__init__(name, field, diffusivity, markers)
+        super().__init__(name, field, flux, markers)
         self._value = as_expr(value)
         self._quantity = field if quantity is None else as_expr(quantity)
 
     def residual(self) -> ufl.Form:
-        r"""The consistency form with its arguments swapped.
+        r"""The quantity less its boundary value against the adjoint flux.
 
-        With the boundary value :math:`g`,
+        With the adjoint flux :eq:`adjoint-flux` at the boundary value
+        :math:`g`,
 
         .. math::
            :label: dg-nitsche-symmetry
 
            \begin{aligned}
-             s_B(q, w) &= c_B(w, q - g) = -\sum_{F \subset \Gamma} \int_F
-               (q - g)\, \kappa \nabla w \cdot \mathbf{n} \,\mathrm{d}s.
+             s_B(q, w) &= -\sum_{F \subset \Gamma} \int_F
+               \mathbb{G}(g, \nabla q)^\top \nabla w :
+               ((q - g) \otimes \mathbf{n}) \,\mathrm{d}s.
            \end{aligned}
+
+        For a flux :math:`\mathbb{G} \nabla u` whose tensor is symmetric and
+        independent of :math:`u`, :math:`s_B(u, w) = c_B(w, u - g)`.
 
         Returns:
             The form over the boundary.
         """
-        return self.flux_form(self._field.v, self._quantity - self._value)
+        q, g = self._quantity, self._value
+        w, domain = self._field.v, self._field.domain
+        n = ufl.FacetNormal(domain)
+        flux = adjoint_flux(self._flux, q, w, g)
+        return -ufl.inner(flux, normal_outer(q - g, n)) * domain.ds(*self._markers)
 
 
 class NitscheDirichlet(ResidualSum):
@@ -499,14 +526,20 @@ class NitscheDirichlet(ResidualSum):
     :class:`WeightedInteriorPenalty`. Other boundaries have no diffusive
     flux.
 
+    For a velocity of an H(div) element, set the normal component on the
+    degrees of freedom instead.
+
     Args:
         name: Name of the sum, and prefix of its summands' names.
         field: The field ``u``.
-        diffusivity: The scalar diffusivity ``kappa``.
+        diffusivity: The scalar diffusivity ``kappa`` of the penalty.
         value: The boundary value ``g``.
         penalty: The penalty constant ``alpha``.
         markers: Facet markers of the boundary ``Gamma``. Empty for the whole
             boundary.
+        flux: The viscous flux ``F(u, grad_u)``, e.g.
+            :meth:`~sumfem.models.Stokes.viscous_flux` with the viscosity as
+            the diffusivity. Defaults to ``kappa grad_u``.
     """
 
     def __init__(
@@ -517,14 +550,17 @@ class NitscheDirichlet(ResidualSum):
         value: ufl.core.expr.Expr | float,
         penalty: ufl.core.expr.Expr | float,
         markers: tuple[str, ...] = (),
+        flux: ViscousFlux | None = None,
     ):
+        if flux is None:
+            flux = _diffusive_flux(as_expr(diffusivity))
         super().__init__(
             [
                 NitschePenalty(
                     f"{name}_penalty", field, diffusivity, value, penalty, markers
                 ),
-                NitscheConsistency(f"{name}_consistency", field, diffusivity, markers),
-                NitscheSymmetry(f"{name}_symmetry", field, diffusivity, value, markers),
+                NitscheConsistency(f"{name}_consistency", field, flux, markers),
+                NitscheSymmetry(f"{name}_symmetry", field, flux, value, markers),
             ],
             name=name,
         )

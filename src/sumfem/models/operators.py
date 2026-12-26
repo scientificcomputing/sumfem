@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import collections.abc
+
 import ufl
+from ufl.algorithms.apply_derivatives import apply_derivatives
 
 from sumfem.symbolic import as_expr
 
 __all__ = [
+    "ViscousFlux",
+    "adjoint_flux",
     "apply_coefficient",
     "diffusivity_weight",
     "facet_size",
@@ -17,6 +22,12 @@ __all__ = [
     "upwind_weight",
     "weighted_average",
 ]
+
+
+ViscousFlux = collections.abc.Callable[
+    [ufl.core.expr.Expr, ufl.core.expr.Expr], ufl.core.expr.Expr
+]
+"""A viscous flux ``F(u, grad_u)`` of an equation ``-div(F(u, grad(u))) = f``."""
 
 
 def apply_coefficient(
@@ -78,6 +89,59 @@ def facet_size(domain: ufl.Mesh) -> ufl.core.expr.Expr:
         * ufl.geometry.ReferenceFacetVolume(domain)
     )
     return volume / area
+
+
+def adjoint_flux(
+    flux: ViscousFlux,
+    quantity: ufl.core.expr.Expr,
+    test: ufl.core.expr.Expr,
+    value: ufl.core.expr.Expr | None = None,
+) -> ufl.core.expr.Expr:
+    r"""The adjoint flux of a viscous flux at the gradient of a test function.
+
+    With the homogeneity tensor of `Houston and Sime (2018)
+    <https://doi.org/10.1137/17M1129751>`_,
+
+    .. math::
+       :label: homogeneity-tensor
+
+       \begin{aligned}
+         \mathbb{G}(v, \nabla q) &:= \frac{\partial \mathbf{F}(v, \mathbf{X})}
+           {\partial \mathbf{X}} \bigg|_{\mathbf{X} = \nabla q},
+       \end{aligned}
+
+    the adjoint flux is the flux of the adjoint
+    :math:`-\nabla \cdot (\mathbb{G}^\top \nabla w)` of the linearized
+    diffusion. It is computed without forming the tensor:
+
+    .. math::
+       :label: adjoint-flux
+
+       \begin{aligned}
+         \mathbb{G}(v, \nabla q)^\top \nabla w
+           &= \frac{\partial}{\partial \mathbf{X}}
+             \left( \mathbf{F}(v, \mathbf{X}) : \nabla w \right)
+             \bigg|_{\mathbf{X} = \nabla q}.
+       \end{aligned}
+
+    For a flux :math:`\mathbb{G} \nabla u` with a symmetric tensor, it is
+    :math:`\mathbb{G} \nabla w`, e.g. :math:`\kappa \nabla w`.
+
+    Args:
+        flux: The viscous flux :math:`\mathbf{F}`.
+        quantity: The quantity :math:`q` whose gradient the derivative is
+            taken at.
+        test: The test function :math:`w`.
+        value: The first argument :math:`v` of the flux, e.g. a boundary
+            value. Defaults to the quantity.
+
+    Returns:
+        The adjoint flux, an expression of the cells.
+    """
+    first = quantity if value is None else value
+    X = ufl.variable(ufl.grad(quantity))
+    tested = ufl.inner(flux(first, X), ufl.grad(test))
+    return apply_derivatives(ufl.diff(tested, X))
 
 
 def normal_outer(w: ufl.core.expr.Expr, n: ufl.core.expr.Expr) -> ufl.core.expr.Expr:
