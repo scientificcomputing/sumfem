@@ -5,6 +5,7 @@ import typing
 from collections.abc import Mapping
 
 import basix
+import basix.ufl
 import dolfinx
 import dolfinx.mesh
 import numpy.typing as npt
@@ -12,6 +13,7 @@ import ufl
 from basix.ufl import element
 from ufl.domain import extract_domains
 from ufl.finiteelement import AbstractFiniteElement
+from ufl.functionspace import BaseFunctionSpace
 
 from ..error_handling import ComponentError, check_name, qualified_name
 from .coordinates import Cartesian, CoordinateSystem
@@ -219,7 +221,10 @@ class Domain(ufl.Mesh):
         mesh_domain = mesh.ufl_domain()
         if mesh_domain is None:
             raise ValueError("The mesh has no UFL domain.")
-        element_ = mesh_domain.ufl_coordinate_element()
+        # A DOLFINx mesh has a Basix coordinate element
+        element_ = typing.cast(
+            basix.ufl._ElementBase, mesh_domain.ufl_coordinate_element()
+        )
         return cls(
             name,
             typing.cast(CellType, element_.cell_type.name),
@@ -234,6 +239,10 @@ class Domain(ufl.Mesh):
     def name(self) -> str:
         """Name of the domain."""
         return self._name
+
+    def ufl_coordinate_element(self) -> basix.ufl._ElementBase:
+        """The coordinate element, a Basix element."""
+        return typing.cast(basix.ufl._ElementBase, super().ufl_coordinate_element())
 
     @property
     def cell_name(self) -> str:
@@ -930,7 +939,7 @@ def _entity_type(domain: Domain, dim: int) -> EntityType:
     return codim_types[domain.tdim - dim]
 
 
-def domain_of(space: ufl.FunctionSpace) -> Domain:
+def domain_of(space: BaseFunctionSpace) -> Domain:
     """The :class:`Domain` a symbolic function space is defined on.
 
     Raises:
