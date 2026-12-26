@@ -21,6 +21,7 @@ constructor from the discretization and the symbolic object. ``sumfem``
 exports the symbolic ones.
 """
 
+from . import expressions  # noqa: F401  (registers expressions)
 from .bcs import DirichletBC
 from .counterpart import counterpart
 from .discretization import Discretization, discretize

@@ -53,7 +53,6 @@ from ..symbolic.terminals import (
 )
 from ..symbolic.time import Clock, coefficients_through_time_derivatives
 from ..symbolic.transfer import Transfer
-from . import expressions  # noqa: F401  (registers expressions)
 from .counterpart import counterpart
 from .domain_maps import DomainMaps
 from .values import Value, assign, interpolate_expression

@@ -17,10 +17,8 @@ from ..symbolic import bcs as symbolic
 from ..symbolic.expressions import evaluate_constant
 from ..symbolic.si import si_factor
 from .counterpart import counterpart
+from .discretization import Discretization
 from .values import Evaluation, assign
-
-if typing.TYPE_CHECKING:
-    from .discretization import Discretization
 
 __all__ = ["DirichletBC"]
 
