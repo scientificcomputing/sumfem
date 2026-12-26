@@ -17,6 +17,7 @@ import functools
 import typing
 from collections.abc import Mapping, Sequence
 
+import basix.ufl
 import ufl
 from ufl.classes import Argument, Coefficient, Constant, GeometricQuantity
 from ufl.corealg.traversal import unique_pre_traversal
@@ -250,9 +251,16 @@ class UFLResidual(Residual):
             if field is None:
                 default = "u" if len(unknowns) == 1 else f"u{i}"
                 space = u.ufl_function_space()
+                unknown_name = names_by_id.get(id(u), default)
+                space_domain = space.ufl_domain()
+                if not isinstance(space_domain, ufl.Mesh):
+                    raise ComponentError(
+                        f"The unknown {unknown_name!r} of {name!r} is on "
+                        f"{space_domain!r}, not on a mesh."
+                    )
                 field = Field(
-                    names_by_id.get(id(u), default),
-                    _get_or_create_domain(space.ufl_domain(), meshes, names_by_id),
+                    unknown_name,
+                    _get_or_create_domain(space_domain, meshes, names_by_id),
                     space.ufl_element(),
                 )
             if not isinstance(field, Field):
@@ -645,7 +653,8 @@ def _get_or_create_domain(
 
 def _create_domain(name: str, mesh: ufl.Mesh) -> Domain:
     """A domain with the coordinate element of a UFL mesh."""
-    element = mesh.ufl_coordinate_element()
+    # A DOLFINx mesh has a Basix coordinate element
+    element = typing.cast(basix.ufl._ElementBase, mesh.ufl_coordinate_element())
     return Domain(
         name,
         typing.cast(typing.Any, element.cell_type.name),
