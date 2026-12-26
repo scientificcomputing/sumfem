@@ -88,8 +88,13 @@ def check_discontinuous(
     # Only Basix elements say whether they are discontinuous
     discontinuous = getattr(element, "discontinuous", False)
     degree = element.embedded_superdegree
-    too_high = max_degree is not None and degree > max_degree
-    if discontinuous and degree >= min_degree and not too_high:
+    # An element without a degree, such as a non-polynomial one, has none in range
+    in_range = (
+        degree is not None
+        and degree >= min_degree
+        and (max_degree is None or degree <= max_degree)
+    )
+    if discontinuous and in_range:
         return
     if max_degree is None:
         degrees = f"{min_degree} or higher"
