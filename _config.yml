@@ -44,6 +44,9 @@ parse:
     - html_image
 
 sphinx:
+  # Merge `config` into what Jupyter Book derives from the other settings. Otherwise setting
+  # html_theme_options removes the GitHub buttons
+  recursive_update: true
   extra_extensions:
     - "sphinx.ext.autodoc"
     - "sphinx.ext.napoleon"
