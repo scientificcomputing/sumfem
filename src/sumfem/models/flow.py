@@ -575,10 +575,11 @@ class BrinkmanForchheimer(Brinkman):
     The sum of :class:`Brinkman` flow, :class:`Convection` in the pores with
     the density ``rho / eps^2``, ``"<name>_convection"``, and
     :class:`ForchheimerDrag`, ``"<name>_forchheimer"``. With the superficial
-    velocity, this is the generalized model of flow through porous media of
-    `Hsu and Cheng, 1990 <https://doi.org/10.1016/0017-9310(90)90015-M>`_
-    and `Nithiarasu, Seetharamu and Sundararajan, 1997
-    <https://doi.org/10.1016/S0017-9310(96)00175-1>`_.
+    velocity, this is the Navier-Stokes flow with Darcy-Forchheimer drag of
+    `Barzegari et al., 2026 <https://doi.org/10.26434/chemrxiv.10001658/v1>`_,
+    in the form of `Yoon and Mallikarjunaiah, 2025
+    <https://doi.org/10.48550/arXiv.2501.04041>`_ with the Forchheimer
+    exponent one.
 
     Args:
         name: Name of the model.
