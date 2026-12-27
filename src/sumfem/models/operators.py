@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections.abc
 
 import ufl
+from ufl.algorithms.apply_algebra_lowering import apply_algebra_lowering
 from ufl.algorithms.apply_derivatives import apply_derivatives
 
 from sumfem.symbolic import as_expr
@@ -141,7 +142,8 @@ def adjoint_flux(
     first = quantity if value is None else value
     X = ufl.variable(ufl.grad(quantity))
     tested = ufl.inner(flux(first, X), ufl.grad(test))
-    return apply_derivatives(ufl.diff(tested, X))
+    # Differentiation needs the algebra in index notation
+    return apply_derivatives(ufl.diff(apply_algebra_lowering(tested), X))
 
 
 def normal_outer(w: ufl.core.expr.Expr, n: ufl.core.expr.Expr) -> ufl.core.expr.Expr:

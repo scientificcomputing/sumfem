@@ -12,9 +12,7 @@ from ufl.domain import extract_unique_domain
 
 from ..symbolic.domains import Domain
 from .counterpart import counterpart
-
-if typing.TYPE_CHECKING:
-    from .discretization import Discretization
+from .discretization import Discretization
 
 __all__: list[str] = []
 
