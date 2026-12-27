@@ -26,10 +26,8 @@ from ..symbolic.domains import (
     place_subdomain_integrals,
 )
 from .counterpart import counterpart
+from .discretization import Discretization
 from .meshes import INTEGRAL_TYPES
-
-if typing.TYPE_CHECKING:
-    from .discretization import Discretization
 
 __all__ = ["System"]
 
