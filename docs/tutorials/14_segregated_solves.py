@@ -290,10 +290,10 @@ print("Newton iterations of the coupled model:", coupled_solver.iterations)
 # the first stage use only the block $J_{ee}$ of
 # {eq}`segregated-jacobian-blocks`, and those of the second stage only
 # $J_{ll}$. The coupling blocks $J_{el}$ and $J_{le}$ act only through the
-# loop. The loop stops when
-# no value of the fields changes by more than a tolerance. To measure how
-# fast the loop converges, we divide the largest change of an iteration by
-# that of the iteration before: the contraction. This ratio is taken halfway
+# loop. The loop stops when the change of the coefficient vectors, in the
+# Euclidean norm, is below a tolerance relative to their norm. To measure how
+# fast the loop converges, we divide the change of an iteration by that of
+# the iteration before: the contraction. This ratio is taken halfway
 # through the loop, because in the last iterations the stages no longer take
 # a Newton step.
 
@@ -305,26 +305,28 @@ def solve_segregated(stages, fields, tolerance=1e-10, max_iterations=500):
     Args:
         stages: The solver of each stage, in the order to solve them.
         fields: The fields the stages solve for.
-        tolerance: The largest change of a value at convergence.
+        tolerance: The change at convergence, relative to the fields.
         max_iterations: The most iterations.
 
     Returns:
-        The number of iterations, and the largest change of each.
+        The number of iterations, and the change of each.
 
     Raises:
         RuntimeError: If the fields still change after the last iteration.
     """
     changes = []
     for iteration in range(1, max_iterations + 1):
-        previous = [disc.function(field).x.array.copy() for field in fields]
+        previous = [disc.function(field).x.petsc_vec.copy() for field in fields]
         for stage in stages:
             stage.solve()
-        local = max(
-            np.max(np.abs(disc.function(field).x.array - old), initial=0.0)
-            for field, old in zip(fields, previous)
-        )
-        changes.append(disc.comm.allreduce(local, op=MPI.MAX))
-        if changes[-1] < tolerance:
+        change, size = 0.0, 0.0
+        for field, difference in zip(fields, previous):
+            current = disc.function(field).x.petsc_vec
+            difference.axpy(-1.0, current)
+            change += difference.norm() ** 2
+            size += current.norm() ** 2
+        changes.append(np.sqrt(change))
+        if changes[-1] < tolerance * np.sqrt(size):
             return iteration, changes
     raise RuntimeError(f"No convergence in {max_iterations} iterations.")
 
@@ -675,6 +677,71 @@ for coupling in (0.1, 1.0, 10.0):
 # strong coupling, Newton's method on the coupled model needs far fewer
 # iterations, and a field split in its linear solver can lower the cost of
 # each one.
+
+# ## The segregated solve as PETSc options
+#
+# PETSc provides block Gauss–Seidel as a field-split preconditioner, so we
+# can also choose it through PETSc options. The multiplicative split solves
+# the blocks of {eq}`segregated-newton` in turn:
+#
+# $$
+# \begin{aligned}
+#   J_{ee} \Delta \mathbf{T}_e &= -\mathbf{F}_e, \\
+#   J_{ll} \Delta \mathbf{T}_l &= -\mathbf{F}_l - J_{le} \Delta \mathbf{T}_e.
+# \end{aligned}
+# $$ (segregated-field-split)
+#
+# Without a Krylov method, each Newton step of the coupled model is then one
+# pass of {eq}`segregated-field-split` instead of a solve with the whole
+# Jacobian. Each pass linearizes the stages of
+# {eq}`segregated-gauss-seidel`. The splits name the unknowns of each block,
+# and each block gets its own LU factorization. Newton's method stops on the
+# relative change, `snes_stol`, which is the test of our loop:
+
+# +
+gauss_seidel = {
+    "pc_type": "fieldsplit",
+    "pc_fieldsplit_type": "multiplicative",
+    "snes_rtol": 0.0,
+    "snes_atol": 0.0,
+    "snes_stol": 1e-10,
+    "snes_max_it": 500,
+    f"fieldsplit_{T_e.name}_ksp_type": "preonly",
+    f"fieldsplit_{T_e.name}_pc_type": "lu",
+    f"fieldsplit_{T_e.name}_pc_factor_mat_solver_type": "mumps",
+    f"fieldsplit_{T_l.name}_ksp_type": "preonly",
+    f"fieldsplit_{T_l.name}_pc_type": "lu",
+    f"fieldsplit_{T_l.name}_pc_factor_mat_solver_type": "mumps",
+}
+splits = {field.name: [field] for field in (T_e, T_l)}
+split_solver = solvers.Solver(
+    disc[model], petsc_options=gauss_seidel, field_splits=splits
+)
+
+disc.set({g: 1.0})
+for field in (T_e, T_l):
+    disc.function(field).x.array[:] = T_0
+split_solver.solve()
+print("Newton steps with one pass each:", split_solver.iterations)
+# -
+
+# With GMRES as the Krylov method, the same splits precondition the whole
+# Jacobian, and Newton's method needs as many steps as on the coupled model:
+
+# +
+krylov_solver = solvers.Solver(
+    disc[model],
+    petsc_options={**gauss_seidel, "ksp_type": "gmres"},
+    field_splits=splits,
+)
+for field in (T_e, T_l):
+    disc.function(field).x.array[:] = T_0
+krylov_solver.solve()
+print("Newton steps with GMRES:", krylov_solver.iterations)
+# -
+
+# The options therefore give a segregated solve without the stages and the
+# loop. The stages remain useful where PETSc cannot express the iteration.
 
 # ## References
 #
